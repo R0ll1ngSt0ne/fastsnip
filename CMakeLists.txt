@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(FASTSNIP_VERSION "1.0.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
+set(FASTSNIP_VERSION "1.1.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
 project(FastSnip VERSION ${FASTSNIP_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -66,6 +66,7 @@ add_executable(FastSnip WIN32
     src/app/AppConfig.cpp
     src/app/GlobalHotkeyHook.cpp
     src/app/TrayIcon.cpp
+    src/app/UpdateChecker.cpp
     src/app/AppController.cpp
     src/ui/BurstHudWindow.cpp
     src/ui/OverlayHudRenderer.cpp
@@ -80,6 +81,7 @@ add_executable(FastSnip WIN32
     src/FastSnip.manifest
 )
 target_include_directories(FastSnip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(FastSnip PRIVATE FASTSNIP_VERSION_W=L"${PROJECT_VERSION}")
 target_link_libraries(FastSnip PRIVATE
     fastsnip_engine
     dwmapi
@@ -89,6 +91,7 @@ target_link_libraries(FastSnip PRIVATE
     shlwapi
     uxtheme
     winmm
+    winhttp
 )
 
 # Enable Per-Monitor DPI Awareness V2 via embedded manifest
@@ -105,6 +108,7 @@ add_executable(fastsnip_tests
     tests/test_main.cpp
     tests/test_geometry_and_tear.cpp
     tests/test_document_and_undo.cpp
+    tests/test_semver_and_update.cpp
     tests/test_exporter_and_capture.cpp
 )
 target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine)

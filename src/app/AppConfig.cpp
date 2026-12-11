@@ -37,6 +37,23 @@ AppConfig AppConfig::load() {
         GetPrivateProfileIntW(L"Capture", L"AutoCopyOnSelect", 1, path.c_str()) != 0;
     cfg.openEditorByDefault =
         GetPrivateProfileIntW(L"Capture", L"OpenEditorByDefault", 1, path.c_str()) != 0;
+
+    cfg.autoCheckUpdates =
+        GetPrivateProfileIntW(L"Updates", L"AutoCheck", 1, path.c_str()) != 0;
+
+    wchar_t epochBuf[64] = {};
+    if (GetPrivateProfileStringW(L"Updates", L"LastCheckEpoch", L"0", epochBuf, 64, path.c_str()) > 0) {
+        try {
+            cfg.lastUpdateCheckEpoch = std::stoll(epochBuf);
+        } catch (...) {
+            cfg.lastUpdateCheckEpoch = 0;
+        }
+    }
+
+    wchar_t verBuf[64] = {};
+    if (GetPrivateProfileStringW(L"Updates", L"LastNotifiedVersion", L"", verBuf, 64, path.c_str()) > 0) {
+        cfg.lastNotifiedVersion = verBuf;
+    }
     return cfg;
 }
 
@@ -46,6 +63,10 @@ void AppConfig::save() const {
     WritePrivateProfileStringW(L"Capture", L"MaxBurstFrames", std::to_wstring(maxBurstFrames).c_str(), path.c_str());
     WritePrivateProfileStringW(L"Capture", L"AutoCopyOnSelect", autoCopyOnSelect ? L"1" : L"0", path.c_str());
     WritePrivateProfileStringW(L"Capture", L"OpenEditorByDefault", openEditorByDefault ? L"1" : L"0", path.c_str());
+
+    WritePrivateProfileStringW(L"Updates", L"AutoCheck", autoCheckUpdates ? L"1" : L"0", path.c_str());
+    WritePrivateProfileStringW(L"Updates", L"LastCheckEpoch", std::to_wstring(lastUpdateCheckEpoch).c_str(), path.c_str());
+    WritePrivateProfileStringW(L"Updates", L"LastNotifiedVersion", lastNotifiedVersion.c_str(), path.c_str());
 }
 
 bool AppConfig::isAutoStartEnabled() {

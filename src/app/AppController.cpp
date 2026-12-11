@@ -1,11 +1,22 @@
 #include "app/AppController.h"
 
+#include <random>
+#include <shellapi.h>
 #include <utility>
 
 namespace fastsnip {
 
 namespace {
 constexpr wchar_t kMsgClassName[] = L"FastSnipControllerMsgClass";
+constexpr int64_t kUpdateIntervalSeconds = 86400; // 24 hours
+constexpr UINT kPeriodicCheckTimerMs = 6 * 60 * 60 * 1000; // 6 hours
+
+SemVer compiledAppVersion() noexcept {
+#ifdef FASTSNIP_VERSION_W
+    if (auto v = SemVer::parse(FASTSNIP_VERSION_W)) return *v;
+#endif
+    return {1, 1, 0};
+}
 } // namespace
 
 AppController::AppController(HINSTANCE hInstance)
@@ -13,7 +24,8 @@ AppController::AppController(HINSTANCE hInstance)
       burstHud_(hInstance, d2d_),
       overlay_(hInstance, d2d_),
       editor_(hInstance, d2d_),
-      exporter_(d2d_) {}
+      exporter_(d2d_),
+      updater_(L"R0ll1ngSt0ne", L"fastsnip", compiledAppVersion()) {}
 
 AppController::~AppController() {
     shutdown();
@@ -57,6 +69,15 @@ bool AppController::initialize(bool startImmediateCapture) {
         L"FastSnip Ready (Resident)",
         L"PrintScreen: Snip  •  Shift+PrintScreen: Rapid Burst  •  Ctrl+PrintScreen: Multi-Tap");
 
+    // Schedule lightweight background update check 35–65s after boot (with random jitter)
+    // and re-check eligibility every 6h so resident sessions stay cleanly throttled to once per 24h.
+    if (config_.autoCheckUpdates) {
+        std::random_device rd;
+        const UINT jitterMs = 35000u + (rd() % 30001u);
+        SetTimer(msgHwnd_, kTimerStartupUpdate, jitterMs, nullptr);
+        SetTimer(msgHwnd_, kTimerPeriodicUpdate, kPeriodicCheckTimerMs, nullptr);
+    }
+
     if (startImmediateCapture) {
         PostMessageW(msgHwnd_, WM_FASTSNIP_HOTKEY, static_cast<WPARAM>(HotkeyAction::SingleCapture), 0);
     }
@@ -73,6 +94,11 @@ int AppController::runMessageLoop() {
 }
 
 void AppController::shutdown() {
+    if (msgHwnd_) {
+        KillTimer(msgHwnd_, kTimerStartupUpdate);
+        KillTimer(msgHwnd_, kTimerPeriodicUpdate);
+    }
+    updater_.shutdown();
     hotkeyHook_.uninstall();
     tray_.destroy();
     burstHud_.destroy();
@@ -226,6 +252,69 @@ void AppController::onHotkey(HotkeyAction action) {
     }
 }
 
+void AppController::triggerUpdateCheck(bool isManual) {
+    if (!isManual) {
+        if (!config_.autoCheckUpdates) return;
+        const int64_t now = UpdateChecker::currentEpochSeconds();
+        if (!SemVer::isUpdateCheckDue(config_.lastUpdateCheckEpoch, now, kUpdateIntervalSeconds)) {
+            return;
+        }
+    }
+
+    const bool started = updater_.checkAsync(isManual, [this](UpdateCheckResult res) {
+        {
+            std::lock_guard<std::mutex> lock(updateMutex_);
+            latestUpdateResult_ = std::move(res);
+        }
+        if (msgHwnd_) {
+            PostMessageW(msgHwnd_, WM_UPDATE_CHECK_DONE, 0, 0);
+        }
+    });
+    if (!started && isManual) {
+        balloonClickOpensUpdate_ = false;
+        tray_.showBalloon(L"FastSnip Update Check", L"An update check is already in progress...");
+    }
+}
+
+void AppController::onUpdateCheckDone(const UpdateCheckResult& result) {
+    if (!result.success) {
+        if (result.isManual) {
+            balloonClickOpensUpdate_ = false;
+            tray_.showBalloon(
+                L"Update Check Failed",
+                L"Could not reach GitHub Releases. Please check your internet connection.");
+        }
+        return;
+    }
+
+    config_.lastUpdateCheckEpoch = UpdateChecker::currentEpochSeconds();
+    if (result.updateAvailable) {
+        const std::wstring latestStr = result.latestVersion.toString();
+        availableUpdateVersion_ = latestStr;
+        availableUpdateUrl_ = result.releaseUrl;
+
+        const bool shouldNotify = result.isManual || (config_.lastNotifiedVersion != latestStr);
+        if (shouldNotify) {
+            config_.lastNotifiedVersion = latestStr;
+            balloonClickOpensUpdate_ = true;
+            const std::wstring title = L"FastSnip v" + latestStr + L" Available";
+            const std::wstring body = L"Click here or choose Download Update from the tray menu to open GitHub Releases.";
+            tray_.showBalloon(title.c_str(), body.c_str());
+        }
+    } else if (result.isManual) {
+        balloonClickOpensUpdate_ = false;
+        const std::wstring body = L"You are running the latest version (v" + result.currentVersion.toString() + L").";
+        tray_.showBalloon(L"FastSnip Is Up to Date", body.c_str());
+    }
+    config_.save();
+}
+
+void AppController::openPendingUpdateUrl() {
+    if (!availableUpdateUrl_.empty()) {
+        ShellExecuteW(nullptr, L"open", availableUpdateUrl_.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+}
+
 void AppController::onTrayCommand(UINT cmd) {
     switch (cmd) {
         case IDM_CAPTURE_SINGLE:
@@ -254,6 +343,22 @@ void AppController::onTrayCommand(UINT cmd) {
             break;
         case IDM_TOGGLE_AUTOSTART:
             AppConfig::setAutoStartEnabled(!AppConfig::isAutoStartEnabled());
+            break;
+        case IDM_TOGGLE_AUTOUPDATE:
+            config_.autoCheckUpdates = !config_.autoCheckUpdates;
+            config_.save();
+            if (config_.autoCheckUpdates) {
+                SetTimer(msgHwnd_, kTimerPeriodicUpdate, kPeriodicCheckTimerMs, nullptr);
+            } else {
+                KillTimer(msgHwnd_, kTimerStartupUpdate);
+                KillTimer(msgHwnd_, kTimerPeriodicUpdate);
+            }
+            break;
+        case IDM_CHECK_UPDATES:
+            triggerUpdateCheck(true);
+            break;
+        case IDM_OPEN_UPDATE_URL:
+            openPendingUpdateUrl();
             break;
         case IDM_SHOW_EDITOR:
             editor_.bringToFront();
@@ -297,12 +402,39 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             return 0;
         }
+        case WM_TIMER:
+            if (wParam == kTimerStartupUpdate) {
+                KillTimer(msgHwnd_, kTimerStartupUpdate);
+                triggerUpdateCheck(false);
+            } else if (wParam == kTimerPeriodicUpdate) {
+                triggerUpdateCheck(false);
+            }
+            return 0;
+        case WM_UPDATE_CHECK_DONE: {
+            UpdateCheckResult res{};
+            {
+                std::lock_guard<std::mutex> lock(updateMutex_);
+                res = latestUpdateResult_;
+            }
+            onUpdateCheckDone(res);
+            return 0;
+        }
         case WM_FASTSNIP_TRAY:
             if (lParam == WM_LBUTTONUP) {
                 triggerSingleCapture();
+            } else if (lParam == NIN_BALLOONUSERCLICK) {
+                if (balloonClickOpensUpdate_) {
+                    balloonClickOpensUpdate_ = false;
+                    openPendingUpdateUrl();
+                }
             } else if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
                 tray_.showContextMenu(
-                    msgHwnd_, config_, capture_.isBurstActive(), capture_.isTapSessionActive(), editor_.hasDocument());
+                    msgHwnd_,
+                    config_,
+                    capture_.isBurstActive(),
+                    capture_.isTapSessionActive(),
+                    editor_.hasDocument(),
+                    availableUpdateVersion_);
             }
             return 0;
         case WM_COMMAND:

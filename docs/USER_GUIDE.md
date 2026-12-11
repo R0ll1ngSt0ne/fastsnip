@@ -14,6 +14,8 @@ When launched, FastSnip pre-warms its Direct2D factories, capture buffers, regio
   - **Max Burst Frames**: `30`, `60`, `90` (default), or `150` frames
   - **Auto-Copy Selection to Clipboard**: automatically copies Frame #1 as `PNG + CF_DIB` the moment you finish selecting a region
   - **Start FastSnip with Windows**: writes/removes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\FastSnip`
+  - **Check for Updates Automatically**: checks GitHub Releases once every 24 hours in the background using a lightweight WinHTTP `HEAD` redirect (no GitHub REST API rate limits, fails silently offline)
+  - **Check for Updates…**: runs an immediate check and opens a clickable tray notification (and **Download Update…** tray item) when a newer version is published
   - **Show Editor Window**: restores the editor if you minimized/hid it while still holding a capture
 
 Settings persist automatically in `%APPDATA%\FastSnip\config.ini`.

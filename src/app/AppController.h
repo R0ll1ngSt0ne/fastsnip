@@ -3,6 +3,7 @@
 #include "app/AppConfig.h"
 #include "app/GlobalHotkeyHook.h"
 #include "app/TrayIcon.h"
+#include "app/UpdateChecker.h"
 #include "capture/CaptureEngine.h"
 #include "render/D2DContext.h"
 #include "render/Exporter.h"
@@ -29,12 +30,18 @@ public:
 
 private:
     static constexpr UINT WM_BURST_PROGRESS = WM_APP + 20;
+    static constexpr UINT WM_UPDATE_CHECK_DONE = WM_APP + 21;
+    static constexpr UINT_PTR kTimerStartupUpdate = 301;
+    static constexpr UINT_PTR kTimerPeriodicUpdate = 302;
 
     static LRESULT CALLBACK msgWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT handleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
 
     void onHotkey(HotkeyAction action);
     void onTrayCommand(UINT cmd);
+    void triggerUpdateCheck(bool isManual);
+    void onUpdateCheckDone(const UpdateCheckResult& result);
+    void openPendingUpdateUrl();
 
     void triggerSingleCapture();
     void toggleBurstCapture();
@@ -57,9 +64,16 @@ private:
     OverlayWindow overlay_;
     EditorWindow editor_;
     Exporter exporter_;
+    UpdateChecker updater_;
 
     std::mutex progressMutex_;
     BurstProgress latestProgress_{};
+
+    std::mutex updateMutex_;
+    UpdateCheckResult latestUpdateResult_{};
+    std::wstring availableUpdateVersion_;
+    std::wstring availableUpdateUrl_;
+    bool balloonClickOpensUpdate_ = false;
 };
 
 } // namespace fastsnip

@@ -121,9 +121,16 @@ void TrayIcon::showContextMenu(
     const AppConfig& config,
     bool burstActive,
     bool tapActive,
-    bool editorHasDoc) {
+    bool editorHasDoc,
+    const std::wstring& availableUpdateVersion) {
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
+
+    if (!availableUpdateVersion.empty()) {
+        const std::wstring dlLabel = L"Download Update (v" + availableUpdateVersion + L")...";
+        AppendMenuW(menu, MF_STRING, IDM_OPEN_UPDATE_URL, dlLabel.c_str());
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    }
 
     AppendMenuW(menu, MF_STRING, IDM_CAPTURE_SINGLE, L"Capture Region\tPrintScreen");
     AppendMenuW(menu, MF_STRING, IDM_TOGGLE_BURST,
@@ -153,6 +160,9 @@ void TrayIcon::showContextMenu(
                 L"Auto-Copy Selection to Clipboard");
     AppendMenuW(menu, MF_STRING | (AppConfig::isAutoStartEnabled() ? MF_CHECKED : 0), IDM_TOGGLE_AUTOSTART,
                 L"Start FastSnip with Windows");
+    AppendMenuW(menu, MF_STRING | (config.autoCheckUpdates ? MF_CHECKED : 0), IDM_TOGGLE_AUTOUPDATE,
+                L"Check for Updates Automatically");
+    AppendMenuW(menu, MF_STRING, IDM_CHECK_UPDATES, L"Check for Updates...");
 
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     if (editorHasDoc) {

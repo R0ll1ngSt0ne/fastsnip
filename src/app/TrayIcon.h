@@ -24,6 +24,9 @@ enum TrayMenuCommand : UINT {
     IDM_MAX_150 = 1023,
     IDM_TOGGLE_AUTOCOPY = 1030,
     IDM_TOGGLE_AUTOSTART = 1031,
+    IDM_TOGGLE_AUTOUPDATE = 1032,
+    IDM_CHECK_UPDATES = 1033,
+    IDM_OPEN_UPDATE_URL = 1034,
     IDM_SHOW_EDITOR = 1040,
     IDM_EXIT = 1099,
 };
@@ -44,7 +47,8 @@ public:
         const AppConfig& config,
         bool burstActive,
         bool tapActive,
-        bool editorHasDoc);
+        bool editorHasDoc,
+        const std::wstring& availableUpdateVersion = L"");
 
 private:
     static HICON createProgrammaticIcon();

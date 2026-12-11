@@ -33,6 +33,7 @@ Grab the latest build from [**GitHub Releases**](https://github.com/R0ll1ngSt0ne
   - **Jagged Edge Tear (`J`)**: organic torn-paper borders on any combination of Top/Bottom/Left/Right with drop shadow + **Split-Tear Strip Cut** (drag across the image to tear out a middle band and stitch both halves with a jagged torn seam).
   - **Crop (`C`) & Pixel-Inspection Zoom (`10%–3200%`)**: nearest-neighbor sharp pixels at `>= 300%`, toggleable pixel grid (`G`) at `>= 400%`, `Space+Drag` / Middle-Mouse pan, and synchronized multi-frame crop/tear.
   - **Fast Multi-Format Export**: `Ctrl+C` copies `PNG` (preserving transparent torn edges) + `CF_DIB`, `Ctrl+Shift+C` copies a labeled multi-frame **Contact Sheet**, `Ctrl+S` saves PNG/JPG/BMP, `Ctrl+Shift+S` exports numbered PNGs, and **GIF** exports a native looping Animated GIF.
+- **Rate-Limit-Free Update Notifications** — optional background WinHTTP `HEAD` redirect check against GitHub Releases (at most once per 24 hours, zero REST API usage, silent when offline) with clickable tray notifications and manual *Check for Updates…*.
 
 ---
 

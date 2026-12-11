@@ -2,6 +2,15 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [1.1.0] - 2026-12-11
+
+### Added
+- **Lightweight Rate-Limit-Free Update Notifications**:
+  - Uses a single background WinHTTP `HEAD` request to `github.com/R0ll1ngSt0ne/fastsnip/releases/latest` with redirects disabled to read the `302 Location` tag directly — zero GitHub REST API quota, zero JSON body download, and zero impact on startup or `PrintScreen` latency.
+  - Automatically throttled to at most once every 24 hours (persisted in `%APPDATA%\FastSnip\config.ini`) with a 35–65 s jittered startup delay and silent offline failure.
+  - Tray menu now includes **Check for Updates Automatically** (toggleable), **Check for Updates…** (manual check), clickable update notification balloons, and a **Download Update (vX.Y.Z)…** menu shortcut whenever a new version is detected.
+- Pure `SemVer` parsing, redirect URL extraction, and 24-hour throttle unit tests.
+
 ## [1.0.0] - 2026-12-11
 
 ### Added

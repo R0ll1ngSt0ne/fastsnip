@@ -33,7 +33,7 @@ flowchart LR
 | **Capture Engine** (`fastsnip_engine`) | `src/capture/` | `ICaptureBackend` abstraction with `GdiCaptureBackend` (pre-warmed top-down 32bpp DIBSection + 64-bit SIMD-friendly alpha fill), `DxgiCaptureBackend` (multi-adapter/multi-output `IDXGIOutputDuplication`), and `CaptureEngine` (single-shot, multi-tap, high-priority threaded burst recorder) | Headless Win32/DXGI |
 | **Rendering & Export** (`fastsnip_engine`) | `src/render/` | Shared `D2DContext` (`ID2D1Factory1`, `IDWriteFactory`, `IWICImagingFactory`), unified `CanvasRenderer` (used identically for live interactive editing and offscreen rasterization), and `Exporter` (`PNG` + `CF_DIB` clipboard, PNG/JPG/BMP save, labeled Contact Sheet, looping WIC Animated GIF) | Headless D2D/WIC |
 | **Presentation UI** (`FastSnip`) | `src/ui/` | `BurstHudWindow`, `OverlayWindow` + `OverlayHudRenderer`, `EditorWindow` composing `CanvasToolController`, `EditorToolbar`, `FilmstripBar`, `EditorDialogs`, and `EditorTheme` (pure Direct2D vector icons) | Win32 + Direct2D |
-| **Application Shell** (`FastSnip`) | `src/app/` | `AppController` thin coordinator, `GlobalHotkeyHook`, `TrayIcon`, `AppConfig` (`%APPDATA%\FastSnip\config.ini` + startup registry) | Win32 |
+| **Application Shell** (`FastSnip`) | `src/app/` | `AppController` thin coordinator, `GlobalHotkeyHook`, `TrayIcon`, `UpdateChecker` (background WinHTTP `HEAD` redirect check, zero GitHub REST API quota), `AppConfig` (`%APPDATA%\FastSnip\config.ini` + startup registry) | Win32 + WinHTTP |
 
 ---
 

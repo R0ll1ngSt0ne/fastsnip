@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 namespace fastsnip {
@@ -9,6 +10,11 @@ struct AppConfig {
     int maxBurstFrames = 90;
     bool autoCopyOnSelect = true;
     bool openEditorByDefault = true;
+
+    // Lightweight update checker settings
+    bool autoCheckUpdates = true;
+    int64_t lastUpdateCheckEpoch = 0;
+    std::wstring lastNotifiedVersion;
 
     static std::wstring configFilePath();
     static AppConfig load();

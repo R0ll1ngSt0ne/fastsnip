@@ -55,6 +55,10 @@ AppConfig AppConfig::load() {
         GetPrivateProfileIntW(L"AutoSave", L"Enabled", 1, path.c_str()) != 0;
     cfg.autoSave.saveEditedOnClose =
         GetPrivateProfileIntW(L"AutoSave", L"SaveEditedOnClose", 1, path.c_str()) != 0;
+    const int fmtInt = std::clamp<int>(
+        GetPrivateProfileIntW(L"AutoSave", L"Format", static_cast<int>(AutoSaveFormat::LayeredFsnip), path.c_str()),
+        0, 2);
+    cfg.autoSave.format = static_cast<AutoSaveFormat>(fmtInt);
     const std::wstring defFolder = defaultAutoSaveFolder();
     wchar_t folderBuf[1024] = {};
     GetPrivateProfileStringW(L"AutoSave", L"FolderPath", defFolder.c_str(), folderBuf, 1024, path.c_str());
@@ -106,6 +110,7 @@ void AppConfig::save() const {
 
     WritePrivateProfileStringW(L"AutoSave", L"Enabled", autoSave.enabled ? L"1" : L"0", path.c_str());
     WritePrivateProfileStringW(L"AutoSave", L"SaveEditedOnClose", autoSave.saveEditedOnClose ? L"1" : L"0", path.c_str());
+    WritePrivateProfileStringW(L"AutoSave", L"Format", std::to_wstring(static_cast<int>(autoSave.format)).c_str(), path.c_str());
     WritePrivateProfileStringW(L"AutoSave", L"FolderPath", autoSave.folderPath.c_str(), path.c_str());
     WritePrivateProfileStringW(L"AutoSave", L"FolderLayout", std::to_wstring(static_cast<int>(autoSave.folderLayout)).c_str(), path.c_str());
     WritePrivateProfileStringW(L"AutoSave", L"BurstMode", std::to_wstring(static_cast<int>(autoSave.burstMode)).c_str(), path.c_str());
@@ -153,6 +158,50 @@ bool AppConfig::setAutoStartEnabled(bool enable) {
     }
     RegCloseKey(hKey);
     return rc == ERROR_SUCCESS;
+}
+
+bool AppConfig::isFsnipAssociated() {
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\.fsnip", 0, KEY_READ, &hKey) != ERROR_SUCCESS) {
+        return false;
+    }
+    wchar_t val[128] = {};
+    DWORD sz = sizeof(val);
+    DWORD type = 0;
+    const LONG rc = RegQueryValueExW(hKey, nullptr, nullptr, &type, reinterpret_cast<BYTE*>(val), &sz);
+    RegCloseKey(hKey);
+    return rc == ERROR_SUCCESS && type == REG_SZ && wcscmp(val, L"FastSnip.Document") == 0;
+}
+
+bool AppConfig::setFsnipAssociated(bool enable) {
+    auto writeDefaultStr = [](const wchar_t* subkey, const std::wstring& value) -> bool {
+        HKEY hKey = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, subkey, 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr) != ERROR_SUCCESS) {
+            return false;
+        }
+        const LONG rc = RegSetValueExW(
+            hKey, nullptr, 0, REG_SZ,
+            reinterpret_cast<const BYTE*>(value.c_str()),
+            static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
+        RegCloseKey(hKey);
+        return rc == ERROR_SUCCESS;
+    };
+
+    bool ok = true;
+    if (enable) {
+        wchar_t exePath[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        const std::wstring exeStr(exePath);
+        ok = ok && writeDefaultStr(L"Software\\Classes\\.fsnip", L"FastSnip.Document");
+        ok = ok && writeDefaultStr(L"Software\\Classes\\FastSnip.Document", L"FastSnip Layered Capture");
+        ok = ok && writeDefaultStr(L"Software\\Classes\\FastSnip.Document\\DefaultIcon", L"\"" + exeStr + L"\",0");
+        ok = ok && writeDefaultStr(L"Software\\Classes\\FastSnip.Document\\shell\\open\\command", L"\"" + exeStr + L"\" \"%1\"");
+    } else {
+        RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\.fsnip");
+        RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\FastSnip.Document");
+    }
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+    return ok;
 }
 
 } // namespace fastsnip

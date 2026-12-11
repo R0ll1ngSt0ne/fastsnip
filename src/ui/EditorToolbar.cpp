@@ -10,15 +10,36 @@ using Microsoft::WRL::ComPtr;
 
 EditorToolbar::EditorToolbar(D2DContext& d2d) : d2d_(d2d) {}
 
+float EditorToolbar::sliderValueFromX(float x) const noexcept {
+    const float trackL = sliderRect_.left + 8.0f;
+    const float trackR = sliderRect_.right - 44.0f;
+    const float t = std::clamp((x - trackL) / std::max(1.0f, trackR - trackL), 0.0f, 1.0f);
+    // Slightly non-linear curve gives finer control in 1..16 px range and fast reach to 64 px
+    const float val = 1.0f + std::pow(t, 1.55f) * 63.0f;
+    return std::round(val);
+}
+
 void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
     width_ = windowWidth;
     items_.clear();
+    hasSlider_ = false;
 
-    // --- Row 1: Primary Tools (Left) + Export Actions (Right) ---
+    // --- Row 1: Recents + Primary Tools (Left) + Export & Settings (Right) ---
     float x = 10.0f;
     const float btnW = 34.0f;
     const float btnH = 32.0f;
     const float btnY = (kPrimaryH - btnH) * 0.5f;
+
+    {
+        ButtonItem rec;
+        rec.rect = D2D1::RectF(x, btnY, x + btnW, btnY + btnH);
+        rec.action = {ToolbarActionKind::ToggleRecents};
+        rec.icon = IconId::Recents;
+        rec.tooltip = L"Toggle Recent Captures Sidebar (Ctrl+R)";
+        rec.active = state.recentsOpen;
+        items_.push_back(std::move(rec));
+        x += btnW + 8.0f;
+    }
 
     auto addTool = [&](ToolKind t, IconId icon, const wchar_t* tip) {
         ButtonItem b;
@@ -27,30 +48,34 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
         b.icon = icon;
         b.tooltip = tip;
         b.active = (state.activeTool == t) ||
-                   (t == ToolKind::EraseAnnotation && state.activeTool == ToolKind::ErasePixel);
+                   ((t == ToolKind::EraseAnnotation || t == ToolKind::ErasePixel || t == ToolKind::EraseWholeObject) &&
+                    (state.activeTool == ToolKind::EraseAnnotation || state.activeTool == ToolKind::ErasePixel ||
+                     state.activeTool == ToolKind::EraseWholeObject));
         items_.push_back(std::move(b));
         x += btnW + 3.0f;
     };
 
     addTool(ToolKind::Select, IconId::Select, L"Select / Move (V)");
     addTool(ToolKind::Arrow, IconId::Arrow, L"Arrow (A)");
-    addTool(ToolKind::Pen, IconId::Pen, L"Freehand Pen (P)");
-    addTool(ToolKind::Highlighter, IconId::Highlighter, L"Highlighter (H)");
+    addTool(ToolKind::Pen, IconId::Pen, L"Freehand Pen — Alt+Wheel / Alt+Right-Drag resizes (P)");
+    addTool(ToolKind::Highlighter, IconId::Highlighter, L"Highlighter — Alt+Wheel resizes (H)");
     addTool(ToolKind::Line, IconId::Line, L"Line (L)");
     addTool(ToolKind::Rect, IconId::Rect, L"Rectangle (R)");
     addTool(ToolKind::Ellipse, IconId::Ellipse, L"Ellipse (E)");
     addTool(ToolKind::Text, IconId::Text, L"Text (T)");
     addTool(ToolKind::StepBadge, IconId::StepBadge, L"Step Number Badge (N)");
     addTool(ToolKind::Pixelate, IconId::Pixelate, L"Pixelate / Redact (B)");
-    addTool(state.erasePixelsMode ? ToolKind::ErasePixel : ToolKind::EraseAnnotation,
-            IconId::Eraser,
-            L"Eraser — Annotations or Image Pixels (X)");
 
-    x += 8.0f;
+    ToolKind activeEraserTool = ToolKind::EraseAnnotation;
+    if (state.eraserMode == EraserMode::ImagePixels) activeEraserTool = ToolKind::ErasePixel;
+    else if (state.eraserMode == EraserMode::WholeObject) activeEraserTool = ToolKind::EraseWholeObject;
+    addTool(activeEraserTool, IconId::Eraser, L"Circular Eraser — Selective Drawing / Image / Whole Object (X)");
+
+    x += 7.0f;
     addTool(ToolKind::Crop, IconId::Crop, L"Crop Canvas (C)");
     addTool(ToolKind::Tear, IconId::Tear, L"Jagged Edge Tear & Split Cut (J)");
 
-    x += 10.0f;
+    x += 8.0f;
     {
         ButtonItem undo;
         undo.rect = D2D1::RectF(x, btnY, x + btnW, btnY + btnH);
@@ -70,8 +95,19 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
         items_.push_back(std::move(redo));
     }
 
-    // Right-aligned export controls
-    float rx = std::max(x + 48.0f, windowWidth - 10.0f);
+    // Right-aligned controls (Settings gear + Export actions)
+    float rx = std::max(x + 40.0f, windowWidth - 10.0f);
+    {
+        rx -= btnW;
+        ButtonItem gear;
+        gear.rect = D2D1::RectF(rx, btnY, rx + btnW, btnY + btnH);
+        gear.action = {ToolbarActionKind::OpenSettings};
+        gear.icon = IconId::Settings;
+        gear.tooltip = L"FastSnip Settings (Ctrl+,)";
+        items_.push_back(std::move(gear));
+        rx -= 6.0f;
+    }
+
     auto addRightPill = [&](ToolbarActionKind kind, IconId icon, const wchar_t* label, const wchar_t* tip, float w, bool primary) {
         rx -= w;
         ButtonItem b;
@@ -86,14 +122,14 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
     };
 
     if (state.isMultiFrame) {
-        addRightPill(ToolbarActionKind::SaveGif, IconId::Gif, L"GIF", L"Export Looping Animated GIF", 58.0f, false);
-        addRightPill(ToolbarActionKind::SaveAllPng, IconId::SaveAll, L"All PNG", L"Save All Frames as PNG Sequence (Ctrl+Shift+S)", 78.0f, false);
-        addRightPill(ToolbarActionKind::CopyContactSheet, IconId::ContactSheet, L"Strip", L"Copy Multi-Frame Contact Sheet to Clipboard (Ctrl+Shift+C)", 66.0f, false);
+        addRightPill(ToolbarActionKind::SaveGif, IconId::Gif, L"GIF", L"Export Looping Animated GIF", 56.0f, false);
+        addRightPill(ToolbarActionKind::SaveAllPng, IconId::SaveAll, L"All PNG", L"Save All Frames as PNG Sequence (Ctrl+Shift+S)", 74.0f, false);
+        addRightPill(ToolbarActionKind::CopyContactSheet, IconId::ContactSheet, L"Strip", L"Copy Multi-Frame Contact Sheet to Clipboard (Ctrl+Shift+C)", 64.0f, false);
     }
-    addRightPill(ToolbarActionKind::Save, IconId::Save, L"Save", L"Save Current Frame (Ctrl+S)", 68.0f, false);
-    addRightPill(ToolbarActionKind::Copy, IconId::Copy, L"Copy", L"Copy to Clipboard (Ctrl+C)", 74.0f, true);
+    addRightPill(ToolbarActionKind::Save, IconId::Save, L"Save", L"Save PNG / Layered .fsnip / JPG (Ctrl+S)", 66.0f, false);
+    addRightPill(ToolbarActionKind::Copy, IconId::Copy, L"Copy", L"Copy to Clipboard (Ctrl+C)", 72.0f, true);
 
-    // --- Row 2: Contextual Options + Swatches + Stroke Width + Zoom ---
+    // --- Row 2: Contextual Options + Swatches + Interactive Brush Slider + Zoom ---
     const float subTop = kPrimaryH + 5.0f;
     const float subH = kSubH - 10.0f;
     float sx = 12.0f;
@@ -156,42 +192,39 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
             sx += 25.0f;
         }
         addSubPill(ToolbarActionKind::PickCustomColor, L"...", L"Custom Color Picker", 28.0f, false);
-        sx += 8.0f;
+        sx += 10.0f;
 
-        // Stroke width presets
-        for (float sw : EditorPalette::kStrokeWidths) {
-            ButtonItem b;
-            b.rect = D2D1::RectF(sx, subTop, sx + 30.0f, subTop + subH);
-            b.action = {ToolbarActionKind::SelectStrokeWidth, ToolKind::Select, {}, sw};
-            b.label = std::to_wstring(static_cast<int>(sw));
-            b.tooltip = L"Stroke Width ([ / ])";
-            b.active = std::abs(state.strokeWidth - sw) < 0.5f;
-            items_.push_back(std::move(b));
-            sx += 33.0f;
-        }
+        // Interactive continuous Adobe-style Brush/Stroke Size Slider (1..64 px)
+        hasSlider_ = true;
+        sliderRect_ = D2D1::RectF(sx, subTop, sx + 158.0f, subTop + subH);
+        sx += 166.0f;
 
         // Tool-specific toggles
         if (state.activeTool == ToolKind::Rect || state.activeTool == ToolKind::Ellipse) {
-            sx += 8.0f;
             addSubPill(ToolbarActionKind::ToggleFilled, state.shapeFilled ? L"Filled: ON" : L"Filled: OFF", L"Toggle Translucent Fill", 76.0f, state.shapeFilled);
         } else if (state.activeTool == ToolKind::Text) {
-            sx += 8.0f;
             addSubPill(ToolbarActionKind::TextSizeDown, L"A-", L"Decrease Font Size", 32.0f);
             addSubPill(ToolbarActionKind::TextSizeUp, L"A+", L"Increase Font Size", 32.0f);
             addSubPill(ToolbarActionKind::ToggleTextBold, L"Bold", L"Toggle Bold Text", 44.0f, state.textBold);
             addSubPill(ToolbarActionKind::ToggleTextBackdrop, L"Pill BG", L"Toggle Dark Text Backdrop Pill", 54.0f, state.textBackdrop);
-        } else if (state.activeTool == ToolKind::EraseAnnotation || state.activeTool == ToolKind::ErasePixel) {
-            sx += 8.0f;
-            addSubPill(ToolbarActionKind::ToggleEraseMode,
-                       state.erasePixelsMode ? L"Mode: Erase Image Pixels" : L"Mode: Erase Annotations",
-                       L"Switch between erasing vector annotations vs painting transparent holes in the image",
-                       168.0f,
-                       state.erasePixelsMode);
+        } else if (state.activeTool == ToolKind::EraseAnnotation ||
+                   state.activeTool == ToolKind::ErasePixel ||
+                   state.activeTool == ToolKind::EraseWholeObject) {
+            const wchar_t* modeLbl = L"Mode: Selective Drawing";
+            const wchar_t* modeTip = L"Carves only touched circle from drawings & dynamically masks Arrows/Shapes — click to switch";
+            if (state.eraserMode == EraserMode::ImagePixels) {
+                modeLbl = L"Mode: Erase Image Pixels";
+                modeTip = L"Paints circular transparent holes into the base screenshot — click to switch";
+            } else if (state.eraserMode == EraserMode::WholeObject) {
+                modeLbl = L"Mode: Whole Object";
+                modeTip = L"Deletes entire annotation object on touch — click to switch";
+            }
+            addSubPill(ToolbarActionKind::CycleEraseMode, modeLbl, modeTip, 166.0f, true);
         }
     }
 
     // Right-aligned Zoom + Pixel Grid controls on Row 2
-    float zrx = std::max(sx + 16.0f, windowWidth - 10.0f);
+    float zrx = std::max(sx + 12.0f, windowWidth - 10.0f);
     auto addZoomBtn = [&](ToolbarActionKind kind, const wchar_t* lbl, const wchar_t* tip, float w, bool active = false, std::optional<IconId> icon = std::nullopt) {
         zrx -= w;
         ButtonItem b;
@@ -213,10 +246,10 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
     addZoomBtn(ToolbarActionKind::ZoomOut, L"-", L"Zoom Out (-)", 26.0f);
 }
 
-void EditorToolbar::render(ID2D1RenderTarget* rt, const ToolbarState&) const {
+void EditorToolbar::render(ID2D1RenderTarget* rt, const ToolbarState& state) const {
     if (!rt) return;
 
-    ComPtr<ID2D1SolidColorBrush> barBg, subBg, border, hover, active, primary, primaryHover, text, muted, white;
+    ComPtr<ID2D1SolidColorBrush> barBg, subBg, border, hover, active, primary, primaryHover, text, muted, white, accent;
     rt->CreateSolidColorBrush(EditorPalette::kBarBg, &barBg);
     rt->CreateSolidColorBrush(EditorPalette::kSubBarBg, &subBg);
     rt->CreateSolidColorBrush(EditorPalette::kBorder, &border);
@@ -227,6 +260,7 @@ void EditorToolbar::render(ID2D1RenderTarget* rt, const ToolbarState&) const {
     rt->CreateSolidColorBrush(EditorPalette::kText, &text);
     rt->CreateSolidColorBrush(EditorPalette::kMutedText, &muted);
     rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), &white);
+    rt->CreateSolidColorBrush(EditorPalette::kAccent, &accent);
 
     rt->FillRectangle(D2D1::RectF(0.0f, 0.0f, width_, kPrimaryH), barBg.Get());
     rt->FillRectangle(D2D1::RectF(0.0f, kPrimaryH, width_, kTotalH), subBg.Get());
@@ -286,23 +320,56 @@ void EditorToolbar::render(ID2D1RenderTarget* rt, const ToolbarState&) const {
             rt->DrawTextW(item.label.c_str(), static_cast<UINT32>(item.label.size()), lblFmt.Get(), item.rect, fg);
         }
     }
+
+    // Render interactive Brush/Stroke Size Slider
+    if (hasSlider_) {
+        const float midY = (sliderRect_.top + sliderRect_.bottom) * 0.5f;
+        const float trackL = sliderRect_.left + 8.0f;
+        const float trackR = sliderRect_.right - 44.0f;
+        const float norm = std::pow(std::clamp((state.strokeWidth - 1.0f) / 63.0f, 0.0f, 1.0f), 1.0f / 1.55f);
+        const float knobX = trackL + norm * (trackR - trackL);
+
+        // Track background + filled active segment
+        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(trackL, midY - 2.5f, trackR, midY + 2.5f), 2.5f, 2.5f), border.Get());
+        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(trackL, midY - 2.5f, knobX, midY + 2.5f), 2.5f, 2.5f), accent.Get());
+
+        // Circular draggable thumb
+        const float kr = (draggingSlider_ || sliderHovered_) ? 7.0f : 6.0f;
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midY), kr, kr), white.Get());
+        rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midY), kr, kr), active.Get(), 1.5f);
+
+        // Live effective pixel diameter readout
+        const std::wstring pxLbl = std::to_wstring(static_cast<int>(std::round(state.effectiveDiameter))) + L"px";
+        if (auto mono = d2d_.createTextFormat(11.0f, true, L"Consolas")) {
+            mono->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            mono->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            rt->DrawTextW(pxLbl.c_str(), static_cast<UINT32>(pxLbl.size()), mono.Get(),
+                          D2D1::RectF(trackR + 4.0f, sliderRect_.top, sliderRect_.right, sliderRect_.bottom), text.Get());
+        }
+    }
 }
 
 void EditorToolbar::renderTooltip(ID2D1RenderTarget* rt, float windowWidth) const {
-    if (!rt || hoverIndex_ < 0 || static_cast<size_t>(hoverIndex_) >= items_.size()) return;
-    const auto& item = items_[static_cast<size_t>(hoverIndex_)];
-    if (item.tooltip.empty()) return;
+    if (!rt) return;
+    std::wstring tipText;
+    D2D1_RECT_F anchorRect{};
+
+    if (sliderHovered_ && hasSlider_ && !draggingSlider_) {
+        tipText = L"Brush / Stroke Size — Drag slider, [ / ], Alt+Wheel, or Alt+Right-Drag on canvas";
+        anchorRect = sliderRect_;
+    } else if (hoverIndex_ >= 0 && static_cast<size_t>(hoverIndex_) < items_.size()) {
+        tipText = items_[static_cast<size_t>(hoverIndex_)].tooltip;
+        anchorRect = items_[static_cast<size_t>(hoverIndex_)].rect;
+    } else {
+        return;
+    }
+    if (tipText.empty()) return;
 
     auto fmt = d2d_.createTextFormat(11.5f, false);
     if (!fmt) return;
     ComPtr<IDWriteTextLayout> layout;
     if (FAILED(d2d_.dwriteFactory()->CreateTextLayout(
-            item.tooltip.c_str(),
-            static_cast<UINT32>(item.tooltip.size()),
-            fmt.Get(),
-            500.0f,
-            30.0f,
-            &layout))) {
+            tipText.c_str(), static_cast<UINT32>(tipText.size()), fmt.Get(), 560.0f, 30.0f, &layout))) {
         return;
     }
     DWRITE_TEXT_METRICS m{};
@@ -310,8 +377,8 @@ void EditorToolbar::renderTooltip(ID2D1RenderTarget* rt, float windowWidth) cons
 
     const float tipW = m.width + 18.0f;
     const float tipH = 24.0f;
-    const float tx = std::clamp(item.rect.left, 8.0f, std::max(8.0f, windowWidth - tipW - 8.0f));
-    const float ty = item.rect.bottom + 6.0f;
+    const float tx = std::clamp(anchorRect.left, 8.0f, std::max(8.0f, windowWidth - tipW - 8.0f));
+    const float ty = anchorRect.bottom + 6.0f;
     const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(tx, ty, tx + tipW, ty + tipH), 5.0f, 5.0f);
 
     ComPtr<ID2D1SolidColorBrush> bg, border, fg;
@@ -323,27 +390,42 @@ void EditorToolbar::renderTooltip(ID2D1RenderTarget* rt, float windowWidth) cons
     rt->DrawTextLayout(D2D1::Point2F(tx + 9.0f, ty + 4.0f), layout.Get(), fg.Get());
 }
 
-bool EditorToolbar::onMouseMove(float x, float y) {
-    int hit = -1;
-    for (size_t i = 0; i < items_.size(); ++i) {
-        const auto& r = items_[i].rect;
-        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
-            hit = static_cast<int>(i);
-            break;
-        }
-    }
-    if (hit != hoverIndex_) {
-        hoverIndex_ = hit;
+bool EditorToolbar::onMouseMove(float x, float y, std::optional<float>& outDraggedStrokeWidth) {
+    outDraggedStrokeWidth.reset();
+    if (draggingSlider_ && hasSlider_) {
+        outDraggedStrokeWidth = sliderValueFromX(x);
         return true;
     }
-    return false;
+
+    const bool overSlider = hasSlider_ && x >= sliderRect_.left && x <= sliderRect_.right &&
+                            y >= sliderRect_.top && y <= sliderRect_.bottom;
+    int hit = -1;
+    if (!overSlider) {
+        for (size_t i = 0; i < items_.size(); ++i) {
+            const auto& r = items_[i].rect;
+            if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+                hit = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+    const bool changed = (hit != hoverIndex_) || (overSlider != sliderHovered_);
+    hoverIndex_ = hit;
+    sliderHovered_ = overSlider;
+    return changed;
 }
 
 void EditorToolbar::onMouseLeave() {
     hoverIndex_ = -1;
+    sliderHovered_ = false;
 }
 
-std::optional<ToolbarAction> EditorToolbar::onClick(float x, float y) const {
+std::optional<ToolbarAction> EditorToolbar::onMouseDown(float x, float y) {
+    if (hasSlider_ && x >= sliderRect_.left && x <= sliderRect_.right &&
+        y >= sliderRect_.top && y <= sliderRect_.bottom) {
+        draggingSlider_ = true;
+        return ToolbarAction{ToolbarActionKind::SelectStrokeWidth, ToolKind::Select, {}, sliderValueFromX(x)};
+    }
     for (const auto& item : items_) {
         const auto& r = item.rect;
         if (item.enabled && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
@@ -351,6 +433,10 @@ std::optional<ToolbarAction> EditorToolbar::onClick(float x, float y) const {
         }
     }
     return std::nullopt;
+}
+
+void EditorToolbar::onMouseUp() {
+    draggingSlider_ = false;
 }
 
 } // namespace fastsnip

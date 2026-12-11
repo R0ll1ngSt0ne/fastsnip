@@ -9,15 +9,12 @@ This guide covers every capture workflow, shortcut, editor tool, and tray option
 When launched, FastSnip pre-warms its Direct2D factories, capture buffers, region selector overlay, and editor window in the background (~10 MB RAM idle, 0% CPU) and adds a dark-slate viewfinder icon to the Windows system tray.
 
 - **Left-click** the tray icon to start an immediate region capture.
-- **Right-click** the tray icon to configure:
-  - **Burst Capture Speed**: `10`, `15`, `30` (default), or `60 FPS`
-  - **Max Burst Frames**: `30`, `60`, `90` (default), or `150` frames
-  - **Auto-Save Queue**: toggle background auto-saving, toggle saving annotated copies on accidental close, open or pick the save folder (default `%USERPROFILE%\Pictures\FastSnip`), choose Flat vs Daily (`YYYY-MM-DD`) layout, configure burst handling, set Max Age / Max Size / Max Captures cleanup limits, or click **Run Cleanup Now**
-  - **Auto-Copy Selection to Clipboard**: automatically copies Frame #1 as `PNG + CF_DIB` the moment you finish selecting a region
-  - **Start FastSnip with Windows**: writes/removes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\FastSnip`
-  - **Check for Updates Automatically**: checks GitHub Releases once every 24 hours in the background using a lightweight WinHTTP `HEAD` redirect (no GitHub REST API rate limits, fails silently offline)
-  - **Check for Updates…**: runs an immediate check and opens a clickable tray notification (and **Download Update…** tray item) when a newer version is published
-  - **Show Editor Window**: restores the editor if you minimized/hid it while still holding a capture
+- **Right-click** the tray icon for quick actions (`Capture Region`, `Rapid Burst`, `Multi-Tap`, `Open Editor / Recent Captures`, `Open Auto-Save Folder`, `Check for Updates…`, and **`Settings…`**).
+- Open the full **Native Settings Window** from either **Tray → Settings…** or the **Editor gear icon (`Ctrl+,`)** to configure:
+  - **General & Capture**: Start with Windows, per-user `.fsnip` file association (no admin required), clipboard/editor defaults, and DXGI burst FPS/max frames.
+  - **Auto-Save Queue**: Background queue toggle, save edits on close, document format (**Layered `.fsnip`**, **Flattened PNG / Burst**, or **Both**), destination folder (`Browse…` / `Open`), Flat vs Daily (`YYYY-MM-DD`) layout, and burst handling modes.
+  - **Retention & Cleanup**: Live folder usage readout, Max Age / Max Size / Max Captures pruning rules, and **Run Cleanup Now**.
+  - **Updates & About**: Automatic 24-hour WinHTTP update check toggle, manual check, and quick links to `config.ini` and GitHub Releases.
 
 Settings persist automatically in `%APPDATA%\FastSnip\config.ini`.
 
@@ -59,7 +56,7 @@ Ideal for comparing before/after states or stepping a debugger frame by frame:
 
 | Key | Tool | Usage Notes |
 | :--- | :--- | :--- |
-| **`V`** | Select / Move | Click top annotation to select, drag to reposition, `Delete`/`Backspace` to remove |
+| **`V`** | Select / Reshape | Click annotation to select, drag to move, drag endpoint/corner handles to resize/reshape (dynamically transforms attached eraser masks!), adjust width/color live, `Delete`/`Backspace` to remove |
 | **`A`** | Arrow | Drag from tail to tip; hold **`Shift`** to snap to 45° increments |
 | **`P`** | Freehand Pen | Smooth anti-aliased quadratic ink curve |
 | **`H`** | Highlighter | Translucent flat-cap marker that preserves underlying text/art |
@@ -69,13 +66,15 @@ Ideal for comparing before/after states or stepping a debugger frame by frame:
 | **`T`** | Text | Click canvas to place; type directly; `Enter` inserts newline; `Ctrl+Enter` or click outside commits. Sub-bar controls `A-`/`A+`, `Bold`, and dark readability `Pill BG` |
 | **`N`** | Step Badge | Click to place auto-incrementing numbered callouts (`1`, `2`, `3`...) |
 | **`B`** | Pixelate / Redact | Drag box to mosaic-blur sensitive tokens, keys, or names |
-| **`X`** | Eraser | Sub-bar switches between **Erase Annotations** (removes touched vector strokes) and **Erase Image Pixels** (non-destructively carves true transparent holes) |
+| **`X`** | Circular Eraser | Sub-bar cycles between **Selective Drawing** (carves only the dragged circle from Pen/Highlighter/outlines and dynamically masks Arrows/Shapes/Text so future edits still adapt), **Erase Image Pixels** (carves transparent holes in the base screenshot), and **Whole Object** |
 | **`C`** | Crop | Drag a box on canvas and press **`Enter`** (or click **Apply Crop**). In multi-frame captures, toggle **Crop All Frames: ON/OFF** |
 | **`J`** | Jagged Edge Tear | Two modes in one tool — see Section 4 below |
 
 ### General Editor Shortcuts
 - **Undo / Redo**: `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`) — atomically undoes both single-frame edits and multi-frame batch operations
-- **Stroke width**: `[` / `]` or sub-bar presets (`2`, `4`, `7`, `12`, `20`)
+- **Brush / Eraser Size (Adobe-style)**: **`Alt + Mouse Wheel`**, **`Alt + Right-Drag`** (left/right right over the image), **`[` / `]`**, or drag the continuous **Brush Size Slider (`1–64 px`)** in the sub-toolbar. Shows an exact-scale circular cursor overlay on canvas!
+- **Recent Captures Sidebar**: **`Ctrl+R`** (or clock icon in top-left of toolbar) toggles the asynchronous recent-captures rail backed by local `%LOCALAPPDATA%\FastSnip\thumb_cache\` caching (safe for SMB network shares).
+- **Open File / Settings**: **`Ctrl+O`** opens `.fsnip` layered files or images; **`Ctrl+,`** (or top-right gear icon) opens **FastSnip Settings**.
 - **Zoom**: `Mouse Wheel`, `+` / `-`, `0` (Fit window), `1` (100% 1:1)
 - **Pan**: `Space + Left-Drag` or **Middle-Mouse Drag**
 - **Pixel Grid**: `G` (automatically renders crisp nearest-neighbor pixels at `>= 300%` and grid lines at `>= 400%`)
@@ -100,7 +99,7 @@ FastSnip implements both classic torn-paper visual effects:
 
 - **`Ctrl+C` / Copy**: Copies the active rendered frame to the Windows clipboard in **both** `PNG` (full transparency for Discord, Slack, Chrome, Figma, etc.) and `CF_DIB` (universal compatibility with Paint, Word, etc.).
 - **`Ctrl+Shift+C` / Strip** *(multi-frame)*: Builds a labeled `#1, #2, #3...` grid **Contact Sheet** of all frames and copies it straight to the clipboard.
-- **`Ctrl+S` / Save**: Saves the active frame as `.png`, `.jpg`, or `.bmp`.
+- **`Ctrl+S` / Save**: Saves the active project as layered **`.fsnip`** (keeping all frames, annotations, and dynamic eraser masks editable) or flattened `.png`, `.jpg`, or `.bmp`.
 - **`Ctrl+Shift+S` / All PNG** *(multi-frame)*: Exports every frame as `fastsnip_frame_001.png`, `fastsnip_frame_002.png`, ... into a chosen folder.
 - **GIF** *(multi-frame)*: Encodes all frames into an infinitely looping Animated GIF at the selected playback FPS using Windows WIC.
 

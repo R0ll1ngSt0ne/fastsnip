@@ -32,6 +32,8 @@ enum class IconId {
     Pause,
     Trash,
     Grid,
+    Settings,
+    Recents,
 };
 
 struct EditorPalette {

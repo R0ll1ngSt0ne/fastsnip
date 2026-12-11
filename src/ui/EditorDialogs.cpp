@@ -12,12 +12,34 @@ std::optional<std::wstring> EditorDialogs::pickSaveImagePath(HWND owner, const w
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = owner;
-    ofn.lpstrFilter = L"PNG Image (*.png)\0*.png\0JPEG Image (*.jpg)\0*.jpg\0Bitmap (*.bmp)\0*.bmp\0";
+    ofn.lpstrFilter =
+        L"PNG Image (*.png)\0*.png\0"
+        L"FastSnip Layered Project (*.fsnip)\0*.fsnip\0"
+        L"JPEG Image (*.jpg)\0*.jpg\0"
+        L"Bitmap (*.bmp)\0*.bmp\0";
     ofn.lpstrFile = fileBuf;
     ofn.nMaxFile = MAX_PATH;
     ofn.lpstrDefExt = L"png";
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
     if (GetSaveFileNameW(&ofn)) {
+        return std::wstring(fileBuf);
+    }
+    return std::nullopt;
+}
+
+std::optional<std::wstring> EditorDialogs::pickOpenDocumentPath(HWND owner) {
+    wchar_t fileBuf[MAX_PATH] = {};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter =
+        L"FastSnip & Images (*.fsnip;*.png;*.jpg;*.bmp;*.gif)\0*.fsnip;*.png;*.jpg;*.jpeg;*.bmp;*.gif\0"
+        L"FastSnip Layered Project (*.fsnip)\0*.fsnip\0"
+        L"All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    if (GetOpenFileNameW(&ofn)) {
         return std::wstring(fileBuf);
     }
     return std::nullopt;

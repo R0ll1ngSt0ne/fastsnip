@@ -3,6 +3,7 @@
 #include "model/Annotation.h"
 #include "model/TearEffect.h"
 #include "render/D2DContext.h"
+#include "ui/CanvasToolController.h"
 #include "ui/EditorTheme.h"
 
 #include <d2d1.h>
@@ -21,6 +22,8 @@ enum class ToolbarActionKind {
     CopyContactSheet,
     SaveAllPng,
     SaveGif,
+    ToggleRecents,
+    OpenSettings,
     SelectColor,
     PickCustomColor,
     SelectStrokeWidth,
@@ -29,7 +32,7 @@ enum class ToolbarActionKind {
     ToggleTextBackdrop,
     TextSizeDown,
     TextSizeUp,
-    ToggleEraseMode,
+    CycleEraseMode,
     CropApply,
     CropCancel,
     ToggleApplyAllFrames,
@@ -61,17 +64,19 @@ struct ToolbarState {
     ToolKind activeTool = ToolKind::Arrow;
     ColorRGBA activeColor = EditorPalette::kSwatches[0];
     float strokeWidth = 4.0f;
+    float effectiveDiameter = 4.0f;
     bool shapeFilled = false;
     float textFontSize = 22.0f;
     bool textBold = true;
     bool textBackdrop = true;
-    bool erasePixelsMode = false;
+    EraserMode eraserMode = EraserMode::SelectiveDrawing;
     bool applyAllFrames = true;
     TearBorderConfig tearBorder{};
     bool canUndo = false;
     bool canRedo = false;
     bool isMultiFrame = false;
     bool hasPendingCrop = false;
+    bool recentsOpen = true;
     float zoom = 1.0f;
     bool showPixelGrid = true;
 };
@@ -88,9 +93,11 @@ public:
     void render(ID2D1RenderTarget* rt, const ToolbarState& state) const;
     void renderTooltip(ID2D1RenderTarget* rt, float windowWidth) const;
 
-    bool onMouseMove(float x, float y);
+    bool onMouseMove(float x, float y, std::optional<float>& outDraggedStrokeWidth);
     void onMouseLeave();
-    std::optional<ToolbarAction> onClick(float x, float y) const;
+    std::optional<ToolbarAction> onMouseDown(float x, float y);
+    void onMouseUp();
+    bool isDraggingSlider() const noexcept { return draggingSlider_; }
 
 private:
     struct ButtonItem {
@@ -106,10 +113,18 @@ private:
         ColorRGBA swatchColor{};
     };
 
+    float sliderValueFromX(float x) const noexcept;
+
     D2DContext& d2d_;
     float width_ = 0.0f;
     std::vector<ButtonItem> items_;
     int hoverIndex_ = -1;
+
+    // Interactive continuous Brush/Stroke Size Slider (1..64 px)
+    bool hasSlider_ = false;
+    D2D1_RECT_F sliderRect_{};
+    bool draggingSlider_ = false;
+    bool sliderHovered_ = false;
 };
 
 } // namespace fastsnip

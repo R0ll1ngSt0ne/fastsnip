@@ -2,6 +2,7 @@
 
 #include "render/D2DContext.h"
 #include "render/Exporter.h"
+#include "storage/LayeredDocumentIO.h"
 
 #include <windows.h>
 #include <objbase.h>
@@ -62,9 +63,10 @@ void AutoSaveQueue::enqueueDocument(
     CaptureDocument doc,
     const AutoSaveConfig& config,
     bool isEditedSnapshot,
-    std::function<void(AutoSaveResult)> onSaved) {
+    std::function<void(AutoSaveResult)> onSaved,
+    std::wstring overrideTargetPath) {
     if (!config.enabled || config.folderPath.empty() || doc.empty()) return;
-    if (doc.frameCount() > 1 && config.burstMode == BurstAutoSaveMode::SkipBursts) return;
+    if (doc.frameCount() > 1 && config.burstMode == BurstAutoSaveMode::SkipBursts && overrideTargetPath.empty()) return;
 
     Job job;
     job.isCleanupOnly = false;
@@ -72,6 +74,7 @@ void AutoSaveQueue::enqueueDocument(
     job.config = config;
     job.isEditedSnapshot = isEditedSnapshot;
     job.sequenceId = ++seqCounter_;
+    job.overrideTargetPath = std::move(overrideTargetPath);
     job.onSaved = std::move(onSaved);
 
     {
@@ -177,51 +180,86 @@ void AutoSaveQueue::workerLoop() {
             fs::create_directories(targetDir, ec);
 
             const size_t nFrames = job.doc.frameCount();
-            if (nFrames == 1) {
-                const fs::path outFile = targetDir / (stem + L".png");
-                res.success = exporter.saveFrameToFile(job.doc.frameAt(0), outFile.wstring());
-                res.savedPath = outFile.wstring();
+
+            // If updating an existing .fsnip file in place (e.g. closing Editor with edits), save atomically back to it!
+            if (!job.overrideTargetPath.empty()) {
+                res.success = LayeredDocumentIO::save(d2d, job.doc, job.overrideTargetPath);
+                res.savedPath = job.overrideTargetPath;
             } else {
-                const std::wstring burstTag = stem + L"_burst_" + std::to_wstring(nFrames) + L"f";
-                switch (job.config.burstMode) {
-                    case BurstAutoSaveMode::SubfolderPngs: {
-                        const fs::path burstDir = targetDir / burstTag;
-                        const int saved = exporter.saveAllFramesPng(job.doc, burstDir.wstring(), L"frame");
-                        res.success = (saved > 0);
-                        res.savedPath = burstDir.wstring();
-                        break;
+                const bool saveFsnip = (job.config.format == AutoSaveFormat::LayeredFsnip ||
+                                        job.config.format == AutoSaveFormat::BothFsnipAndPng);
+                const bool saveFlat = (job.config.format == AutoSaveFormat::FlattenedPng ||
+                                       job.config.format == AutoSaveFormat::BothFsnipAndPng);
+
+                if (saveFsnip) {
+                    const std::wstring fsnipName = (nFrames > 1)
+                                                       ? (stem + L"_burst_" + std::to_wstring(nFrames) + L"f.fsnip")
+                                                       : (stem + L".fsnip");
+                    const fs::path fsnipPath = targetDir / fsnipName;
+                    if (LayeredDocumentIO::save(d2d, job.doc, fsnipPath.wstring())) {
+                        res.success = true;
+                        res.savedPath = fsnipPath.wstring();
                     }
-                    case BurstAutoSaveMode::ContactSheetPng: {
-                        const fs::path outFile = targetDir / (burstTag + L"_sheet.png");
-                        const FrameBuffer sheet = exporter.buildContactSheet(job.doc, 4, 12);
-                        res.success = exporter.saveBufferToFile(sheet, outFile.wstring());
-                        res.savedPath = outFile.wstring();
-                        break;
-                    }
-                    case BurstAutoSaveMode::AnimatedGif: {
-                        const fs::path outFile = targetDir / (burstTag + L".gif");
-                        res.success = exporter.saveAnimatedGif(job.doc, outFile.wstring());
-                        res.savedPath = outFile.wstring();
-                        break;
-                    }
-                    case BurstAutoSaveMode::SubfolderAndGif: {
-                        const fs::path burstDir = targetDir / burstTag;
-                        const int saved = exporter.saveAllFramesPng(job.doc, burstDir.wstring(), L"frame");
-                        const fs::path gifFile = targetDir / (burstTag + L".gif");
-                        const bool gifOk = exporter.saveAnimatedGif(job.doc, gifFile.wstring());
-                        res.success = (saved > 0) || gifOk;
-                        res.savedPath = burstDir.wstring();
-                        break;
-                    }
-                    case BurstAutoSaveMode::FirstFrameOnly: {
+                }
+
+                if (saveFlat) {
+                    if (nFrames == 1) {
                         const fs::path outFile = targetDir / (stem + L".png");
-                        res.success = exporter.saveFrameToFile(job.doc.frameAt(0), outFile.wstring());
-                        res.savedPath = outFile.wstring();
-                        break;
+                        if (exporter.saveFrameToFile(job.doc.frameAt(0), outFile.wstring())) {
+                            res.success = true;
+                            if (res.savedPath.empty()) res.savedPath = outFile.wstring();
+                        }
+                    } else {
+                        const std::wstring burstTag = stem + L"_burst_" + std::to_wstring(nFrames) + L"f";
+                        switch (job.config.burstMode) {
+                            case BurstAutoSaveMode::SubfolderPngs: {
+                                const fs::path burstDir = targetDir / burstTag;
+                                if (exporter.saveAllFramesPng(job.doc, burstDir.wstring(), L"frame") > 0) {
+                                    res.success = true;
+                                    if (res.savedPath.empty()) res.savedPath = burstDir.wstring();
+                                }
+                                break;
+                            }
+                            case BurstAutoSaveMode::ContactSheetPng: {
+                                const fs::path outFile = targetDir / (burstTag + L"_sheet.png");
+                                const FrameBuffer sheet = exporter.buildContactSheet(job.doc, 4, 12);
+                                if (exporter.saveBufferToFile(sheet, outFile.wstring())) {
+                                    res.success = true;
+                                    if (res.savedPath.empty()) res.savedPath = outFile.wstring();
+                                }
+                                break;
+                            }
+                            case BurstAutoSaveMode::AnimatedGif: {
+                                const fs::path outFile = targetDir / (burstTag + L".gif");
+                                if (exporter.saveAnimatedGif(job.doc, outFile.wstring())) {
+                                    res.success = true;
+                                    if (res.savedPath.empty()) res.savedPath = outFile.wstring();
+                                }
+                                break;
+                            }
+                            case BurstAutoSaveMode::SubfolderAndGif: {
+                                const fs::path burstDir = targetDir / burstTag;
+                                const int saved = exporter.saveAllFramesPng(job.doc, burstDir.wstring(), L"frame");
+                                const fs::path gifFile = targetDir / (burstTag + L".gif");
+                                const bool gifOk = exporter.saveAnimatedGif(job.doc, gifFile.wstring());
+                                if (saved > 0 || gifOk) {
+                                    res.success = true;
+                                    if (res.savedPath.empty()) res.savedPath = burstDir.wstring();
+                                }
+                                break;
+                            }
+                            case BurstAutoSaveMode::FirstFrameOnly: {
+                                const fs::path outFile = targetDir / (stem + L".png");
+                                if (exporter.saveFrameToFile(job.doc.frameAt(0), outFile.wstring())) {
+                                    res.success = true;
+                                    if (res.savedPath.empty()) res.savedPath = outFile.wstring();
+                                }
+                                break;
+                            }
+                            case BurstAutoSaveMode::SkipBursts:
+                                break;
+                        }
                     }
-                    case BurstAutoSaveMode::SkipBursts:
-                        res.success = false;
-                        break;
                 }
             }
 

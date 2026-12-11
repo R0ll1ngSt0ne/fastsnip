@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "1.2.0",
+    [string]$Version = "1.3.0",
     [string]$BuildDir = (Join-Path $PSScriptRoot "..\build"),
     [string]$OutputDir = (Join-Path $PSScriptRoot "..\dist"),
     [switch]$RequireInstaller

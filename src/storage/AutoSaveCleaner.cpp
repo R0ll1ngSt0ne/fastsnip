@@ -83,6 +83,25 @@ int64_t AutoSaveCleaner::currentEpochSeconds() noexcept {
     return duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
 }
 
+FolderUsageStats AutoSaveCleaner::inspect(const AutoSaveConfig& config) {
+    FolderUsageStats stats;
+    if (config.folderPath.empty()) return stats;
+
+    const fs::path root(config.folderPath);
+    std::error_code ec;
+    if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) {
+        return stats;
+    }
+
+    std::vector<ManagedEntry> entries;
+    collectFromDirectory(root, entries);
+    stats.captureCount = static_cast<int>(entries.size());
+    for (const auto& e : entries) {
+        stats.totalBytes += e.sizeBytes;
+    }
+    return stats;
+}
+
 CleanupSummary AutoSaveCleaner::run(const AutoSaveConfig& config, int64_t nowEpochSec) {
     CleanupSummary summary;
     if (config.folderPath.empty()) return summary;

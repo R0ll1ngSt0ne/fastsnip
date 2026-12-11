@@ -1,9 +1,14 @@
 cmake_minimum_required(VERSION 3.24)
-project(FastSnip VERSION 1.0.0 LANGUAGES CXX)
+
+set(FASTSNIP_VERSION "1.0.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
+project(FastSnip VERSION ${FASTSNIP_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Link MSVC runtime statically so FastSnip.exe runs on any Windows 10/11 PC with zero VC++ redist dependencies
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 if(MSVC)
     add_compile_options(/W4 /permissive- /utf-8 /EHsc /MP)
@@ -47,6 +52,14 @@ target_link_libraries(fastsnip_engine PUBLIC
     ole32
 )
 
+# Configure Windows version info & application icon resource
+set(FASTSNIP_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/fastsnip.ico")
+configure_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/FastSnip.rc.in
+    ${CMAKE_CURRENT_BINARY_DIR}/FastSnip.rc
+    @ONLY
+)
+
 # Main Windows GUI executable
 add_executable(FastSnip WIN32
     src/main.cpp
@@ -63,6 +76,7 @@ add_executable(FastSnip WIN32
     src/ui/EditorToolbar.cpp
     src/ui/FilmstripBar.cpp
     src/ui/EditorWindow.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/FastSnip.rc
     src/FastSnip.manifest
 )
 target_include_directories(FastSnip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -77,12 +91,11 @@ target_link_libraries(FastSnip PRIVATE
     winmm
 )
 
-# Enable Per-Monitor DPI Awareness V2 via manifest
+# Enable Per-Monitor DPI Awareness V2 via embedded manifest
 if(MSVC)
     set_target_properties(FastSnip PROPERTIES
         LINK_FLAGS "/MANIFEST:EMBED /MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/src/FastSnip.manifest"
     )
-    # Remove manifest from source list so MSVC doesn't complain about unknown file type
     set_source_files_properties(src/FastSnip.manifest PROPERTIES HEADER_FILE_ONLY TRUE)
 endif()
 

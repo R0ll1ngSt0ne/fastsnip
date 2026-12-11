@@ -1,67 +1,55 @@
 # FastSnip
 
-Ultra-low-latency native **C++20 / Direct2D / DXGI** screen capture and multi-frame annotation editor for Windows (built specifically for instant Godot & game debugging workflows).
+[![CI](https://github.com/R0ll1ngSt0ne/fastsnip/actions/workflows/ci.yml/badge.svg)](https://github.com/R0ll1ngSt0ne/fastsnip/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/R0ll1ngSt0ne/fastsnip?display_name=tag)](https://github.com/R0ll1ngSt0ne/fastsnip/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-blue)](https://github.com/R0ll1ngSt0ne/fastsnip/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Stays silently resident in the system tray (~10 MB idle RAM, 0% CPU) with pre-warmed Direct2D windows and capture buffers so pressing **`PrintScreen`** freezes your multi-monitor desktop in **milliseconds**.
+**Ultra-low-latency native C++20 / Direct2D / DXGI screen capture and multi-frame annotation editor for Windows.**
+
+Built to replace Windows Snipping Tool when debugging games (Godot, Vulkan, D3D12) and fast-moving UIs. FastSnip stays quietly resident in the system tray (~10 MB idle RAM, 0% CPU) with pre-warmed Direct2D windows and capture buffers so pressing **`PrintScreen`** freezes your entire multi-monitor desktop in milliseconds — with **zero VC++ redistributable dependencies**.
 
 ---
 
-## Global Hotkeys (Resident in System Tray)
+## Download & Install
+
+Grab the latest build from [**GitHub Releases**](https://github.com/R0ll1ngSt0ne/fastsnip/releases/latest):
+
+- **Windows Installer (`FastSnip-Setup-*-x64.exe`)** — per-user or all-users Inno Setup installer with Start Menu entry, optional auto-start with Windows, and clean uninstall.
+- **Portable ZIP (`FastSnip-*-win64-portable.zip`)** — standalone statically linked `FastSnip.exe`, run from anywhere.
+
+---
+
+## Key Features
+
+- **Instant `PrintScreen` Takeover** — intercepts `PrintScreen` via a non-blocking `WH_KEYBOARD_LL` hook before Windows Snipping Tool wakes up.
+- **Multi-Monitor & Per-Monitor DPI V2 Aware** — freezes arbitrary multi-monitor virtual desktops with a live **8× pixel magnifier loupe**, exact `(X, Y)` cursor readout, and `#RRGGBB` color sampler.
+- **Capture-First Multi-Frame Burst & Multi-Tap**:
+  - **`Shift + PrintScreen`** records a rapid burst via hardware **DXGI Desktop Duplication** (`10 / 15 / 30 / 60 FPS`) with a capture-excluded HUD (`WDA_EXCLUDEFROMCAPTURE` — invisible in screenshots).
+  - **`Ctrl + PrintScreen`** snaps manual step-by-step keyframes until you press `Enter`.
+  - Scrub frames (`Mouse Wheel` / `←` `→`), play/pause (`Space`), and toggle **Onion-Skin (`O`)** *right inside the region selector*, then draw one rectangle to **crop all frames identically** and open every frame in the Editor.
+- **Hardware-Accelerated Direct2D Editor**:
+  - **Annotate**: Select/Move (`V`), Arrow (`A`), Freehand Pen (`P`), translucent Highlighter (`H`), Line (`L`), Rectangle (`R`), Ellipse (`E`), inline Text (`T` with dark readability pill), auto-incrementing Step Badges (`N`), Pixelate/Redact (`B`), and dual-mode Eraser (`X` — erase vector annotations or carve transparent pixel holes).
+  - **Jagged Edge Tear (`J`)**: organic torn-paper borders on any combination of Top/Bottom/Left/Right with drop shadow + **Split-Tear Strip Cut** (drag across the image to tear out a middle band and stitch both halves with a jagged torn seam).
+  - **Crop (`C`) & Pixel-Inspection Zoom (`10%–3200%`)**: nearest-neighbor sharp pixels at `>= 300%`, toggleable pixel grid (`G`) at `>= 400%`, `Space+Drag` / Middle-Mouse pan, and synchronized multi-frame crop/tear.
+  - **Fast Multi-Format Export**: `Ctrl+C` copies `PNG` (preserving transparent torn edges) + `CF_DIB`, `Ctrl+Shift+C` copies a labeled multi-frame **Contact Sheet**, `Ctrl+S` saves PNG/JPG/BMP, `Ctrl+Shift+S` exports numbered PNGs, and **GIF** exports a native looping Animated GIF.
+
+---
+
+## Global Hotkeys
 
 | Hotkey | Action |
 | :--- | :--- |
-| **`PrintScreen`** | Instant full-virtual-desktop capture → Region Selector → Auto-copy + open Editor *(intercepts PrintScreen before Windows Snipping Tool)* |
-| **`Shift + PrintScreen`** | **Start / Stop Timed Rapid Burst** (default 30 FPS via hardware DXGI Desktop Duplication, configurable 10/15/30/60 FPS) → Region Selector with live frame scrubbing & onion-skin → crops **all** frames identically and opens them all in the Editor |
-| **`Ctrl + PrintScreen`** | **Multi-Tap Frame Capture** — press repeatedly to snap exact moments; press **`Enter`** (or click **Crop All** on the capture-excluded HUD pill) to select one region and crop all tapped frames into the Editor |
-| **`Esc`** *(during Burst/Tap)* | Cancel active burst or multi-tap capture |
-
-*(The floating Burst/Tap HUD uses `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` so it is visible to your eyes while staying 100% invisible in every captured frame.)*
+| **`PrintScreen`** | Instant region capture → auto-copy + open Editor |
+| **`Shift + PrintScreen`** | Start / stop Timed Rapid Burst (`30 FPS` default) → crop all frames in selector |
+| **`Ctrl + PrintScreen`** | Multi-Tap capture (press per keyframe, **`Enter`** to crop all frames) |
+| **`Esc`** *(during Burst/Tap)* | Cancel active multi-frame recording |
 
 ---
 
-## Region Selector Shortcuts
+## Documentation
 
-- **Drag & release**: Immediately crops all captured frames, copies Frame #1 to clipboard (`PNG` + `CF_DIB`), and opens the Editor.
-- **`Ctrl` + release**: Quick Copy Only (copies to clipboard without opening Editor).
-- **`Shift` + release**: Enter Fine-Tune Mode (drag handles or use `Arrow` keys to nudge `1 px` / `Shift+Arrow` to resize `1 px`, then `Enter`).
-- **Double-Click**: Capture full monitor under cursor.
-- **`M` / `A`**: Select active monitor / entire virtual desktop.
-- **Multi-frame scrubbing**: `Mouse Wheel` or `←`/`→` scrubs frames, `Space` plays/pauses, `O` toggles Onion-Skin so you never clip moving animations.
-
----
-
-## Editor Features & Shortcuts
-
-- **Tools**:
-  - `V` Select / Move (`Delete` removes selected)
-  - `A` Arrow, `P` Freehand Pen, `H` Translucent Highlighter, `L` Line, `R` Rectangle, `E` Ellipse (`Shift` snaps 45° / square / circle)
-  - `T` Inline Text (with optional dark readability pill, bold, size `A-`/`A+`)
-  - `N` Auto-incrementing Step Number Badges (`1`, `2`, `3`...)
-  - `B` Pixelate / Redact mosaic
-  - `X` Eraser — toggle between **Erase Annotations** and **Erase Image Pixels** (true transparent holes)
-  - `C` Interactive Crop (`Enter` applies; optionally crops **all frames** in sync)
-  - `J` **Jagged Edge Tear**:
-    - Toggle organic torn-paper borders on **Top / Bottom / Left / Right / All 4** with optional drop shadow, depth `-/+`, and **Re-Tear** seed randomizer.
-    - **Drag vertically or horizontally across the canvas** to cut out a middle strip and stitch both halves back together with a jagged torn-paper seam!
-- **Zoom & Pixel Inspection**:
-  - `Mouse Wheel` / `+` / `-` smooth GPU zoom (`10%` – `3200%`), `0` Fit, `1` 100%, `G` Pixel Grid (nearest-neighbor sharp pixels at `>= 300%` + grid at `>= 400%`)
-  - `Space + Drag` or Middle-Mouse Drag to pan
-  - Live `(x, y)` coordinate + `#RRGGBB` pixel hex readout in status bar
-- **Multi-Frame Filmstrip** *(when > 1 frame)*:
-  - `←`/`→` or `,`/`.` switch frames, `Space` Play/Pause, `O` Onion-Skin, `Ann->All` copies active frame annotations to all frames, `Trash` deletes frame
-- **Undo / Redo & Export**:
-  - `Ctrl+Z` / `Ctrl+Y` full Undo/Redo across single-frame and multi-frame batch operations
-  - `Ctrl+C` Copy current frame (`PNG` with alpha transparency for torn edges + `CF_DIB`)
-  - `Ctrl+Shift+C` Copy labeled multi-frame **Contact Sheet / Sprite Strip** to clipboard
-  - `Ctrl+S` Save PNG / JPG / BMP • `Ctrl+Shift+S` Save All Frames as numbered PNGs • **GIF** button exports a looping Animated GIF
-
----
-
-## Building from Source (MSVC 2022 + CMake + Ninja)
-
-```powershell
-# Inside a Visual Studio 2022 x64 Native Tools environment:
-cmake -S C:\Work\fastsnip -B C:\Work\fastsnip\build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build C:\Work\fastsnip\build
-ctest --test-dir C:\Work\fastsnip\build --output-on-failure
-```
+- [**User Guide**](docs/USER_GUIDE.md) — complete walkthrough of single snip, burst/tap workflows, all editor tools, torn edges, and troubleshooting
+- [**Architecture**](docs/ARCHITECTURE.md) — SOLID C++20 module design, latency pipeline, hybrid DXGI/GDI engine, and thread model
+- [**Building & Packaging**](docs/BUILDING.md) — local MSVC/CMake/Ninja compilation, tests, benchmarks, and Inno Setup packaging
+- [**Changelog**](CHANGELOG.md) • [**Contributing**](CONTRIBUTING.md) • [**MIT License**](LICENSE)

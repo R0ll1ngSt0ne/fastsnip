@@ -1,0 +1,94 @@
+name: Release Windows Installer
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows-x64:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC x64 Developer Environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Determine release version & tag
+        id: meta
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $version = "${{ inputs.version }}".TrimStart('v')
+            $tag = "v$version"
+          } else {
+            $tag = "${{ github.ref_name }}"
+            $version = $tag.TrimStart('v')
+          }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Expected MAJOR.MINOR.PATCH version, got '$version'"
+          }
+          echo "version=$version" >> $env:GITHUB_OUTPUT
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          Write-Host "Releasing FastSnip $tag (version $version)"
+
+      - name: Configure CMake (Release x64, Ninja)
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFASTSNIP_VERSION="${{ steps.meta.outputs.version }}"
+
+      - name: Build FastSnip & unit tests
+        run: |
+          cmake --build build
+
+      - name: Run unit tests (CTest)
+        run: |
+          ctest --test-dir build --output-on-failure -V
+
+      - name: Ensure Inno Setup 6 is available
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc) -and -not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Package Windows Installer & Portable ZIP
+        run: |
+          pwsh -File scripts/package_release.ps1 -Version "${{ steps.meta.outputs.version }}" -BuildDir build -OutputDir dist -RequireInstaller
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: FastSnip ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          body: |
+            ## FastSnip ${{ steps.meta.outputs.tag }} (Windows x64)
+
+            ### Downloads
+            - **`FastSnip-Setup-${{ steps.meta.outputs.version }}-x64.exe`** — Native Windows installer (no admin required, optional Start with Windows, Start Menu entry, clean uninstall).
+            - **`FastSnip-${{ steps.meta.outputs.version }}-win64-portable.zip`** — Standalone statically linked portable executable (zero VC++ Redistributable required).
+            - **`SHA256SUMS.txt`** — SHA-256 verification checksums.
+
+            ### Quick Hotkeys
+            - **`PrintScreen`** — Instant multi-monitor snip → copy & edit
+            - **`Shift + PrintScreen`** — Timed rapid burst capture (`30 FPS` default, DXGI) → scrub & crop all frames
+            - **`Ctrl + PrintScreen`** — Step-by-step multi-tap capture (`Enter` to crop all frames)
+          files: |
+            dist/FastSnip-Setup-${{ steps.meta.outputs.version }}-x64.exe
+            dist/FastSnip-${{ steps.meta.outputs.version }}-win64-portable.zip
+            dist/SHA256SUMS.txt

@@ -1,0 +1,46 @@
+# FastSnip Architecture
+
+FastSnip is a zero-dependency native **C++20** Win32 desktop application structured strictly around **Single Responsibility (SRP)**, **Dependency Inversion**, and **pre-warmed GPU/window pipelines**.
+
+---
+
+## High-Level Data Flow
+
+```mermaid
+flowchart LR
+    Key["GlobalHotkeyHook\n(WH_KEYBOARD_LL)"] -->|PostMessage| Ctrl["AppController"]
+    Tray["TrayIcon"] -->|WM_COMMAND| Ctrl
+    Ctrl --> Cap["CaptureEngine\n(Hybrid GDI + DXGI)"]
+    Cap -->|Live Progress| Hud["BurstHudWindow\n(WDA_EXCLUDEFROMCAPTURE)"]
+    Cap -->|CaptureSession| Ov["OverlayWindow\n(Pre-Warmed D2D)"]
+    Ov -->|Crop PixelRect| Ctrl
+    Ctrl -->|Auto-Copy Frame 0| Exp["Exporter\n(WIC + Clipboard)"]
+    Ctrl -->|CaptureDocument| Ed["EditorWindow\n(Pre-Warmed D2D)"]
+    Ed --> Tools["CanvasToolController"]
+    Ed --> TB["EditorToolbar"]
+    Ed --> FS["FilmstripBar"]
+    Ed --> Ren["CanvasRenderer"]
+    Ed --> Exp
+```
+
+---
+
+## Bounded Domain Layers
+
+| Layer | Directory | Responsibility | UI Coupling |
+| :--- | :--- | :--- | :--- |
+| **Core Model** (`fastsnip_core`) | `src/model/` | Pure value types (`Geometry`, `Annotation`), deterministic jagged-edge polygon & split-tear pixel stitcher (`TearEffect`), single-frame (`FrameDocument`) and multi-frame (`CaptureDocument`) state + atomic Undo/Redo history | **None** (100% unit-testable) |
+| **Capture Engine** (`fastsnip_engine`) | `src/capture/` | `ICaptureBackend` abstraction with `GdiCaptureBackend` (pre-warmed top-down 32bpp DIBSection + 64-bit SIMD-friendly alpha fill), `DxgiCaptureBackend` (multi-adapter/multi-output `IDXGIOutputDuplication`), and `CaptureEngine` (single-shot, multi-tap, high-priority threaded burst recorder) | Headless Win32/DXGI |
+| **Rendering & Export** (`fastsnip_engine`) | `src/render/` | Shared `D2DContext` (`ID2D1Factory1`, `IDWriteFactory`, `IWICImagingFactory`), unified `CanvasRenderer` (used identically for live interactive editing and offscreen rasterization), and `Exporter` (`PNG` + `CF_DIB` clipboard, PNG/JPG/BMP save, labeled Contact Sheet, looping WIC Animated GIF) | Headless D2D/WIC |
+| **Presentation UI** (`FastSnip`) | `src/ui/` | `BurstHudWindow`, `OverlayWindow` + `OverlayHudRenderer`, `EditorWindow` composing `CanvasToolController`, `EditorToolbar`, `FilmstripBar`, `EditorDialogs`, and `EditorTheme` (pure Direct2D vector icons) | Win32 + Direct2D |
+| **Application Shell** (`FastSnip`) | `src/app/` | `AppController` thin coordinator, `GlobalHotkeyHook`, `TrayIcon`, `AppConfig` (`%APPDATA%\FastSnip\config.ini` + startup registry) | Win32 |
+
+---
+
+## Why FastSnip Feels Instant
+
+1. **Zero Process Cold-Start**: FastSnip stays resident in the tray (`~10 MB` idle RSS). Direct2D/DirectWrite/WIC factories, the `OverlayWindow` HWND + render target, `EditorWindow` HWND + render target, `BurstHudWindow`, and the virtual-desktop DIBSection are all created once at startup.
+2. **Non-Blocking Low-Level Keyboard Hook**: `GlobalHotkeyHook::lowLevelKeyboardProc` performs only atomic flag checks + `PostMessageW` and returns immediately (`< 50 µs`), avoiding input lag and Windows `LowLevelHooksTimeout` eviction.
+3. **Zero Idle GPU/MPO Overhead**: Idle single-shot captures use the pre-warmed DIBSection (avoiding persistent DXGI Desktop Duplication sessions that can interfere with MPO/DRM/G-Sync while gaming), and activate multi-monitor `IDXGIOutputDuplication` strictly during active rapid bursts (with automatic zero-motion monitor seeding from Frame 0 and seamless fallback if DXGI access is lost).
+4. **Immediate Present & Bitmap Caching**: `OverlayWindow` uses `D2D1_PRESENT_OPTIONS_IMMEDIATELY` with an explicit `96 DPI` 1:1 physical-pixel render target and synchronously renders on show (zero fade-in animation). `EditorWindow` caches effective premultiplied bitmaps keyed by `(frameIndex, revision)` so pan/zoom/annotations run smoothly at native display refresh rates.
+5. **Non-Destructive Pixel Erasing & Unified Undo/Redo**: `PixelErase` strokes live in the annotation list and carve soft-feathered alpha holes into the cached effective bitmap, keeping `baseImage` intact for instant Undo/Redo. `CaptureDocument` tracks both per-frame snapshots and full multi-frame snapshots (for batch crop, batch torn edges, split-tear, and frame deletion) in one unified history stack.

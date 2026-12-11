@@ -1,0 +1,110 @@
+# FastSnip User Guide
+
+This guide covers every capture workflow, shortcut, editor tool, and tray option in **FastSnip**.
+
+---
+
+## 1. Running Resident in the System Tray
+
+When launched, FastSnip pre-warms its Direct2D factories, capture buffers, region selector overlay, and editor window in the background (~10 MB RAM idle, 0% CPU) and adds a dark-slate viewfinder icon to the Windows system tray.
+
+- **Left-click** the tray icon to start an immediate region capture.
+- **Right-click** the tray icon to configure:
+  - **Burst Capture Speed**: `10`, `15`, `30` (default), or `60 FPS`
+  - **Max Burst Frames**: `30`, `60`, `90` (default), or `150` frames
+  - **Auto-Copy Selection to Clipboard**: automatically copies Frame #1 as `PNG + CF_DIB` the moment you finish selecting a region
+  - **Start FastSnip with Windows**: writes/removes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\FastSnip`
+  - **Show Editor Window**: restores the editor if you minimized/hid it while still holding a capture
+
+Settings persist automatically in `%APPDATA%\FastSnip\config.ini`.
+
+---
+
+## 2. Capture Modes
+
+### Single Frame (`PrintScreen`)
+1. Press **`PrintScreen`** from anywhere (including fullscreen/borderless Godot games).
+2. Your multi-monitor desktop freezes instantly.
+3. Drag a rectangle over the target area:
+   - **Normal release**: copies to clipboard and opens the Editor.
+   - **`Ctrl` + release**: copies straight to clipboard without opening the Editor.
+   - **`Shift` + release**: pauses in **Fine-Tune Mode** so you can adjust corners/edges or nudge by `1 px` (`Arrow` keys move, `Shift+Arrow` resizes, `Enter` confirms).
+   - **Double-click**: captures the full monitor under the cursor.
+   - **`M`** / **`A`**: selects the active monitor / entire virtual desktop.
+   - **`Esc` or Right-Click**: cancels instantly.
+
+### Timed Rapid Burst (`Shift + PrintScreen`)
+Ideal for capturing animation glitches, lip-sync frames, hitboxes, or frame-to-frame transitions:
+1. Press **`Shift + PrintScreen`** to begin recording across all monitors using hardware **DXGI Desktop Duplication**.
+2. A compact floating pill appears at top-center (`REC 14/90 • 30 FPS`). Because it uses `WDA_EXCLUDEFROMCAPTURE`, it is visible to your eyes while **100% invisible inside every captured frame**.
+3. Press **`Shift + PrintScreen`** again or **`Enter`** (or click **Crop All**) to stop recording. (Press **`Esc`** to discard.)
+4. The region selector opens over the recorded sequence:
+   - Scrub through frames with **`Mouse Wheel`** or **`←` / `→`** while keeping your crop box positioned.
+   - Press **`Space`** to play/pause the captured animation live.
+   - Press **`O`** to toggle **Onion-Skin** (blends Frame 1 at 40% so you can verify moving sprites stay inside your selection).
+5. Drag and release once → **all captured frames** are cropped identically to that exact rectangle and opened together in the Editor!
+
+### Step-by-Step Multi-Tap (`Ctrl + PrintScreen`)
+Ideal for comparing before/after states or stepping a debugger frame by frame:
+1. Press **`Ctrl + PrintScreen`** to snap Frame #1. A capture-excluded HUD pill shows `TAP 1 frame`.
+2. Advance your game/UI and press **`Ctrl + PrintScreen`** again for each moment you want (up to 60 frames).
+3. Press **`Enter`** (or `Ctrl+Shift+PrintScreen`, or click **Crop All**) to select one region and crop every tapped frame into the Editor.
+
+---
+
+## 3. Editor Tools & Shortcuts
+
+| Key | Tool | Usage Notes |
+| :--- | :--- | :--- |
+| **`V`** | Select / Move | Click top annotation to select, drag to reposition, `Delete`/`Backspace` to remove |
+| **`A`** | Arrow | Drag from tail to tip; hold **`Shift`** to snap to 45° increments |
+| **`P`** | Freehand Pen | Smooth anti-aliased quadratic ink curve |
+| **`H`** | Highlighter | Translucent flat-cap marker that preserves underlying text/art |
+| **`L`** | Line | Straight line; hold **`Shift`** to snap to 45° |
+| **`R`** | Rectangle | Outlined or translucent-filled (`Filled` toggle); hold **`Shift`** for square |
+| **`E`** | Ellipse | Outlined or translucent-filled (`Filled` toggle); hold **`Shift`** for circle |
+| **`T`** | Text | Click canvas to place; type directly; `Enter` inserts newline; `Ctrl+Enter` or click outside commits. Sub-bar controls `A-`/`A+`, `Bold`, and dark readability `Pill BG` |
+| **`N`** | Step Badge | Click to place auto-incrementing numbered callouts (`1`, `2`, `3`...) |
+| **`B`** | Pixelate / Redact | Drag box to mosaic-blur sensitive tokens, keys, or names |
+| **`X`** | Eraser | Sub-bar switches between **Erase Annotations** (removes touched vector strokes) and **Erase Image Pixels** (non-destructively carves true transparent holes) |
+| **`C`** | Crop | Drag a box on canvas and press **`Enter`** (or click **Apply Crop**). In multi-frame captures, toggle **Crop All Frames: ON/OFF** |
+| **`J`** | Jagged Edge Tear | Two modes in one tool — see Section 4 below |
+
+### General Editor Shortcuts
+- **Undo / Redo**: `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`) — atomically undoes both single-frame edits and multi-frame batch operations
+- **Stroke width**: `[` / `]` or sub-bar presets (`2`, `4`, `7`, `12`, `20`)
+- **Zoom**: `Mouse Wheel`, `+` / `-`, `0` (Fit window), `1` (100% 1:1)
+- **Pan**: `Space + Left-Drag` or **Middle-Mouse Drag**
+- **Pixel Grid**: `G` (automatically renders crisp nearest-neighbor pixels at `>= 300%` and grid lines at `>= 400%`)
+- **Multi-Frame Controls**: `←` / `→` (or `,` / `.`) switch frames, `Shift + Mouse Wheel` steps frames, `Space` plays/pauses flipbook, `O` toggles Onion-Skin
+- **Close Editor (back to tray)**: `Esc` (clears captured frame memory immediately while staying pre-warmed in tray)
+
+---
+
+## 4. Jagged Edge Tear (`J`)
+
+FastSnip implements both classic torn-paper visual effects:
+
+1. **Torn Borders**: Click **`Top`**, **`Bot`**, **`Left`**, **`Right`**, **`All 4`**, or **`None`** in the sub-bar. Adjust **`Shadow`**, **`Depth-` / `Depth+`**, or click **`Re-Tear`** to randomize the organic tooth pattern. Exported PNGs and clipboard `PNG` data preserve full alpha transparency and drop shadows outside the torn edge.
+2. **Split-Tear Strip Cut**: With the Tear tool active, **drag directly across the canvas**:
+   - Drag **vertically** to tear out a horizontal strip and stitch the top + bottom halves together with a jagged torn seam.
+   - Drag **horizontally** to tear out a vertical strip and stitch the left + right halves together.
+   - Toggle **All Frames: ON** to apply the exact same border tear or split-tear cut across every frame in a burst capture.
+
+---
+
+## 5. Copying & Exporting
+
+- **`Ctrl+C` / Copy**: Copies the active rendered frame to the Windows clipboard in **both** `PNG` (full transparency for Discord, Slack, Chrome, Figma, etc.) and `CF_DIB` (universal compatibility with Paint, Word, etc.).
+- **`Ctrl+Shift+C` / Strip** *(multi-frame)*: Builds a labeled `#1, #2, #3...` grid **Contact Sheet** of all frames and copies it straight to the clipboard.
+- **`Ctrl+S` / Save**: Saves the active frame as `.png`, `.jpg`, or `.bmp`.
+- **`Ctrl+Shift+S` / All PNG** *(multi-frame)*: Exports every frame as `fastsnip_frame_001.png`, `fastsnip_frame_002.png`, ... into a chosen folder.
+- **GIF** *(multi-frame)*: Encodes all frames into an infinitely looping Animated GIF at the selected playback FPS using Windows WIC.
+
+---
+
+## 6. Troubleshooting
+
+- **Windows Snipping Tool still opens on `PrintScreen`**: Make sure `FastSnip.exe` is running (check the system tray). If you are inside an elevated (Administrator) window, Windows UIPI blocks non-elevated keyboard hooks from receiving keystrokes while that elevated window has focus — launch FastSnip as Administrator if you regularly capture inside elevated tools.
+- **HDR Displays**: DXGI Desktop Duplication uses 8-bit SDR surfaces directly and automatically falls back to DWM-tone-mapped GDI capture when an HDR `RGBA16F` desktop surface is detected so screenshots stay properly exposed instead of washed out.
+- **Does FastSnip auto-save files to disk?**: No — captures remain strictly in RAM until you explicitly Save or Export. Closing the Editor releases captured pixel buffers right away.

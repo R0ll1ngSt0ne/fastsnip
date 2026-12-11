@@ -37,6 +37,8 @@ bool EditorWindow::create() {
     wc.style = CS_DBLCLKS;
     wc.lpfnWndProc = wndProc;
     wc.hInstance = hInstance_;
+    wc.hIcon = LoadIconW(hInstance_, MAKEINTRESOURCEW(101));
+    wc.hIconSm = static_cast<HICON>(LoadImageW(hInstance_, MAKEINTRESOURCEW(101), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR));
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.lpszClassName = kEditorClassName;
     RegisterClassExW(&wc);

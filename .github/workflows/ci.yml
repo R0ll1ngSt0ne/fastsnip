@@ -1,0 +1,64 @@
+name: CI Build & Installer
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-windows-x64:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC x64 Developer Environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Resolve version string
+        id: ver
+        run: |
+          $raw = (Select-String -Path CMakeLists.txt -Pattern 'FASTSNIP_VERSION\s+"([^"]+)"').Matches[0].Groups[1].Value
+          echo "version=$raw" >> $env:GITHUB_OUTPUT
+          Write-Host "Building FastSnip version: $raw"
+
+      - name: Configure CMake (Release x64, Ninja)
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFASTSNIP_VERSION="${{ steps.ver.outputs.version }}"
+
+      - name: Build FastSnip & unit tests
+        run: |
+          cmake --build build
+
+      - name: Run unit tests (CTest)
+        run: |
+          ctest --test-dir build --output-on-failure -V
+
+      - name: Ensure Inno Setup 6 is available
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc) -and -not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Package Windows Installer & Portable ZIP
+        run: |
+          pwsh -File scripts/package_release.ps1 -Version "${{ steps.ver.outputs.version }}" -BuildDir build -OutputDir dist -RequireInstaller
+
+      - name: Upload CI artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: FastSnip-win64-${{ steps.ver.outputs.version }}
+          path: |
+            dist/FastSnip-Setup-*-x64.exe
+            dist/FastSnip-*-win64-portable.zip
+            dist/SHA256SUMS.txt
+          retention-days: 30

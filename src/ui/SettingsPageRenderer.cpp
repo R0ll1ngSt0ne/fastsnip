@@ -1,0 +1,361 @@
+#include "ui/SettingsPageRenderer.h"
+
+#include "ui/EditorDialogs.h"
+#include "ui/EditorTheme.h"
+
+#include <iomanip>
+#include <sstream>
+#include <vector>
+#include <windows.h>
+#include <shellapi.h>
+#include <wrl/client.h>
+
+namespace fastsnip {
+
+using Microsoft::WRL::ComPtr;
+
+namespace {
+const std::vector<int> kFpsValues = {10, 15, 30, 60};
+const std::vector<int> kMaxFrameValues = {30, 60, 90, 150};
+const std::vector<int> kAgeValues = {0, 7, 14, 30, 90};
+const std::vector<int> kSizeValues = {0, 250, 500, 1024, 2048};
+const std::vector<int> kCountValues = {0, 100, 250, 500, 1000};
+
+int indexOfValue(const std::vector<int>& list, int value, int fallback = 0) noexcept {
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (list[i] == value) return static_cast<int>(i);
+    }
+    return fallback;
+}
+} // namespace
+
+SettingsPageRenderer::SettingsPageRenderer(D2DContext& d2d, SettingsWidgets& widgets)
+    : d2d_(d2d), widgets_(widgets) {}
+
+void SettingsPageRenderer::renderPageHeader(
+    ID2D1RenderTarget* rt,
+    SettingsCategory category,
+    float x,
+    float y,
+    float w) const {
+    switch (category) {
+        case SettingsCategory::GeneralCapture:
+            widgets_.drawPageHeader(rt, x, y, w, L"General & Capture", L"Configure startup behavior, file associations, and rapid burst defaults.");
+            break;
+        case SettingsCategory::AutoSaveQueue:
+            widgets_.drawPageHeader(rt, x, y, w, L"Auto-Save Queue", L"Persist screenshots asynchronously on a dedicated background thread with zero UI delay.");
+            break;
+        case SettingsCategory::RetentionCleanup:
+            widgets_.drawPageHeader(rt, x, y, w, L"Retention & Cleanup", L"Keep your auto-save folder tidy automatically without ever deleting unrelated files.");
+            break;
+        case SettingsCategory::UpdatesAbout:
+            widgets_.drawPageHeader(rt, x, y, w, L"Updates & About", L"Rate-limit-free GitHub Releases update notifications and configuration shortcuts.");
+            break;
+    }
+}
+
+float SettingsPageRenderer::renderCategoryCards(
+    ID2D1RenderTarget* rt,
+    SettingsCategory category,
+    float x,
+    float y,
+    float w,
+    const SettingsPageContext& ctx) const {
+    switch (category) {
+        case SettingsCategory::GeneralCapture: return renderGeneralCards(rt, x, y, w, ctx);
+        case SettingsCategory::AutoSaveQueue: return renderAutoSaveCards(rt, x, y, w, ctx);
+        case SettingsCategory::RetentionCleanup: return renderRetentionCards(rt, x, y, w, ctx);
+        case SettingsCategory::UpdatesAbout: return renderUpdatesCards(rt, x, y, w, ctx);
+    }
+    return y;
+}
+
+float SettingsPageRenderer::renderGeneralCards(
+    ID2D1RenderTarget* rt,
+    float x,
+    float y,
+    float w,
+    const SettingsPageContext& ctx) const {
+    y = widgets_.drawCard(rt, x, y, w, L"BEHAVIOR & FILE ASSOCIATION", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
+        float cy = iy;
+        cy = widgets_.drawToggleRow(t, ix, cy, iw, 100,
+                                    L"Start FastSnip with Windows",
+                                    L"Launch silently into the system tray when signing in",
+                                    *ctx.autoStartEnabled, [ctx]() {
+                                        *ctx.autoStartEnabled = !(*ctx.autoStartEnabled);
+                                        if (ctx.callbacks->onAutoStartToggled) ctx.callbacks->onAutoStartToggled(*ctx.autoStartEnabled);
+                                        ctx.showToast(*ctx.autoStartEnabled ? L"Auto-start enabled" : L"Auto-start disabled");
+                                    });
+        cy = widgets_.drawDivider(t, ix, cy, iw);
+        cy = widgets_.drawToggleRow(t, ix, cy, iw, 103,
+                                    L"Associate .fsnip layered files with FastSnip",
+                                    L"Double-click .fsnip files in Explorer to reopen editable layers (per-user, no admin)",
+                                    *ctx.fsnipAssociated, [ctx]() {
+                                        *ctx.fsnipAssociated = !(*ctx.fsnipAssociated);
+                                        if (ctx.callbacks->onFileAssocToggled) ctx.callbacks->onFileAssocToggled(*ctx.fsnipAssociated);
+                                        ctx.showToast(*ctx.fsnipAssociated ? L".fsnip associated for current user" : L".fsnip association removed");
+                                    });
+        cy = widgets_.drawDivider(t, ix, cy, iw);
+        cy = widgets_.drawToggleRow(t, ix, cy, iw, 101,
+                                    L"Auto-copy selection to clipboard",
+                                    L"Immediately places PNG + CF_DIB on clipboard after region selection",
+                                    ctx.config->autoCopyOnSelect, [ctx]() {
+                                        ctx.config->autoCopyOnSelect = !ctx.config->autoCopyOnSelect;
+                                        ctx.commitConfigChange(L"Settings saved");
+                                    });
+        cy = widgets_.drawDivider(t, ix, cy, iw);
+        cy = widgets_.drawToggleRow(t, ix, cy, iw, 102,
+                                    L"Open Editor automatically after capture",
+                                    L"Hold Ctrl while releasing selection to copy without opening the editor",
+                                    ctx.config->openEditorByDefault, [ctx]() {
+                                        ctx.config->openEditorByDefault = !ctx.config->openEditorByDefault;
+                                        ctx.commitConfigChange(L"Settings saved");
+                                    });
+        return cy;
+    });
+
+    y = widgets_.drawCard(rt, x, y, w, L"MULTI-FRAME BURST DEFAULTS", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
+        float cy = iy;
+        cy = widgets_.drawSegmentedRow(
+            t, ix, cy, iw, 110, L"Burst Capture Speed (DXGI)",
+            {L"10 FPS", L"15 FPS", L"30 FPS", L"60 FPS"},
+            indexOfValue(kFpsValues, ctx.config->burstFps, 2),
+            [ctx](int idx) {
+                ctx.config->burstFps = kFpsValues[static_cast<size_t>(idx)];
+                ctx.commitConfigChange(L"Settings saved");
+            });
+        cy += SettingsWidgets::kRowGap;
+        cy = widgets_.drawSegmentedRow(
+            t, ix, cy, iw, 120, L"Max Burst Frames",
+            {L"30 frames", L"60 frames", L"90 frames", L"150 frames"},
+            indexOfValue(kMaxFrameValues, ctx.config->maxBurstFrames, 2),
+            [ctx](int idx) {
+                ctx.config->maxBurstFrames = kMaxFrameValues[static_cast<size_t>(idx)];
+                ctx.commitConfigChange(L"Settings saved");
+            });
+        return cy;
+    });
+
+    y = widgets_.drawCard(rt, x, y, w, L"GLOBAL HOTKEYS", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
+        float cy = iy;
+        cy = widgets_.drawKeyValueRow(t, ix, cy, iw, L"Single Region Snip", L"PrintScreen");
+        cy += 4.0f;
+        cy = widgets_.drawKeyValueRow(t, ix, cy, iw, L"Start / Stop Rapid Burst", L"Shift + PrintScreen");
+        cy += 4.0f;
+        cy = widgets_.drawKeyValueRow(t, ix, cy, iw, L"Step-by-Step Multi-Tap", L"Ctrl + PrintScreen");
+        return cy;
+    });
+    return y;
+}
+
+float SettingsPageRenderer::renderAutoSaveCards(
+    ID2D1RenderTarget* rt,
+    float x,
+    float y,
+    float w,
+    const SettingsPageContext& ctx) const {
+    y = widgets_.drawCard(rt, x, y, w, L"BACKGROUND QUEUE & FILE FORMAT", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
+        float cy = iy;
+        cy = widgets_.drawToggleRow(t, ix, cy, iw, 200,
+                                    L"Enable Background Auto-Save Queue",
+                                    L"Queues every capture to disk immediately so closing the editor never loses it",
+                                    ctx.config->autoSave.enabled, [ctx]() {
+                                        ctx.config->autoSave.enabled = !ctx.config->autoSave.enabled;
+                                        ctx.commitConfigChange(L"Settings saved");
+                                    });
+        cy = widgets_.drawDivider(t, ix, cy, iw);
+        cy = widgets_.drawToggleRow(t, ix, cy, iw, 201,
+                                    L"Auto-save edits when closing Editor",
+                                    L"Updates .fsnip in place (or saves _edited PNG) when closing with unsaved edits",
+                                    ctx.config->autoSave.saveEditedOnClose, [ctx]() {
+                                        ctx.config->autoSave.saveEditedOnClose = !ctx.config->autoSave.saveEditedOnClose;
+                                        ctx.commitConfigChange(L"Settings saved");
+                                    });
+        cy = widgets_.drawDivider(t, ix, cy, iw);
+        cy = widgets_.drawSegmentedRow(
+            t, ix, cy, iw, 205, L"Auto-Save Document Format",
+            {L"Layered .fsnip (Editable)", L"Flattened PNG / Burst", L"Both .fsnip + PNG"},
+            static_cast<int>(ctx.config->autoSave.format),
+            [ctx](int idx) {
+                ctx.config->autoSave.format = static_cast<AutoSaveFormat>(idx);
+                ctx.commitConfigChange(L"Settings saved");
+            });
+        return cy;
+    });
+
+    y = widgets_.drawCard(rt, x, y, w, L"DESTINATION FOLDER & ORGANIZATION", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
+        float cy = iy;
+        constexpr float kBtnW = 88.0f;
+        constexpr float kGap = SettingsWidgets::kControlGap;
+        const float openLeft = ix + iw - kBtnW;
+        const float browseLeft = openLeft - kGap - kBtnW;
+        const float pathRight = browseLeft - kGap;
+
+        widgets_.drawPathBox(t, D2D1::RectF(ix, cy, pathRight, cy + 32.0f), ctx.config->autoSave.folderPath);
+        widgets_.drawButton(t, D2D1::RectF(browseLeft, cy, browseLeft + kBtnW, cy + 32.0f), 202, L"Browse...", false, [ctx]() {
+            if (auto picked = EditorDialogs::pickOutputFolder(ctx.ownerHwnd, L"Choose FastSnip Auto-Save Folder")) {
+                ctx.config->autoSave.folderPath = *picked;
+                ctx.refreshFolderStats();
+                ctx.commitConfigChange(L"Auto-save folder updated");
+            }
+        });
+        widgets_.drawButton(t, D2D1::RectF(openLeft, cy, ix + iw, cy + 32.0f), 203, L"Open", false, [ctx]() {
+            if (ctx.callbacks->onOpenAutoSaveFolder) ctx.callbacks->onOpenAutoSaveFolder();
+        });
+        cy += 32.0f + SettingsWidgets::kRowGap;
+
+        cy = widgets_.drawSegmentedRow(
+            t, ix, cy, iw, 210, L"Folder Layout",
+            {L"Flat Folder", L"Daily Subfolders (YYYY-MM-DD)"},
+            static_cast<int>(ctx.config->autoSave.folderLayout),
+            [ctx](int idx) {
+                ctx.config->autoSave.folderLayout = static_cast<FolderLayout>(idx);
+                ctx.commitConfigChange(L"Settings saved");
+            });
+        return cy;
+    });
+
+    y = widgets_.drawCard(rt, x, y, w, L"MULTI-FRAME BURST HANDLING", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
+        return widgets_.drawSegmentedRow(
+            t, ix, iy, iw, 220, L"How multi-frame bursts & multi-tap captures are queued to disk",
+            {L"PNG Subfolder", L"Contact Sheet PNG", L"Animated GIF", L"PNG Subfolder + GIF", L"First Frame Only", L"Skip Bursts"},
+            static_cast<int>(ctx.config->autoSave.burstMode),
+            [ctx](int idx) {
+                ctx.config->autoSave.burstMode = static_cast<BurstAutoSaveMode>(idx);
+                ctx.commitConfigChange(L"Settings saved");
+            },
+            3);
+    });
+    return y;
+}
+
+float SettingsPageRenderer::renderRetentionCards(
+    ID2D1RenderTarget* rt,
+    float x,
+    float y,
+    float w,
+    const SettingsPageContext& ctx) const {
+    y = widgets_.drawCard(rt, x, y, w, L"CURRENT AUTO-SAVE USAGE", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
+        constexpr float kRowH = 34.0f;
+        constexpr float kBtnW = 148.0f;
+        if (t) {
+            std::wostringstream usageOss;
+            usageOss << ctx.folderStats->captureCount
+                     << (ctx.folderStats->captureCount == 1 ? L" managed capture  •  " : L" managed captures  •  ")
+                     << std::fixed << std::setprecision(1)
+                     << (static_cast<double>(ctx.folderStats->totalBytes) / (1024.0 * 1024.0))
+                     << L" MB used";
+            const std::wstring usageStr = usageOss.str();
+            ComPtr<ID2D1SolidColorBrush> fg;
+            t->CreateSolidColorBrush(EditorPalette::kText, &fg);
+            if (auto fmt = d2d_.createTextFormat(14.0f, true)) {
+                fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                t->DrawTextW(usageStr.c_str(), static_cast<UINT32>(usageStr.size()), fmt.Get(),
+                             D2D1::RectF(ix, iy, ix + iw - kBtnW - 12.0f, iy + kRowH), fg.Get());
+            }
+            widgets_.drawButton(t, D2D1::RectF(ix + iw - kBtnW, iy, ix + iw, iy + kRowH), 300, L"Run Cleanup Now", true, [ctx]() {
+                if (ctx.callbacks->onRunCleanupNow) ctx.callbacks->onRunCleanupNow();
+            });
+        }
+        return iy + kRowH;
+    });
+
+    y = widgets_.drawCard(rt, x, y, w, L"AUTOMATIC PRUNING RULES (OLDEST FIRST)", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
+        float cy = iy;
+        cy = widgets_.drawSegmentedRow(
+            t, ix, cy, iw, 310, L"Maximum Capture Age",
+            {L"Forever", L"7 Days", L"14 Days", L"30 Days", L"90 Days"},
+            indexOfValue(kAgeValues, ctx.config->autoSave.maxAgeDays, 3),
+            [ctx](int idx) {
+                ctx.config->autoSave.maxAgeDays = kAgeValues[static_cast<size_t>(idx)];
+                ctx.commitConfigChange(L"Settings saved");
+            });
+        cy += SettingsWidgets::kRowGap;
+        cy = widgets_.drawSegmentedRow(
+            t, ix, cy, iw, 320, L"Maximum Folder Size",
+            {L"Unlimited", L"250 MB", L"500 MB", L"1 GB", L"2 GB"},
+            indexOfValue(kSizeValues, ctx.config->autoSave.maxFolderSizeMB, 2),
+            [ctx](int idx) {
+                ctx.config->autoSave.maxFolderSizeMB = kSizeValues[static_cast<size_t>(idx)];
+                ctx.commitConfigChange(L"Settings saved");
+            });
+        cy += SettingsWidgets::kRowGap;
+        cy = widgets_.drawSegmentedRow(
+            t, ix, cy, iw, 330, L"Maximum Managed Captures",
+            {L"Unlimited", L"100", L"250", L"500", L"1000"},
+            indexOfValue(kCountValues, ctx.config->autoSave.maxCaptures, 3),
+            [ctx](int idx) {
+                ctx.config->autoSave.maxCaptures = kCountValues[static_cast<size_t>(idx)];
+                ctx.commitConfigChange(L"Settings saved");
+            });
+        return cy;
+    });
+
+    if (rt) {
+        ComPtr<ID2D1SolidColorBrush> muted;
+        rt->CreateSolidColorBrush(EditorPalette::kMutedText, &muted);
+        if (auto noteFmt = d2d_.createTextFormat(11.5f, false)) {
+            const std::wstring note =
+                L"Safety guarantee: Cleanup runs on the background thread and removes only FastSnip-timestamped files/burst folders "
+                L"and empty YYYY-MM-DD folders. Any unrelated files in the chosen directory are never touched.";
+            rt->DrawTextW(note.c_str(), static_cast<UINT32>(note.size()), noteFmt.Get(),
+                          D2D1::RectF(x + 2.0f, y, x + w - 2.0f, y + 44.0f), muted.Get());
+        }
+    }
+    return y + 46.0f;
+}
+
+float SettingsPageRenderer::renderUpdatesCards(
+    ID2D1RenderTarget* rt,
+    float x,
+    float y,
+    float w,
+    const SettingsPageContext& ctx) const {
+    y = widgets_.drawCard(rt, x, y, w, L"AUTOMATIC UPDATE NOTIFICATIONS", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
+        float cy = iy;
+        cy = widgets_.drawToggleRow(t, ix, cy, iw, 400,
+                                    L"Check for updates automatically",
+                                    L"Lightweight WinHTTP HEAD redirect once per 24h (zero GitHub REST API quota)",
+                                    ctx.config->autoCheckUpdates, [ctx]() {
+                                        ctx.config->autoCheckUpdates = !ctx.config->autoCheckUpdates;
+                                        ctx.commitConfigChange(L"Settings saved");
+                                    });
+        cy += SettingsWidgets::kRowGap;
+        constexpr float kBtnW = 180.0f;
+        widgets_.drawButton(t, D2D1::RectF(ix, cy, ix + kBtnW, cy + 32.0f), 401, L"Check for Updates Now", true, [ctx]() {
+            if (ctx.callbacks->onCheckUpdatesNow) ctx.callbacks->onCheckUpdatesNow();
+            ctx.showToast(L"Checking GitHub Releases...");
+        });
+        if (!ctx.availableUpdateVersion->empty()) {
+            const std::wstring dlText = L"Download v" + *ctx.availableUpdateVersion + L"...";
+            const float dlX = ix + kBtnW + SettingsWidgets::kControlGap;
+            widgets_.drawButton(t, D2D1::RectF(dlX, cy, dlX + kBtnW, cy + 32.0f), 402, dlText, false, [ctx]() {
+                if (ctx.callbacks->onOpenUpdateUrl) ctx.callbacks->onOpenUpdateUrl();
+            });
+        }
+        return cy + 32.0f;
+    });
+
+    y = widgets_.drawCard(rt, x, y, w, L"ABOUT FASTSNIP", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
+        float cy = iy;
+        cy = widgets_.drawKeyValueRow(t, ix, cy, iw, L"Installed Version", L"v" + *ctx.appVersion + L" (x64)");
+        cy += 4.0f;
+        cy = widgets_.drawKeyValueRow(t, ix, cy, iw, L"Graphics & Capture Engine", L"Direct2D 1.1 + DXGI");
+        cy += 4.0f;
+        cy = widgets_.drawKeyValueRow(t, ix, cy, iw, L"Config File Location", L"%APPDATA%\\FastSnip");
+        cy += SettingsWidgets::kRowGap;
+
+        constexpr float kBtnW = 180.0f;
+        widgets_.drawButton(t, D2D1::RectF(ix, cy, ix + kBtnW, cy + 32.0f), 403, L"Open config.ini", false, [ctx]() {
+            if (ctx.callbacks->onOpenConfigIni) ctx.callbacks->onOpenConfigIni();
+        });
+        const float ghX = ix + kBtnW + SettingsWidgets::kControlGap;
+        widgets_.drawButton(t, D2D1::RectF(ghX, cy, ghX + kBtnW, cy + 32.0f), 404, L"GitHub Releases Page", false, []() {
+            ShellExecuteW(nullptr, L"open", L"https://github.com/R0ll1ngSt0ne/fastsnip/releases", nullptr, nullptr, SW_SHOWNORMAL);
+        });
+        return cy + 32.0f;
+    });
+    return y;
+}
+
+} // namespace fastsnip

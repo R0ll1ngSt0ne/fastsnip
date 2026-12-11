@@ -1,14 +1,10 @@
 #include "ui/SettingsWindow.h"
 
-#include "ui/EditorDialogs.h"
 #include "ui/EditorTheme.h"
 
 #include <algorithm>
-#include <iomanip>
-#include <sstream>
 #include <windows.h>
 #include <dwmapi.h>
-#include <shellapi.h>
 #include <windowsx.h>
 
 namespace fastsnip {
@@ -19,23 +15,10 @@ namespace {
 constexpr wchar_t kSettingsClassName[] = L"FastSnipSettingsClass";
 constexpr UINT_PTR kTimerSettingsToast = 401;
 constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
-
-const std::vector<int> kFpsValues = {10, 15, 30, 60};
-const std::vector<int> kMaxFrameValues = {30, 60, 90, 150};
-const std::vector<int> kAgeValues = {0, 7, 14, 30, 90};
-const std::vector<int> kSizeValues = {0, 250, 500, 1024, 2048};
-const std::vector<int> kCountValues = {0, 100, 250, 500, 1000};
-
-int indexOfValue(const std::vector<int>& list, int value, int fallback = 0) noexcept {
-    for (size_t i = 0; i < list.size(); ++i) {
-        if (list[i] == value) return static_cast<int>(i);
-    }
-    return fallback;
-}
 } // namespace
 
 SettingsWindow::SettingsWindow(HINSTANCE hInstance, D2DContext& d2d)
-    : hInstance_(hInstance), d2d_(d2d), widgets_(d2d) {}
+    : hInstance_(hInstance), d2d_(d2d), widgets_(d2d), pageRenderer_(d2d, widgets_) {}
 
 SettingsWindow::~SettingsWindow() {
     destroy();
@@ -61,8 +44,8 @@ bool SettingsWindow::create() {
         WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT,
         CW_USEDEFAULT,
-        clientW_,
-        clientH_,
+        900,
+        710,
         nullptr,
         nullptr,
         hInstance_,
@@ -109,6 +92,7 @@ void SettingsWindow::open(
     appVersion_ = appVersion;
     availableUpdateVersion_ = availableUpdateVersion;
     activeCategory_ = initialCategory;
+    scrollY_ = 0.0f;
     refreshFolderStats();
 
     if (!IsWindowVisible(hwnd_)) {
@@ -119,8 +103,8 @@ void SettingsWindow::open(
         GetMonitorInfoW(mon, &mi);
         const int workW = mi.rcWork.right - mi.rcWork.left;
         const int workH = mi.rcWork.bottom - mi.rcWork.top;
-        const int w = 868;
-        const int h = 656;
+        const int w = std::min(900, workW - 40);
+        const int h = std::min(710, workH - 40);
         SetWindowPos(hwnd_, nullptr, mi.rcWork.left + (workW - w) / 2, mi.rcWork.top + (workH - h) / 2, w, h, SWP_NOZORDER);
     }
 
@@ -146,6 +130,24 @@ void SettingsWindow::syncState(
     } else if (isVisible()) {
         render();
     }
+}
+
+void SettingsWindow::setStateForPreview(
+    const AppConfig& config,
+    bool autoStartEnabled,
+    bool fsnipAssociated,
+    const std::wstring& appVersion,
+    const std::wstring& availableUpdateVersion,
+    SettingsCategory category,
+    const FolderUsageStats& stats) {
+    config_ = config;
+    autoStartEnabled_ = autoStartEnabled;
+    fsnipAssociated_ = fsnipAssociated;
+    appVersion_ = appVersion;
+    availableUpdateVersion_ = availableUpdateVersion;
+    activeCategory_ = category;
+    folderStats_ = stats;
+    scrollY_ = 0.0f;
 }
 
 void SettingsWindow::refreshFolderStats() {
@@ -182,46 +184,73 @@ void SettingsWindow::showToast(const std::wstring& msg) {
     if (isVisible()) render();
 }
 
+SettingsPageContext SettingsWindow::buildPageContext() {
+    SettingsPageContext ctx;
+    ctx.ownerHwnd = hwnd_;
+    ctx.config = &config_;
+    ctx.autoStartEnabled = &autoStartEnabled_;
+    ctx.fsnipAssociated = &fsnipAssociated_;
+    ctx.appVersion = &appVersion_;
+    ctx.availableUpdateVersion = &availableUpdateVersion_;
+    ctx.folderStats = &folderStats_;
+    ctx.callbacks = &callbacks_;
+    ctx.commitConfigChange = [this](const std::wstring& msg) { commitConfigChange(msg); };
+    ctx.showToast = [this](const std::wstring& msg) { showToast(msg); };
+    ctx.refreshFolderStats = [this]() { refreshFolderStats(); };
+    return ctx;
+}
+
 void SettingsWindow::render() {
     ensureRenderTarget();
     if (!rt_) return;
 
-    widgets_.beginLayout(hits_, hoveredHitId_);
-
     rt_->BeginDraw();
-    rt_->Clear(EditorPalette::kWindowBg);
-
-    renderSidebar();
-    renderActivePage();
-    renderToast();
-
+    renderToTarget(rt_.Get(), clientW_, clientH_, hwnd_ && IsZoomed(hwnd_) != FALSE);
     if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
         rt_.Reset();
     }
 }
 
-void SettingsWindow::renderSidebar() {
-    const float h = static_cast<float>(clientH_);
-    ComPtr<ID2D1SolidColorBrush> sideBg, border, text, muted, hoverBg, activeBg, accent;
-    rt_->CreateSolidColorBrush(EditorPalette::kBarBg, &sideBg);
-    rt_->CreateSolidColorBrush(EditorPalette::kBorder, &border);
-    rt_->CreateSolidColorBrush(EditorPalette::kText, &text);
-    rt_->CreateSolidColorBrush(EditorPalette::kMutedText, &muted);
-    rt_->CreateSolidColorBrush(EditorPalette::kBtnHover, &hoverBg);
-    rt_->CreateSolidColorBrush(D2D1::ColorF(0.14f, 0.25f, 0.38f, 1.0f), &activeBg);
-    rt_->CreateSolidColorBrush(EditorPalette::kAccent, &accent);
+void SettingsWindow::renderToTarget(ID2D1RenderTarget* rt, int width, int height, bool isMaximized) {
+    if (!rt) return;
+    const float fw = static_cast<float>(std::max(1, width));
+    const float fh = static_cast<float>(std::max(1, height));
 
-    rt_->FillRectangle(D2D1::RectF(0.0f, 0.0f, kSidebarW, h), sideBg.Get());
-    rt_->DrawLine(D2D1::Point2F(kSidebarW, 0.0f), D2D1::Point2F(kSidebarW, h), border.Get(), 1.0f);
+    widgets_.beginLayout(hits_, hoveredHitId_);
+    rt->Clear(EditorPalette::kWindowBg);
 
-    if (auto titleFmt = d2d_.createTextFormat(16.0f, true)) {
-        rt_->DrawTextW(L"FastSnip", 8, titleFmt.Get(), D2D1::RectF(18.0f, 18.0f, kSidebarW - 12.0f, 40.0f), text.Get());
+    renderSidebar(rt, fh);
+    renderActivePage(rt, fw, fh);
+    renderResizeGrip(rt, fw, fh, isMaximized);
+    renderToast(rt, fw, fh);
+}
+
+void SettingsWindow::renderSidebar(ID2D1RenderTarget* rt, float h) {
+    constexpr float kSidePadX = 12.0f;
+    constexpr float kTextRailX = 24.0f;
+
+    ComPtr<ID2D1SolidColorBrush> sideBg, border, subtleLine, text, muted, hoverBg, activeBg, accent;
+    rt->CreateSolidColorBrush(EditorPalette::kBarBg, &sideBg);
+    rt->CreateSolidColorBrush(EditorPalette::kBorder, &border);
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.20f, 0.23f, 0.30f, 0.65f), &subtleLine);
+    rt->CreateSolidColorBrush(EditorPalette::kText, &text);
+    rt->CreateSolidColorBrush(EditorPalette::kMutedText, &muted);
+    rt->CreateSolidColorBrush(EditorPalette::kBtnHover, &hoverBg);
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.14f, 0.25f, 0.38f, 1.0f), &activeBg);
+    rt->CreateSolidColorBrush(EditorPalette::kAccent, &accent);
+
+    rt->FillRectangle(D2D1::RectF(0.0f, 0.0f, kSidebarW, h), sideBg.Get());
+    rt->DrawLine(D2D1::Point2F(kSidebarW, 0.0f), D2D1::Point2F(kSidebarW, h), border.Get(), 1.0f);
+
+    if (auto titleFmt = d2d_.createTextFormat(17.0f, true)) {
+        rt->DrawTextW(L"FastSnip", 8, titleFmt.Get(), D2D1::RectF(kTextRailX, 18.0f, kSidebarW - kSidePadX, 40.0f), text.Get());
     }
     if (auto verFmt = d2d_.createTextFormat(11.5f, false, L"Consolas")) {
         const std::wstring v = L"v" + appVersion_ + L"  •  Settings";
-        rt_->DrawTextW(v.c_str(), static_cast<UINT32>(v.size()), verFmt.Get(),
-                       D2D1::RectF(18.0f, 40.0f, kSidebarW - 12.0f, 58.0f), muted.Get());
+        rt->DrawTextW(v.c_str(), static_cast<UINT32>(v.size()), verFmt.Get(),
+                      D2D1::RectF(kTextRailX, 41.0f, kSidebarW - kSidePadX, 57.0f), muted.Get());
     }
+    rt->DrawLine(D2D1::Point2F(kSidePadX, 70.0f), D2D1::Point2F(kSidebarW - kSidePadX, 70.0f), subtleLine.Get(), 1.0f);
 
     struct NavItem {
         SettingsCategory cat;
@@ -237,293 +266,108 @@ void SettingsWindow::renderSidebar() {
     auto navFmt = d2d_.createTextFormat(13.0f, true);
     if (navFmt) navFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 
-    float y = 76.0f;
+    float y = 82.0f;
     for (int i = 0; i < 4; ++i) {
         const int hitId = 10 + i;
-        const D2D1_RECT_F r = D2D1::RectF(10.0f, y, kSidebarW - 10.0f, y + 38.0f);
+        const D2D1_RECT_F r = D2D1::RectF(kSidePadX, y, kSidebarW - kSidePadX, y + 38.0f);
         const bool isActive = (activeCategory_ == navs[i].cat);
         const bool isHov = (hoveredHitId_ == hitId);
 
         if (isActive) {
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(r, 7.0f, 7.0f), activeBg.Get());
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left, r.top + 7.0f, r.left + 3.5f, r.bottom - 7.0f), 2.0f, 2.0f), accent.Get());
+            rt->FillRoundedRectangle(D2D1::RoundedRect(r, 7.0f, 7.0f), activeBg.Get());
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left, r.top + 8.0f, r.left + 3.5f, r.bottom - 8.0f), 2.0f, 2.0f), accent.Get());
         } else if (isHov) {
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(r, 7.0f, 7.0f), hoverBg.Get());
+            rt->FillRoundedRectangle(D2D1::RoundedRect(r, 7.0f, 7.0f), hoverBg.Get());
         }
 
         if (navFmt) {
-            rt_->DrawTextW(
+            rt->DrawTextW(
                 navs[i].label,
                 static_cast<UINT32>(wcslen(navs[i].label)),
                 navFmt.Get(),
-                D2D1::RectF(r.left + 14.0f, r.top, r.right - 8.0f, r.bottom),
+                D2D1::RectF(kTextRailX, r.top, r.right - 10.0f, r.bottom),
                 isActive ? text.Get() : muted.Get());
         }
 
         const SettingsCategory targetCat = navs[i].cat;
         hits_.push_back({r, hitId, [this, targetCat]() {
             activeCategory_ = targetCat;
+            scrollY_ = 0.0f;
             if (targetCat == SettingsCategory::RetentionCleanup) refreshFolderStats();
             render();
         }});
         y += 44.0f;
     }
 
-    // Bottom sidebar actions: Reset Defaults & Close
-    widgets_.drawButton(rt_.Get(), D2D1::RectF(14.0f, h - 86.0f, kSidebarW - 14.0f, h - 54.0f), 20, L"Reset Defaults", false, [this]() {
+    widgets_.drawButton(rt, D2D1::RectF(kSidePadX, h - 86.0f, kSidebarW - kSidePadX, h - 54.0f), 20, L"Reset Defaults", false, [this]() {
         if (callbacks_.onResetDefaults) callbacks_.onResetDefaults();
     });
-    widgets_.drawButton(rt_.Get(), D2D1::RectF(14.0f, h - 46.0f, kSidebarW - 14.0f, h - 14.0f), 21, L"Close (Esc)", true, [this]() {
+    widgets_.drawButton(rt, D2D1::RectF(kSidePadX, h - 46.0f, kSidebarW - kSidePadX, h - 14.0f), 21, L"Close (Esc)", true, [this]() {
         hide();
     });
 }
 
-void SettingsWindow::renderActivePage() {
+void SettingsWindow::renderActivePage(ID2D1RenderTarget* rt, float clientW, float clientH) {
     const float x = kSidebarW + 24.0f;
-    const float y = 20.0f;
-    const float w = std::max(320.0f, static_cast<float>(clientW_) - kSidebarW - 48.0f);
+    const float w = std::max(360.0f, clientW - kSidebarW - 48.0f);
+    const SettingsPageContext ctx = buildPageContext();
 
-    switch (activeCategory_) {
-        case SettingsCategory::GeneralCapture: renderGeneralPage(x, y, w); break;
-        case SettingsCategory::AutoSaveQueue: renderAutoSavePage(x, y, w); break;
-        case SettingsCategory::RetentionCleanup: renderRetentionPage(x, y, w); break;
-        case SettingsCategory::UpdatesAbout: renderUpdatesPage(x, y, w); break;
-    }
-}
+    pageRenderer_.renderPageHeader(rt, activeCategory_, x, 18.0f, w);
 
-void SettingsWindow::renderGeneralPage(float x, float y, float w) {
-    widgets_.drawPageHeader(rt_.Get(), x, y, w, L"General & Capture", L"Configure startup behavior, clipboard workflow, and rapid burst defaults.");
-    y += 68.0f;
+    const float viewTop = kHeaderAreaH;
+    const float viewBottom = std::max(viewTop + 40.0f, clientH - 12.0f);
+    const float viewH = viewBottom - viewTop;
 
-    widgets_.drawSectionCard(rt_.Get(), x, y, w, 214.0f, L"BEHAVIOR & FILE ASSOCIATION");
-    float cy = y + 32.0f;
-    cy = widgets_.drawToggleRow(rt_.Get(), x + 10.0f, cy, w - 20.0f, 100,
-                                L"Start FastSnip with Windows",
-                                L"Launch silently into the system tray when signing in",
-                                autoStartEnabled_, [this]() {
-                                    autoStartEnabled_ = !autoStartEnabled_;
-                                    if (callbacks_.onAutoStartToggled) callbacks_.onAutoStartToggled(autoStartEnabled_);
-                                    showToast(autoStartEnabled_ ? L"Auto-start enabled" : L"Auto-start disabled");
-                                });
-    cy = widgets_.drawToggleRow(rt_.Get(), x + 10.0f, cy, w - 20.0f, 103,
-                                L"Associate .fsnip layered files with FastSnip",
-                                L"Double-click .fsnip files in Explorer to reopen editable layers (per-user, no admin)",
-                                fsnipAssociated_, [this]() {
-                                    fsnipAssociated_ = !fsnipAssociated_;
-                                    if (callbacks_.onFileAssocToggled) callbacks_.onFileAssocToggled(fsnipAssociated_);
-                                    showToast(fsnipAssociated_ ? L".fsnip associated for current user" : L".fsnip association removed");
-                                });
-    cy = widgets_.drawToggleRow(rt_.Get(), x + 10.0f, cy, w - 20.0f, 101,
-                                L"Auto-copy selection to clipboard",
-                                L"Immediately places PNG + CF_DIB on clipboard after region selection",
-                                config_.autoCopyOnSelect, [this]() {
-                                    config_.autoCopyOnSelect = !config_.autoCopyOnSelect;
-                                    commitConfigChange();
-                                });
-    widgets_.drawToggleRow(rt_.Get(), x + 10.0f, cy, w - 20.0f, 102,
-                           L"Open Editor automatically after capture",
-                           L"Hold Ctrl while releasing selection to copy without opening the editor",
-                           config_.openEditorByDefault, [this]() {
-                               config_.openEditorByDefault = !config_.openEditorByDefault;
-                               commitConfigChange();
-                           });
-    y += 226.0f;
+    const float contentH = pageRenderer_.renderCategoryCards(nullptr, activeCategory_, x, 0.0f, w, ctx);
+    maxScrollY_ = std::max(0.0f, contentH - viewH + 4.0f);
+    scrollY_ = std::clamp(scrollY_, 0.0f, maxScrollY_);
 
-    widgets_.drawSectionCard(rt_.Get(), x, y, w, 152.0f, L"MULTI-FRAME BURST DEFAULTS");
-    cy = y + 32.0f;
-    cy = widgets_.drawSegmentedRow(
-        rt_.Get(), x + 10.0f, cy, w - 20.0f, 110, L"Burst Capture Speed (DXGI)",
-        {L"10 FPS", L"15 FPS", L"30 FPS", L"60 FPS"},
-        indexOfValue(kFpsValues, config_.burstFps, 2),
-        [this](int idx) {
-            config_.burstFps = kFpsValues[static_cast<size_t>(idx)];
-            commitConfigChange();
-        });
-    widgets_.drawSegmentedRow(
-        rt_.Get(), x + 10.0f, cy, w - 20.0f, 120, L"Max Burst Frames",
-        {L"30 frames", L"60 frames", L"90 frames", L"150 frames"},
-        indexOfValue(kMaxFrameValues, config_.maxBurstFrames, 2),
-        [this](int idx) {
-            config_.maxBurstFrames = kMaxFrameValues[static_cast<size_t>(idx)];
-            commitConfigChange();
-        });
-    y += 164.0f;
+    const size_t hitStartIdx = hits_.size();
+    const D2D1_RECT_F clipRect = D2D1::RectF(kSidebarW + 1.0f, viewTop, clientW, viewBottom);
+    rt->PushAxisAlignedClip(clipRect, D2D1_ANTIALIAS_MODE_ALIASED);
+    pageRenderer_.renderCategoryCards(rt, activeCategory_, x, viewTop + 4.0f - scrollY_, w, ctx);
+    rt->PopAxisAlignedClip();
 
-    widgets_.drawSectionCard(rt_.Get(), x, y, w, 122.0f, L"GLOBAL HOTKEYS");
-    cy = y + 30.0f;
-    cy = widgets_.drawKeyValueRow(rt_.Get(), x + 10.0f, cy, w - 20.0f, L"Single Region Snip", L"PrintScreen");
-    cy = widgets_.drawKeyValueRow(rt_.Get(), x + 10.0f, cy, w - 20.0f, L"Start / Stop Rapid Burst", L"Shift + PrintScreen");
-    widgets_.drawKeyValueRow(rt_.Get(), x + 10.0f, cy, w - 20.0f, L"Step-by-Step Multi-Tap", L"Ctrl + PrintScreen");
-}
-
-void SettingsWindow::renderAutoSavePage(float x, float y, float w) {
-    widgets_.drawPageHeader(rt_.Get(), x, y, w, L"Auto-Save Queue", L"Persist screenshots asynchronously on a dedicated background thread with zero UI delay.");
-    y += 68.0f;
-
-    widgets_.drawSectionCard(rt_.Get(), x, y, w, 190.0f, L"BACKGROUND QUEUE & FILE FORMAT");
-    float cy = y + 32.0f;
-    cy = widgets_.drawToggleRow(rt_.Get(), x + 10.0f, cy, w - 20.0f, 200,
-                                L"Enable Background Auto-Save Queue",
-                                L"Queues every capture to disk immediately so closing the editor never loses it",
-                                config_.autoSave.enabled, [this]() {
-                                    config_.autoSave.enabled = !config_.autoSave.enabled;
-                                    commitConfigChange();
-                                });
-    cy = widgets_.drawToggleRow(rt_.Get(), x + 10.0f, cy, w - 20.0f, 201,
-                                L"Auto-save edits when closing Editor",
-                                L"Updates .fsnip in place (or saves _edited PNG) when closing with unsaved edits",
-                                config_.autoSave.saveEditedOnClose, [this]() {
-                                    config_.autoSave.saveEditedOnClose = !config_.autoSave.saveEditedOnClose;
-                                    commitConfigChange();
-                                });
-    widgets_.drawSegmentedRow(
-        rt_.Get(), x + 10.0f, cy + 2.0f, w - 20.0f, 205, L"Auto-Save Document Format",
-        {L"Layered .fsnip (Editable)", L"Flattened PNG / Burst", L"Both .fsnip + PNG"},
-        static_cast<int>(config_.autoSave.format),
-        [this](int idx) {
-            config_.autoSave.format = static_cast<AutoSaveFormat>(idx);
-            commitConfigChange();
-        });
-    y += 200.0f;
-
-    widgets_.drawSectionCard(rt_.Get(), x, y, w, 134.0f, L"DESTINATION FOLDER & ORGANIZATION");
-    cy = y + 34.0f;
-    const float btnW = 86.0f;
-    widgets_.drawPathBox(rt_.Get(), D2D1::RectF(x + 14.0f, cy, x + w - btnW * 2.0f - 28.0f, cy + 32.0f), config_.autoSave.folderPath);
-    widgets_.drawButton(rt_.Get(), D2D1::RectF(x + w - btnW * 2.0f - 20.0f, cy, x + w - btnW - 20.0f, cy + 32.0f), 202, L"Browse...", false, [this]() {
-        if (auto picked = EditorDialogs::pickOutputFolder(hwnd_, L"Choose FastSnip Auto-Save Folder")) {
-            config_.autoSave.folderPath = *picked;
-            refreshFolderStats();
-            commitConfigChange(L"Auto-save folder updated");
+    for (size_t i = hitStartIdx; i < hits_.size(); ++i) {
+        auto& r = hits_[i].rect;
+        if (r.bottom <= viewTop || r.top >= viewBottom) {
+            r = D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f);
+        } else {
+            r.top = std::max(r.top, viewTop);
+            r.bottom = std::min(r.bottom, viewBottom);
         }
-    });
-    widgets_.drawButton(rt_.Get(), D2D1::RectF(x + w - btnW - 14.0f, cy, x + w - 14.0f, cy + 32.0f), 203, L"Open", false, [this]() {
-        if (callbacks_.onOpenAutoSaveFolder) callbacks_.onOpenAutoSaveFolder();
-    });
-    cy += 42.0f;
-    widgets_.drawSegmentedRow(
-        rt_.Get(), x + 10.0f, cy, w - 20.0f, 210, L"Folder Layout",
-        {L"Flat Folder", L"Daily Subfolders (YYYY-MM-DD)"},
-        static_cast<int>(config_.autoSave.folderLayout),
-        [this](int idx) {
-            config_.autoSave.folderLayout = static_cast<FolderLayout>(idx);
-            commitConfigChange();
-        });
-    y += 146.0f;
-
-    widgets_.drawSectionCard(rt_.Get(), x, y, w, 128.0f, L"MULTI-FRAME BURST HANDLING");
-    widgets_.drawSegmentedRow(
-        rt_.Get(), x + 10.0f, y + 30.0f, w - 20.0f, 220, L"How multi-frame bursts & multi-tap captures are queued to disk",
-        {L"PNG Subfolder", L"Contact Sheet PNG", L"Animated GIF", L"PNG Subfolder + GIF", L"First Frame Only", L"Skip Bursts"},
-        static_cast<int>(config_.autoSave.burstMode),
-        [this](int idx) {
-            config_.autoSave.burstMode = static_cast<BurstAutoSaveMode>(idx);
-            commitConfigChange();
-        },
-        3);
-}
-
-void SettingsWindow::renderRetentionPage(float x, float y, float w) {
-    widgets_.drawPageHeader(rt_.Get(), x, y, w, L"Retention & Cleanup", L"Keep your auto-save folder tidy automatically without ever deleting unrelated files.");
-    y += 68.0f;
-
-    // Live Folder Usage Summary Card
-    widgets_.drawSectionCard(rt_.Get(), x, y, w, 78.0f, L"CURRENT AUTO-SAVE USAGE");
-    std::wostringstream usageOss;
-    usageOss << folderStats_.captureCount << (folderStats_.captureCount == 1 ? L" managed capture  •  " : L" managed captures  •  ")
-             << std::fixed << std::setprecision(1) << (static_cast<double>(folderStats_.totalBytes) / (1024.0 * 1024.0))
-             << L" MB used";
-    const std::wstring usageStr = usageOss.str();
-    ComPtr<ID2D1SolidColorBrush> fg, muted;
-    rt_->CreateSolidColorBrush(EditorPalette::kText, &fg);
-    rt_->CreateSolidColorBrush(EditorPalette::kMutedText, &muted);
-    if (auto fmt = d2d_.createTextFormat(14.5f, true)) {
-        rt_->DrawTextW(usageStr.c_str(), static_cast<UINT32>(usageStr.size()), fmt.Get(),
-                       D2D1::RectF(x + 14.0f, y + 34.0f, x + w - 160.0f, y + 60.0f), fg.Get());
     }
-    widgets_.drawButton(rt_.Get(), D2D1::RectF(x + w - 150.0f, y + 26.0f, x + w - 14.0f, y + 58.0f), 300, L"Run Cleanup Now", true, [this]() {
-        if (callbacks_.onRunCleanupNow) callbacks_.onRunCleanupNow();
-    });
-    y += 90.0f;
 
-    widgets_.drawSectionCard(rt_.Get(), x, y, w, 240.0f, L"AUTOMATIC PRUNING RULES (OLDEST FIRST)");
-    float cy = y + 32.0f;
-    cy = widgets_.drawSegmentedRow(
-        rt_.Get(), x + 10.0f, cy, w - 20.0f, 310, L"Maximum Capture Age",
-        {L"Forever", L"7 Days", L"14 Days", L"30 Days", L"90 Days"},
-        indexOfValue(kAgeValues, config_.autoSave.maxAgeDays, 3),
-        [this](int idx) {
-            config_.autoSave.maxAgeDays = kAgeValues[static_cast<size_t>(idx)];
-            commitConfigChange();
-        });
-    cy = widgets_.drawSegmentedRow(
-        rt_.Get(), x + 10.0f, cy, w - 20.0f, 320, L"Maximum Folder Size",
-        {L"Unlimited", L"250 MB", L"500 MB", L"1 GB", L"2 GB"},
-        indexOfValue(kSizeValues, config_.autoSave.maxFolderSizeMB, 2),
-        [this](int idx) {
-            config_.autoSave.maxFolderSizeMB = kSizeValues[static_cast<size_t>(idx)];
-            commitConfigChange();
-        });
-    widgets_.drawSegmentedRow(
-        rt_.Get(), x + 10.0f, cy, w - 20.0f, 330, L"Maximum Managed Captures",
-        {L"Unlimited", L"100", L"250", L"500", L"1000"},
-        indexOfValue(kCountValues, config_.autoSave.maxCaptures, 3),
-        [this](int idx) {
-            config_.autoSave.maxCaptures = kCountValues[static_cast<size_t>(idx)];
-            commitConfigChange();
-        });
-    y += 252.0f;
-
-    if (auto noteFmt = d2d_.createTextFormat(11.5f, false)) {
-        const std::wstring note =
-            L"Safety guarantee: Cleanup runs on the background thread and removes only FastSnip-timestamped files/burst folders "
-            L"and empty YYYY-MM-DD folders. Any unrelated files in the chosen directory are never touched.";
-        rt_->DrawTextW(note.c_str(), static_cast<UINT32>(note.size()), noteFmt.Get(),
-                       D2D1::RectF(x + 4.0f, y, x + w - 4.0f, y + 48.0f), muted.Get());
+    if (maxScrollY_ > 1.0f && contentH > 1.0f) {
+        const float trackH = viewH - 12.0f;
+        const float thumbH = std::max(30.0f, trackH * (viewH / contentH));
+        const float frac = scrollY_ / maxScrollY_;
+        const float thumbY = viewTop + 6.0f + frac * (trackH - thumbH);
+        ComPtr<ID2D1SolidColorBrush> sbBrush;
+        rt->CreateSolidColorBrush(D2D1::ColorF(0.45f, 0.52f, 0.64f, 0.55f), &sbBrush);
+        rt->FillRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(clientW - 8.0f, thumbY, clientW - 3.5f, thumbY + thumbH), 2.25f, 2.25f),
+            sbBrush.Get());
     }
 }
 
-void SettingsWindow::renderUpdatesPage(float x, float y, float w) {
-    widgets_.drawPageHeader(rt_.Get(), x, y, w, L"Updates & About", L"Rate-limit-free GitHub Releases update notifications and configuration shortcuts.");
-    y += 68.0f;
+void SettingsWindow::renderResizeGrip(ID2D1RenderTarget* rt, float clientW, float clientH, bool isMaximized) const {
+    if (!rt || isMaximized) return;
+    ComPtr<ID2D1SolidColorBrush> lightGrip, darkGrip;
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.62f, 0.68f, 0.78f, 0.80f), &lightGrip);
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.05f, 0.06f, 0.09f, 0.80f), &darkGrip);
 
-    widgets_.drawSectionCard(rt_.Get(), x, y, w, 138.0f, L"AUTOMATIC UPDATE NOTIFICATIONS");
-    float cy = y + 32.0f;
-    cy = widgets_.drawToggleRow(rt_.Get(), x + 10.0f, cy, w - 20.0f, 400,
-                                L"Check for updates automatically",
-                                L"Lightweight WinHTTP HEAD redirect once per 24h (zero GitHub REST API quota)",
-                                config_.autoCheckUpdates, [this]() {
-                                    config_.autoCheckUpdates = !config_.autoCheckUpdates;
-                                    commitConfigChange();
-                                });
-    widgets_.drawButton(rt_.Get(), D2D1::RectF(x + 18.0f, cy + 4.0f, x + 190.0f, cy + 36.0f), 401, L"Check for Updates Now", true, [this]() {
-        if (callbacks_.onCheckUpdatesNow) callbacks_.onCheckUpdatesNow();
-        showToast(L"Checking GitHub Releases...");
-    });
-    if (!availableUpdateVersion_.empty()) {
-        const std::wstring dlText = L"Download v" + availableUpdateVersion_ + L"...";
-        widgets_.drawButton(rt_.Get(), D2D1::RectF(x + 202.0f, cy + 4.0f, x + 380.0f, cy + 36.0f), 402, dlText, false, [this]() {
-            if (callbacks_.onOpenUpdateUrl) callbacks_.onOpenUpdateUrl();
-        });
+    const float rx = clientW - 4.0f;
+    const float by = clientH - 4.0f;
+    const float offsets[] = {4.0f, 8.0f, 12.0f};
+    for (float off : offsets) {
+        rt->DrawLine(D2D1::Point2F(rx - off + 1.0f, by + 1.0f), D2D1::Point2F(rx + 1.0f, by - off + 1.0f), darkGrip.Get(), 1.4f);
+        rt->DrawLine(D2D1::Point2F(rx - off, by), D2D1::Point2F(rx, by - off), lightGrip.Get(), 1.4f);
     }
-    y += 152.0f;
-
-    widgets_.drawSectionCard(rt_.Get(), x, y, w, 168.0f, L"ABOUT FASTSNIP");
-    cy = y + 32.0f;
-    cy = widgets_.drawKeyValueRow(rt_.Get(), x + 10.0f, cy, w - 20.0f, L"Installed Version", L"v" + appVersion_ + L" (x64)");
-    cy = widgets_.drawKeyValueRow(rt_.Get(), x + 10.0f, cy, w - 20.0f, L"Graphics & Capture Engine", L"Direct2D 1.1 + DXGI");
-    cy = widgets_.drawKeyValueRow(rt_.Get(), x + 10.0f, cy, w - 20.0f, L"Config File Location", L"%APPDATA%\\FastSnip");
-
-    widgets_.drawButton(rt_.Get(), D2D1::RectF(x + 18.0f, cy + 8.0f, x + 196.0f, cy + 40.0f), 403, L"Open config.ini", false, [this]() {
-        if (callbacks_.onOpenConfigIni) callbacks_.onOpenConfigIni();
-    });
-    widgets_.drawButton(rt_.Get(), D2D1::RectF(x + 208.0f, cy + 8.0f, x + 390.0f, cy + 40.0f), 404, L"GitHub Releases Page", false, [this]() {
-        ShellExecuteW(nullptr, L"open", L"https://github.com/R0ll1ngSt0ne/fastsnip/releases", nullptr, nullptr, SW_SHOWNORMAL);
-    });
 }
 
-void SettingsWindow::renderToast() {
-    if (toastText_.empty() || GetTickCount() > toastExpireTick_) return;
+void SettingsWindow::renderToast(ID2D1RenderTarget* rt, float clientW, float clientH) const {
+    if (!rt || toastText_.empty() || GetTickCount() > toastExpireTick_) return;
     auto fmt = d2d_.createTextFormat(12.5f, true);
     if (!fmt) return;
     ComPtr<IDWriteTextLayout> layout;
@@ -533,17 +377,17 @@ void SettingsWindow::renderToast() {
 
     const float w = m.width + 26.0f;
     const float h = 30.0f;
-    const float x = static_cast<float>(clientW_) - w - 20.0f;
-    const float y = static_cast<float>(clientH_) - h - 16.0f;
+    const float x = clientW - w - 20.0f;
+    const float y = clientH - h - 18.0f;
     const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), 7.0f, 7.0f);
 
     ComPtr<ID2D1SolidColorBrush> bg, border, fg;
-    rt_->CreateSolidColorBrush(D2D1::ColorF(0.06f, 0.15f, 0.11f, 0.95f), &bg);
-    rt_->CreateSolidColorBrush(EditorPalette::kSuccess, &border);
-    rt_->CreateSolidColorBrush(EditorPalette::kText, &fg);
-    rt_->FillRoundedRectangle(rr, bg.Get());
-    rt_->DrawRoundedRectangle(rr, border.Get(), 1.5f);
-    rt_->DrawTextLayout(D2D1::Point2F(x + 13.0f, y + 6.0f), layout.Get(), fg.Get());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.06f, 0.15f, 0.11f, 0.95f), &bg);
+    rt->CreateSolidColorBrush(EditorPalette::kSuccess, &border);
+    rt->CreateSolidColorBrush(EditorPalette::kText, &fg);
+    rt->FillRoundedRectangle(rr, bg.Get());
+    rt->DrawRoundedRectangle(rr, border.Get(), 1.5f);
+    rt->DrawTextLayout(D2D1::Point2F(x + 13.0f, y + 6.0f), layout.Get(), fg.Get());
 }
 
 LRESULT CALLBACK SettingsWindow::wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -561,17 +405,23 @@ LRESULT CALLBACK SettingsWindow::wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
 
 LRESULT SettingsWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
-        case WM_CLOSE:
-            hide();
-            return 0;
+        case WM_CLOSE: hide(); return 0;
         case WM_GETMINMAXINFO: {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
             mmi->ptMinTrackSize.x = kMinWindowW;
             mmi->ptMinTrackSize.y = kMinWindowH;
             return 0;
         }
-        case WM_ERASEBKGND:
-            return 1;
+        case WM_NCHITTEST: {
+            const LRESULT baseHit = DefWindowProcW(hwnd_, msg, wParam, lParam);
+            if (baseHit == HTCLIENT && !IsZoomed(hwnd_)) {
+                POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+                ScreenToClient(hwnd_, &pt);
+                if (pt.x >= clientW_ - 18 && pt.y >= clientH_ - 18) return HTBOTTOMRIGHT;
+            }
+            return baseHit;
+        }
+        case WM_ERASEBKGND: return 1;
         case WM_SIZE:
             clientW_ = std::max(1, static_cast<int>(LOWORD(lParam)));
             clientH_ = std::max(1, static_cast<int>(HIWORD(lParam)));
@@ -583,6 +433,14 @@ LRESULT SettingsWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             BeginPaint(hwnd_, &ps);
             render();
             EndPaint(hwnd_, &ps);
+            return 0;
+        }
+        case WM_MOUSEWHEEL: {
+            const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+            if (maxScrollY_ > 0.0f) {
+                scrollY_ = std::clamp(scrollY_ - static_cast<float>(delta) * 0.45f, 0.0f, maxScrollY_);
+                render();
+            }
             return 0;
         }
         case WM_TIMER:

@@ -36,6 +36,7 @@ add_library(fastsnip_engine STATIC
     src/capture/DxgiCaptureBackend.cpp
     src/capture/CaptureEngine.cpp
     src/render/D2DContext.cpp
+    src/render/AnnotationPainter.cpp
     src/render/CanvasRenderer.cpp
     src/render/Exporter.cpp
     src/storage/LayeredDocumentIO.cpp
@@ -78,11 +79,14 @@ add_executable(FastSnip WIN32
     src/ui/EditorTheme.cpp
     src/ui/EditorDialogs.cpp
     src/ui/EditorChromeRenderer.cpp
+    src/ui/EditorCommandController.cpp
+    src/ui/EditorViewport.cpp
     src/ui/CanvasToolController.cpp
     src/ui/EditorToolbar.cpp
     src/ui/FilmstripBar.cpp
     src/ui/RecentCapturesPanel.cpp
     src/ui/SettingsWidgets.cpp
+    src/ui/SettingsPageRenderer.cpp
     src/ui/SettingsWindow.cpp
     src/ui/EditorWindow.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/FastSnip.rc
@@ -113,14 +117,22 @@ endif()
 enable_testing()
 
 add_executable(fastsnip_tests
+    src/app/AppConfig.cpp
+    src/ui/EditorTheme.cpp
+    src/ui/EditorDialogs.cpp
+    src/ui/SettingsWidgets.cpp
+    src/ui/SettingsPageRenderer.cpp
+    src/ui/SettingsWindow.cpp
     src/ui/CanvasToolController.cpp
     tests/test_main.cpp
     tests/test_geometry_and_tear.cpp
     tests/test_document_and_undo.cpp
     tests/test_semver_and_update.cpp
     tests/test_autosave_queue_and_cleaner.cpp
+    tests/test_eraser_and_masks.cpp
     tests/test_layered_and_recents.cpp
+    tests/test_settings_ui.cpp
     tests/test_exporter_and_capture.cpp
 )
-target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine)
+target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine dwmapi shell32 comdlg32 advapi32 shlwapi)
 add_test(NAME FastSnipUnitTests COMMAND fastsnip_tests)

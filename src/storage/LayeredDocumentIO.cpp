@@ -4,6 +4,7 @@
 #include "render/Exporter.h"
 
 #include <windows.h>
+#include <shlobj.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 
@@ -256,6 +257,8 @@ bool LayeredDocumentIO::save(D2DContext& d2d, const CaptureDocument& doc, const 
         fs::remove(tmpPath, ec);
         return false;
     }
+    // Notify Windows Explorer immediately (non-blocking) so fresh & edited .fsnip thumbnails render right away
+    SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, filePath.c_str(), nullptr);
     return true;
 }
 

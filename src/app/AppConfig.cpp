@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <filesystem>
 #include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
 #include <shlobj.h>
 
 namespace fastsnip {
@@ -11,6 +13,82 @@ namespace fastsnip {
 namespace {
 constexpr wchar_t kRunRegPath[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValueName[] = L"FastSnip";
+
+// Grants Read & Execute on a per-user shell extension DLL to ALL APPLICATION PACKAGES (S-1-15-2-1)
+// and ALL RESTRICTED APPLICATION PACKAGES (S-1-15-2-2) so AppContainer file pickers & surrogates can load it.
+void grantAppContainerReadExecute(const std::wstring& filePath) {
+    if (filePath.empty()) return;
+    PACL oldDacl = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (GetNamedSecurityInfoW(
+            filePath.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+            nullptr, nullptr, &oldDacl, nullptr, &sd) != ERROR_SUCCESS) {
+        return;
+    }
+
+    PSID sidAllAppPkg = nullptr;
+    PSID sidRestrictedAppPkg = nullptr;
+    const BOOL ok1 = ConvertStringSidToSidW(L"S-1-15-2-1", &sidAllAppPkg);
+    const BOOL ok2 = ConvertStringSidToSidW(L"S-1-15-2-2", &sidRestrictedAppPkg);
+
+    EXPLICIT_ACCESS_W ea[2]{};
+    ULONG count = 0;
+    auto addSid = [&](PSID sid) {
+        if (!sid) return;
+        ea[count].grfAccessPermissions = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+        ea[count].grfAccessMode = GRANT_ACCESS;
+        ea[count].grfInheritance = NO_INHERITANCE;
+        ea[count].Trustee.TrusteeForm = TRUSTEE_IS_SID;
+        ea[count].Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
+        ea[count].Trustee.ptstrName = reinterpret_cast<LPWSTR>(sid);
+        ++count;
+    };
+    if (ok1) addSid(sidAllAppPkg);
+    if (ok2) addSid(sidRestrictedAppPkg);
+
+    if (count > 0) {
+        PACL newDacl = nullptr;
+        if (SetEntriesInAclW(count, ea, oldDacl, &newDacl) == ERROR_SUCCESS && newDacl) {
+            SetNamedSecurityInfoW(
+                const_cast<LPWSTR>(filePath.c_str()), SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION, nullptr, nullptr, newDacl, nullptr);
+            LocalFree(newDacl);
+        }
+    }
+    if (sidAllAppPkg) LocalFree(sidAllAppPkg);
+    if (sidRestrictedAppPkg) LocalFree(sidRestrictedAppPkg);
+    if (sd) LocalFree(sd);
+}
+
+bool readHkcuString(const std::wstring& subkey, const wchar_t* valueName, std::wstring& out) {
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, subkey.c_str(), 0, KEY_READ, &hKey) != ERROR_SUCCESS) {
+        return false;
+    }
+    wchar_t buf[512] = {};
+    DWORD sz = sizeof(buf);
+    DWORD type = 0;
+    const LONG rc = RegQueryValueExW(hKey, valueName, nullptr, &type, reinterpret_cast<BYTE*>(buf), &sz);
+    RegCloseKey(hKey);
+    if (rc != ERROR_SUCCESS || type != REG_SZ) return false;
+    out = buf;
+    return true;
+}
+
+bool readHkcuDword(const std::wstring& subkey, const wchar_t* valueName, DWORD& out) {
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, subkey.c_str(), 0, KEY_READ, &hKey) != ERROR_SUCCESS) {
+        return false;
+    }
+    DWORD val = 0;
+    DWORD sz = sizeof(val);
+    DWORD type = 0;
+    const LONG rc = RegQueryValueExW(hKey, valueName, nullptr, &type, reinterpret_cast<BYTE*>(&val), &sz);
+    RegCloseKey(hKey);
+    if (rc != ERROR_SUCCESS || type != REG_DWORD) return false;
+    out = val;
+    return true;
+}
 } // namespace
 
 std::wstring AppConfig::defaultAutoSaveFolder() {
@@ -188,6 +266,19 @@ bool AppConfig::setFsnipAssociated(bool enable) {
         return rc == ERROR_SUCCESS;
     };
 
+    auto writeRegDword = [](const std::wstring& subkey, const wchar_t* valueName, DWORD value) -> bool {
+        HKEY hKey = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, subkey.c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr) != ERROR_SUCCESS) {
+            return false;
+        }
+        const LONG rc = RegSetValueExW(
+            hKey, valueName, 0, REG_DWORD,
+            reinterpret_cast<const BYTE*>(&value),
+            sizeof(DWORD));
+        RegCloseKey(hKey);
+        return rc == ERROR_SUCCESS;
+    };
+
     using namespace shellext;
     const std::wstring clsidKey = std::wstring(L"Software\\Classes\\CLSID\\") + kThumbnailProviderClsidStr;
     const std::wstring inprocKey = clsidKey + L"\\InprocServer32";
@@ -200,15 +291,21 @@ bool AppConfig::setFsnipAssociated(bool enable) {
         GetModuleFileNameW(nullptr, exePath, MAX_PATH);
         const std::wstring exeStr(exePath);
         ok = ok && writeRegStr(L"Software\\Classes\\.fsnip", nullptr, L"FastSnip.Document");
+        ok = ok && writeRegStr(L"Software\\Classes\\.fsnip", L"PerceivedType", L"image");
+        ok = ok && writeRegStr(L"Software\\Classes\\.fsnip", L"Content Type", L"image/x-fastsnip");
         ok = ok && writeRegStr(L"Software\\Classes\\FastSnip.Document", nullptr, L"FastSnip Layered Capture");
         ok = ok && writeRegStr(L"Software\\Classes\\FastSnip.Document\\DefaultIcon", nullptr, L"\"" + exeStr + L"\",0");
         ok = ok && writeRegStr(L"Software\\Classes\\FastSnip.Document\\shell\\open\\command", nullptr, L"\"" + exeStr + L"\" \"%1\"");
 
-        // Register per-user Windows Explorer IThumbnailProvider shell extension if FastSnipShellExt.dll sits beside FastSnip.exe
+        // Register per-user Windows Explorer IThumbnailProvider shell extension if FastSnipShellExt.dll sits beside FastSnip.exe.
+        // DisableProcessIsolation=1 allows Explorer to load the per-user %LOCALAPPDATA% DLL directly in-process
+        // without hitting Windows 11 AppContainer surrogate traversal walls, while also granting AppContainer RX ACLs.
         std::error_code ec;
         const std::filesystem::path dllPath = std::filesystem::path(exeStr).parent_path() / kShellExtDllName;
         if (std::filesystem::exists(dllPath, ec)) {
+            grantAppContainerReadExecute(dllPath.wstring());
             ok = ok && writeRegStr(clsidKey, nullptr, L"FastSnip Thumbnail Provider");
+            ok = ok && writeRegDword(clsidKey, L"DisableProcessIsolation", 1u);
             ok = ok && writeRegStr(inprocKey, nullptr, dllPath.wstring());
             ok = ok && writeRegStr(inprocKey, L"ThreadingModel", L"Apartment");
             ok = ok && writeRegStr(extShellEx, nullptr, kThumbnailProviderClsidStr);
@@ -221,6 +318,40 @@ bool AppConfig::setFsnipAssociated(bool enable) {
     }
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     return ok;
+}
+
+void AppConfig::ensureFsnipShellRegistrationSynced(const std::wstring& appVersion) {
+    if (!isFsnipAssociated()) return;
+
+    using namespace shellext;
+    const std::wstring clsidKey = std::wstring(L"Software\\Classes\\CLSID\\") + kThumbnailProviderClsidStr;
+    const std::wstring inprocKey = clsidKey + L"\\InprocServer32";
+
+    wchar_t exePath[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    std::error_code ec;
+    const std::filesystem::path dllPath = std::filesystem::path(exePath).parent_path() / kShellExtDllName;
+    if (!std::filesystem::exists(dllPath, ec)) return;
+
+    std::wstring perceived, curDll;
+    DWORD disableIso = 0;
+    const bool regMatches =
+        readHkcuString(L"Software\\Classes\\.fsnip", L"PerceivedType", perceived) &&
+        perceived == L"image" &&
+        readHkcuDword(clsidKey, L"DisableProcessIsolation", disableIso) &&
+        disableIso == 1u &&
+        readHkcuString(inprocKey, nullptr, curDll) &&
+        _wcsicmp(curDll.c_str(), dllPath.wstring().c_str()) == 0;
+
+    const std::wstring iniPath = configFilePath();
+    wchar_t lastVerBuf[64] = {};
+    GetPrivateProfileStringW(L"Shell", L"LastAssocNotifyVersion", L"", lastVerBuf, 64, iniPath.c_str());
+    const bool versionChanged = (appVersion != lastVerBuf);
+
+    if (!regMatches || versionChanged) {
+        setFsnipAssociated(true);
+        WritePrivateProfileStringW(L"Shell", L"LastAssocNotifyVersion", appVersion.c_str(), iniPath.c_str());
+    }
 }
 
 } // namespace fastsnip

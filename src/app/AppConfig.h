@@ -32,6 +32,7 @@ struct AppConfig {
     // Per-user (HKEY_CURRENT_USER\Software\Classes) .fsnip shell file association — zero admin required!
     static bool isFsnipAssociated();
     static bool setFsnipAssociated(bool enable);
+    static void ensureFsnipShellRegistrationSynced(const std::wstring& appVersion);
 };
 
 } // namespace fastsnip

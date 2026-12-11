@@ -49,6 +49,7 @@ bool AppController::initialize(
     const std::wstring& initialUrlToOpen,
     const std::wstring& initialReviewManifest) {
     config_ = AppConfig::load();
+    AppConfig::ensureFsnipShellRegistrationSynced(compiledAppVersion().toString());
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);

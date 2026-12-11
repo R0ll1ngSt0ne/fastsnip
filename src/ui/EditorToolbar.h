@@ -108,6 +108,8 @@ public:
     bool hasSizeSlider() const noexcept { return sliderMode_ != SliderMode::None; }
     bool hasPixelateSlider() const noexcept { return sliderMode_ == SliderMode::PixelateBlock; }
     bool hasButtonAction(ToolbarActionKind kind) const noexcept;
+    std::wstring tooltipForSwatchIndex(size_t idx) const;
+    bool customColorButtonHasIcon() const noexcept;
 
 private:
     enum class SliderMode { None, StrokeWidth, PixelateBlock };

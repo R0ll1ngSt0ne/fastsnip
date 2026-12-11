@@ -52,9 +52,10 @@ Outputs placed in `dist\`:
 GitHub Actions automatically builds, tests, and packages both the Inno Setup installer and portable ZIP:
 
 1. **Continuous Integration (`.github/workflows/ci.yml`)**: Runs on every push to `main` and every pull request. Compiles Release x64, runs `ctest`, builds the installer + portable ZIP, and uploads them as workflow artifacts.
-2. **Automated Releases (`.github/workflows/release.yml`)**: Triggered automatically when pushing a semantic version tag (`v*.*.*`):
-   ```bash
-   git tag -a v1.1.0 -m "Release v1.1.0"
-   git push origin v1.1.0
-   ```
-   GitHub Actions injects the tag version into CMake (`VS_VERSION_INFO`) and Inno Setup, runs tests, builds `FastSnip-Setup-1.1.0-x64.exe`, `FastSnip-1.1.0-win64-portable.zip`, and `SHA256SUMS.txt`, and publishes them on the **GitHub Releases** page.
+2. **Automated Semantic Release (`.github/workflows/release.yml`)**: Triggered automatically on every merge/push to `main` using **Conventional Commits**:
+   - `feat:` → bumps minor version (e.g. `v1.1.0` → `v1.2.0`)
+   - `fix:` / `perf:` / `refactor:` → bumps patch version (e.g. `v1.2.0` → `v1.2.1`)
+   - `feat!:` or `BREAKING CHANGE:` → bumps major version (e.g. `v1.2.0` → `v2.0.0`)
+   - `docs:` / `chore:` / `ci:` / `test:` → skips release cleanly
+   - Also supports manual tag pushes (`v*.*.*`) and `workflow_dispatch`.
+   GitHub Actions injects the computed version into CMake (`VS_VERSION_INFO`) and Inno Setup, runs tests, builds `FastSnip-Setup-<version>-x64.exe`, `FastSnip-<version>-win64-portable.zip`, and `SHA256SUMS.txt`, creates the git tag, and publishes them on **GitHub Releases**.

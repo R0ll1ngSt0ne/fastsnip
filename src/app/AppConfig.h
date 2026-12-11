@@ -1,5 +1,7 @@
 #pragma once
 
+#include "model/AutoSaveConfig.h"
+
 #include <cstdint>
 #include <string>
 
@@ -11,11 +13,15 @@ struct AppConfig {
     bool autoCopyOnSelect = true;
     bool openEditorByDefault = true;
 
+    // Background auto-save queue & retention settings
+    AutoSaveConfig autoSave{};
+
     // Lightweight update checker settings
     bool autoCheckUpdates = true;
     int64_t lastUpdateCheckEpoch = 0;
     std::wstring lastNotifiedVersion;
 
+    static std::wstring defaultAutoSaveFolder();
     static std::wstring configFilePath();
     static AppConfig load();
     void save() const;

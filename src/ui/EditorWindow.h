@@ -12,6 +12,7 @@
 #include <wrl/client.h>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <windows.h>
 
@@ -29,6 +30,7 @@ public:
     void destroy();
 
     void openDocument(CaptureDocument doc, bool autoCopiedToast = false);
+    void setOnClosingWithEdits(std::function<void(CaptureDocument)> cb) { onClosingWithEdits_ = std::move(cb); }
     void hideAndReleaseMemory();
     void bringToFront();
     bool isVisible() const noexcept;
@@ -67,6 +69,7 @@ private:
     void performSaveCurrent();
     void performSaveAllPng();
     void performSaveGif();
+    uint64_t computeDocRevisionSignature() const noexcept;
 
     ToolbarState buildToolbarState() const noexcept;
 
@@ -112,6 +115,10 @@ private:
     int cursorImgY_ = 0;
     std::wstring toastText_;
     DWORD toastExpireTick_ = 0;
+
+    uint64_t initialRevisionSig_ = 0;
+    uint64_t lastManualSaveSig_ = 0;
+    std::function<void(CaptureDocument)> onClosingWithEdits_;
 };
 
 } // namespace fastsnip

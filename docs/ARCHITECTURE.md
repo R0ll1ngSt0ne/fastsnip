@@ -15,6 +15,7 @@ flowchart LR
     Cap -->|CaptureSession| Ov["OverlayWindow\n(Pre-Warmed D2D)"]
     Ov -->|Crop PixelRect| Ctrl
     Ctrl -->|Auto-Copy Frame 0| Exp["Exporter\n(WIC + Clipboard)"]
+    Ctrl -->|Non-Blocking Enqueue| ASQ["AutoSaveQueue\n(Background Thread + Cleaner)"]
     Ctrl -->|CaptureDocument| Ed["EditorWindow\n(Pre-Warmed D2D)"]
     Ed --> Tools["CanvasToolController"]
     Ed --> TB["EditorToolbar"]
@@ -32,6 +33,7 @@ flowchart LR
 | **Core Model** (`fastsnip_core`) | `src/model/` | Pure value types (`Geometry`, `Annotation`), deterministic jagged-edge polygon & split-tear pixel stitcher (`TearEffect`), single-frame (`FrameDocument`) and multi-frame (`CaptureDocument`) state + atomic Undo/Redo history | **None** (100% unit-testable) |
 | **Capture Engine** (`fastsnip_engine`) | `src/capture/` | `ICaptureBackend` abstraction with `GdiCaptureBackend` (pre-warmed top-down 32bpp DIBSection + 64-bit SIMD-friendly alpha fill), `DxgiCaptureBackend` (multi-adapter/multi-output `IDXGIOutputDuplication`), and `CaptureEngine` (single-shot, multi-tap, high-priority threaded burst recorder) | Headless Win32/DXGI |
 | **Rendering & Export** (`fastsnip_engine`) | `src/render/` | Shared `D2DContext` (`ID2D1Factory1`, `IDWriteFactory`, `IWICImagingFactory`), unified `CanvasRenderer` (used identically for live interactive editing and offscreen rasterization), and `Exporter` (`PNG` + `CF_DIB` clipboard, PNG/JPG/BMP save, labeled Contact Sheet, looping WIC Animated GIF) | Headless D2D/WIC |
+| **Background Storage** (`fastsnip_engine`) | `src/storage/` | `AutoSaveQueue` (dedicated `THREAD_PRIORITY_BELOW_NORMAL` background thread with its own `COINIT_MULTITHREADED` COM/D2D/Exporter instance + graceful exit drain) and `AutoSaveCleaner` (age/count/size retention engine guarded by FastSnip filename predicates) | Headless D2D/WIC |
 | **Presentation UI** (`FastSnip`) | `src/ui/` | `BurstHudWindow`, `OverlayWindow` + `OverlayHudRenderer`, `EditorWindow` composing `CanvasToolController`, `EditorToolbar`, `FilmstripBar`, `EditorDialogs`, and `EditorTheme` (pure Direct2D vector icons) | Win32 + Direct2D |
 | **Application Shell** (`FastSnip`) | `src/app/` | `AppController` thin coordinator, `GlobalHotkeyHook`, `TrayIcon`, `UpdateChecker` (background WinHTTP `HEAD` redirect check, zero GitHub REST API quota), `AppConfig` (`%APPDATA%\FastSnip\config.ini` + startup registry) | Win32 + WinHTTP |
 

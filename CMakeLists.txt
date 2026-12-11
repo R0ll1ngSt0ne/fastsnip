@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(FASTSNIP_VERSION "1.1.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
+set(FASTSNIP_VERSION "1.2.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
 project(FastSnip VERSION ${FASTSNIP_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -30,7 +30,7 @@ add_library(fastsnip_core STATIC
 )
 target_include_directories(fastsnip_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
-# Capture & rendering engine library (Windows/DXGI/D2D/WIC, testable headless)
+# Capture, rendering & background storage engine library (Windows/DXGI/D2D/WIC, testable headless)
 add_library(fastsnip_engine STATIC
     src/capture/GdiCaptureBackend.cpp
     src/capture/DxgiCaptureBackend.cpp
@@ -38,6 +38,8 @@ add_library(fastsnip_engine STATIC
     src/render/D2DContext.cpp
     src/render/CanvasRenderer.cpp
     src/render/Exporter.cpp
+    src/storage/AutoSaveCleaner.cpp
+    src/storage/AutoSaveQueue.cpp
 )
 target_include_directories(fastsnip_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(fastsnip_engine PUBLIC
@@ -109,6 +111,7 @@ add_executable(fastsnip_tests
     tests/test_geometry_and_tear.cpp
     tests/test_document_and_undo.cpp
     tests/test_semver_and_update.cpp
+    tests/test_autosave_queue_and_cleaner.cpp
     tests/test_exporter_and_capture.cpp
 )
 target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine)

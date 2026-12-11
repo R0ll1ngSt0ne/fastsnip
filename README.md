@@ -33,6 +33,7 @@ Grab the latest build from [**GitHub Releases**](https://github.com/R0ll1ngSt0ne
   - **Jagged Edge Tear (`J`)**: organic torn-paper borders on any combination of Top/Bottom/Left/Right with drop shadow + **Split-Tear Strip Cut** (drag across the image to tear out a middle band and stitch both halves with a jagged torn seam).
   - **Crop (`C`) & Pixel-Inspection Zoom (`10%–3200%`)**: nearest-neighbor sharp pixels at `>= 300%`, toggleable pixel grid (`G`) at `>= 400%`, `Space+Drag` / Middle-Mouse pan, and synchronized multi-frame crop/tear.
   - **Fast Multi-Format Export**: `Ctrl+C` copies `PNG` (preserving transparent torn edges) + `CF_DIB`, `Ctrl+Shift+C` copies a labeled multi-frame **Contact Sheet**, `Ctrl+S` saves PNG/JPG/BMP, `Ctrl+Shift+S` exports numbered PNGs, and **GIF** exports a native looping Animated GIF.
+- **Zero-Delay Background Auto-Save Queue & Retention Cleanup** — deposits every capture (and any unsaved annotated edits on editor close) to a configurable folder on a separate low-priority thread without slowing down the selector or editor, with configurable burst handling (PNG subfolder, contact sheet, GIF, first frame, or skip), Flat/Daily folder layout, and automatic Max Age / Max Size / Max Captures cleanup.
 - **Rate-Limit-Free Update Notifications** — optional background WinHTTP `HEAD` redirect check against GitHub Releases (at most once per 24 hours, zero REST API usage, silent when offline) with clickable tray notifications and manual *Check for Updates…*.
 
 ---

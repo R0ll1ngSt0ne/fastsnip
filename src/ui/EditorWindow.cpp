@@ -87,6 +87,14 @@ void EditorWindow::hideAndReleaseMemory() {
     KillTimer(hwnd_, kTimerCaret);
     KillTimer(hwnd_, kTimerToast);
     ShowWindow(hwnd_, SW_HIDE);
+
+    if (onClosingWithEdits_ && !doc_.empty()) {
+        const uint64_t curSig = computeDocRevisionSignature();
+        if (curSig != initialRevisionSig_ && curSig != lastManualSaveSig_) {
+            // Zero-copy move onto the background auto-save thread so accidental close never loses annotations!
+            onClosingWithEdits_(std::move(doc_));
+        }
+    }
     doc_.clear();
     tools_.resetForNewDocument();
     invalidateBitmapCache();
@@ -98,6 +106,8 @@ void EditorWindow::openDocument(CaptureDocument doc, bool autoCopiedToast) {
 
     applyOutcome(tools_.commitTextEdit(doc_));
     doc_ = std::move(doc);
+    initialRevisionSig_ = computeDocRevisionSignature();
+    lastManualSaveSig_ = initialRevisionSig_;
     tools_.resetForNewDocument();
     isPlaying_ = false;
     onionSkin_ = false;
@@ -629,11 +639,22 @@ void EditorWindow::performCopyContactSheet() {
     }
 }
 
+uint64_t EditorWindow::computeDocRevisionSignature() const noexcept {
+    uint64_t sig = static_cast<uint64_t>(doc_.frameCount()) * 1315423911ULL;
+    for (size_t i = 0; i < doc_.frameCount(); ++i) {
+        sig ^= (doc_.frameAt(i).revision() + 0x9E3779B97F4A7C15ULL + (sig << 6) + (sig >> 2));
+    }
+    return sig;
+}
+
 void EditorWindow::performSaveCurrent() {
     if (doc_.empty()) return;
     applyOutcome(tools_.commitTextEdit(doc_));
     if (auto path = EditorDialogs::pickSaveImagePath(hwnd_)) {
-        if (exporter_.saveFrameToFile(doc_.activeFrame(), *path)) showToast(L"Saved image!");
+        if (exporter_.saveFrameToFile(doc_.activeFrame(), *path)) {
+            lastManualSaveSig_ = computeDocRevisionSignature();
+            showToast(L"Saved image!");
+        }
     }
 }
 
@@ -642,6 +663,7 @@ void EditorWindow::performSaveAllPng() {
     applyOutcome(tools_.commitTextEdit(doc_));
     if (auto folder = EditorDialogs::pickOutputFolder(hwnd_, L"Select Folder to Export All Frames (PNG)")) {
         const int count = exporter_.saveAllFramesPng(doc_, *folder, L"fastsnip_frame");
+        if (count > 0) lastManualSaveSig_ = computeDocRevisionSignature();
         showToast(L"Saved " + std::to_wstring(count) + L" PNG frames!");
     }
 }
@@ -650,7 +672,10 @@ void EditorWindow::performSaveGif() {
     if (doc_.empty()) return;
     applyOutcome(tools_.commitTextEdit(doc_));
     if (auto path = EditorDialogs::pickSaveGifPath(hwnd_)) {
-        if (exporter_.saveAnimatedGif(doc_, *path)) showToast(L"Saved looping Animated GIF!");
+        if (exporter_.saveAnimatedGif(doc_, *path)) {
+            lastManualSaveSig_ = computeDocRevisionSignature();
+            showToast(L"Saved looping Animated GIF!");
+        }
     }
 }
 

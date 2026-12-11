@@ -2,6 +2,18 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [1.2.0] - 2026-12-11
+
+### Added
+- **Zero-Delay Background Auto-Save Queue (`AutoSaveQueue`)**:
+  - Immediately enqueues captured single frames and multi-frame bursts onto a dedicated low-priority background writer thread (with its own isolated COM/D2D/WIC context) — zero impact on region selector or editor responsiveness, and graceful queue drain on app exit so screenshots are never lost even if you take many captures back-to-back or accidentally close the editor.
+  - **Accidental-Close Edit Protection**: Closing the editor (`Esc` / `X`) after annotating, cropping, or tearing without manually saving automatically enqueues an `_edited` snapshot in the background via zero-copy move.
+  - **Configurable Folder & Organization**: Defaults to `%USERPROFILE%\Pictures\FastSnip` (customizable via tray folder picker), supporting **Flat** or **Daily Subfolders (`YYYY-MM-DD`)**.
+  - **Configurable Burst Auto-Save Handling**: Choose between **Timestamped Subfolder of PNGs (Default)**, **Single Contact Sheet PNG**, **Looping Animated GIF**, **PNG Subfolder + Animated GIF**, **First Frame Only**, or **Skip Bursts**.
+  - **Automatic Folder Retention & Cleanup (`AutoSaveCleaner`)**: Configure **Max Age** (`Forever / 7 / 14 / 30 / 90 days`), **Max Folder Size** (`Unlimited / 250 MB / 500 MB / 1 GB / 2 GB`), and **Max Captures** (`Unlimited / 100 / 250 / 500 / 1000`), plus **Run Cleanup Now** in the tray menu. Safely prunes only FastSnip-named captures and empty daily subfolders without ever touching unrelated user files.
+- **Automated Conventional-Commit Semantic Release CI/CD**: Merging PRs with Conventional Commits (`feat:`, `fix:`, `perf:`, `feat!:`) to `main` now automatically calculates the next SemVer version, builds the x64 installer + portable ZIP, creates the git tag, and publishes the GitHub Release.
+- Unit & multi-threaded integration tests covering `AutoSaveQueue` burst modes, retention limits, and unrelated-file safety.
+
 ## [1.1.0] - 2026-12-11
 
 ### Added

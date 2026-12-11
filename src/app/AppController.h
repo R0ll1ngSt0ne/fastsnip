@@ -7,6 +7,7 @@
 #include "capture/CaptureEngine.h"
 #include "render/D2DContext.h"
 #include "render/Exporter.h"
+#include "review/ReviewBridge.h"
 #include "storage/AutoSaveQueue.h"
 #include "storage/RecentCapturesService.h"
 #include "ui/BurstHudWindow.h"
@@ -16,12 +17,15 @@
 
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 #include <windows.h>
 
 namespace fastsnip {
 
-constexpr ULONG_PTR kFastSnipCopyDataOpenFile = 0x46534F50u; // 'FSOP'
+constexpr ULONG_PTR kFastSnipCopyDataOpenFile = 0x46534F50u;   // 'FSOP'
+constexpr ULONG_PTR kFastSnipCopyDataOpenUrl = 0x46535552u;    // 'FSUR'
+constexpr ULONG_PTR kFastSnipCopyDataOpenReview = 0x46535256u; // 'FSRV'
 constexpr wchar_t kFastSnipMsgClassName[] = L"FastSnipControllerMsgClass";
 constexpr wchar_t kFastSnipMsgWindowTitle[] = L"FastSnipHost";
 
@@ -33,7 +37,11 @@ public:
     AppController(const AppController&) = delete;
     AppController& operator=(const AppController&) = delete;
 
-    bool initialize(bool startImmediateCapture = false, const std::wstring& initialFileToOpen = L"");
+    bool initialize(
+        bool startImmediateCapture = false,
+        const std::wstring& initialFileToOpen = L"",
+        const std::wstring& initialUrlToOpen = L"",
+        const std::wstring& initialReviewManifest = L"");
     int runMessageLoop();
     void shutdown();
 
@@ -44,6 +52,7 @@ private:
     static constexpr UINT WM_RECENTS_UPDATED = WM_APP + 23;
     static constexpr UINT WM_RECENT_LOADED = WM_APP + 24;
     static constexpr UINT WM_AUTOSAVE_DONE = WM_APP + 25;
+    static constexpr UINT WM_REVIEW_LOADED = WM_APP + 26;
 
     static constexpr UINT_PTR kTimerStartupUpdate = 301;
     static constexpr UINT_PTR kTimerPeriodicUpdate = 302;
@@ -57,6 +66,8 @@ private:
     void openSettingsWindow(SettingsCategory cat = SettingsCategory::GeneralCapture);
     void openAutoSaveFolder();
     void openFileAsync(const std::wstring& path, bool isDirectory);
+    void openUrlTargetAsync(const std::wstring& urlOrPath);
+    void openReviewManifestAsync(const std::wstring& manifestPath);
     void triggerRecentsRefresh();
     void triggerManualCleanup();
     void triggerUpdateCheck(bool isManual);
@@ -85,6 +96,7 @@ private:
     EditorWindow editor_;
     SettingsWindow settingsWin_;
     Exporter exporter_;
+    ReviewBridge reviewBridge_;
     AutoSaveQueue autoSaveQueue_;
     RecentCapturesService recentsService_;
     UpdateChecker updater_;
@@ -116,6 +128,12 @@ private:
     std::mutex autoSaveMutex_;
     AutoSaveResult latestAutoSaveResult_{};
     bool hasPendingAutoSave_ = false;
+
+    // On-demand worker for URL image fetches & --review manifests (zero idle thread when unused!).
+    std::thread reviewLoadWorker_;
+    std::mutex reviewLoadMutex_;
+    ReviewLoadResult pendingReviewLoad_{};
+    bool hasPendingReviewLoad_ = false;
 };
 
 } // namespace fastsnip

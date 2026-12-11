@@ -3,6 +3,7 @@
 #include <cwctype>
 #include <filesystem>
 #include <iomanip>
+#include <objbase.h>
 #include <random>
 #include <shellapi.h>
 #include <sstream>
@@ -35,13 +36,18 @@ AppController::AppController(HINSTANCE hInstance)
       editor_(hInstance, d2d_),
       settingsWin_(hInstance, d2d_),
       exporter_(d2d_),
+      reviewBridge_(d2d_),
       updater_(L"R0ll1ngSt0ne", L"fastsnip", compiledAppVersion()) {}
 
 AppController::~AppController() {
     shutdown();
 }
 
-bool AppController::initialize(bool startImmediateCapture, const std::wstring& initialFileToOpen) {
+bool AppController::initialize(
+    bool startImmediateCapture,
+    const std::wstring& initialFileToOpen,
+    const std::wstring& initialUrlToOpen,
+    const std::wstring& initialReviewManifest) {
     config_ = AppConfig::load();
 
     WNDCLASSEXW wc{};
@@ -77,6 +83,14 @@ bool AppController::initialize(bool startImmediateCapture, const std::wstring& i
     editor_.setOnOpenSettings([this]() { openSettingsWindow(); });
     editor_.setOnRequestRecentsRefresh([this]() { triggerRecentsRefresh(); });
     editor_.setOnSelectRecent([this](std::wstring path, bool isDir) { openFileAsync(path, isDir); });
+    editor_.setOnReviewSubmit([this](
+                                  const ReviewSessionConfig& cfg,
+                                  ReviewVerdict verdict,
+                                  const std::wstring& summaryComment,
+                                  const CaptureDocument& doc,
+                                  const std::vector<TileFlag>& flags) {
+        reviewBridge_.submitReviewResult(cfg, verdict, summaryComment, doc, flags);
+    });
     editor_.setOnClosingWithEdits([this](CaptureDocument editedDoc, std::wstring backedPath) {
         if (!config_.autoSave.enabled || !config_.autoSave.saveEditedOnClose) return;
         const std::wstring overrideFsnip = endsWithFsnip(backedPath) ? backedPath : L"";
@@ -137,9 +151,11 @@ bool AppController::initialize(bool startImmediateCapture, const std::wstring& i
     tray_.create(msgHwnd_);
     hotkeyHook_.install(msgHwnd_);
 
-    tray_.showBalloon(
-        L"FastSnip Ready (Resident)",
-        L"PrintScreen: Snip  •  Shift+PrintScreen: Rapid Burst  •  Ctrl+PrintScreen: Multi-Tap");
+    if (initialReviewManifest.empty() && initialUrlToOpen.empty() && initialFileToOpen.empty()) {
+        tray_.showBalloon(
+            L"FastSnip Ready (Resident)",
+            L"PrintScreen: Snip  •  Shift+PrintScreen: Rapid Burst  •  Ctrl+PrintScreen: Multi-Tap");
+    }
 
     if (config_.autoSave.enabled) {
         SetTimer(msgHwnd_, kTimerStartupCleanup, 15000u, nullptr);
@@ -151,7 +167,11 @@ bool AppController::initialize(bool startImmediateCapture, const std::wstring& i
         SetTimer(msgHwnd_, kTimerPeriodicUpdate, kPeriodicCheckTimerMs, nullptr);
     }
 
-    if (!initialFileToOpen.empty()) {
+    if (!initialReviewManifest.empty()) {
+        openReviewManifestAsync(initialReviewManifest);
+    } else if (!initialUrlToOpen.empty()) {
+        openUrlTargetAsync(initialUrlToOpen);
+    } else if (!initialFileToOpen.empty()) {
         std::error_code ec;
         const bool isDir = std::filesystem::is_directory(initialFileToOpen, ec);
         openFileAsync(initialFileToOpen, isDir);
@@ -175,6 +195,9 @@ void AppController::shutdown() {
         KillTimer(msgHwnd_, kTimerStartupUpdate);
         KillTimer(msgHwnd_, kTimerPeriodicUpdate);
         KillTimer(msgHwnd_, kTimerStartupCleanup);
+    }
+    if (reviewLoadWorker_.joinable()) {
+        reviewLoadWorker_.join();
     }
     updater_.shutdown();
     recentsService_.shutdown();
@@ -219,6 +242,40 @@ void AppController::openFileAsync(const std::wstring& path, bool isDirectory) {
             hasPendingLoadedDoc_ = true;
         }
         if (shouldPost && msgHwnd_) PostMessageW(msgHwnd_, WM_RECENT_LOADED, 0, 0);
+    });
+}
+
+void AppController::openUrlTargetAsync(const std::wstring& urlOrPath) {
+    if (reviewLoadWorker_.joinable()) reviewLoadWorker_.join();
+    reviewLoadWorker_ = std::thread([this, target = urlOrPath]() {
+        const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        ReviewLoadResult res = reviewBridge_.loadSingleTargetSync(target);
+        if (SUCCEEDED(hr)) CoUninitialize();
+        bool shouldPost = false;
+        {
+            std::lock_guard<std::mutex> lock(reviewLoadMutex_);
+            pendingReviewLoad_ = std::move(res);
+            shouldPost = !hasPendingReviewLoad_;
+            hasPendingReviewLoad_ = true;
+        }
+        if (shouldPost && msgHwnd_) PostMessageW(msgHwnd_, WM_REVIEW_LOADED, 0, 0);
+    });
+}
+
+void AppController::openReviewManifestAsync(const std::wstring& manifestPath) {
+    if (reviewLoadWorker_.joinable()) reviewLoadWorker_.join();
+    reviewLoadWorker_ = std::thread([this, path = manifestPath]() {
+        const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        ReviewLoadResult res = reviewBridge_.loadReviewManifestSync(path);
+        if (SUCCEEDED(hr)) CoUninitialize();
+        bool shouldPost = false;
+        {
+            std::lock_guard<std::mutex> lock(reviewLoadMutex_);
+            pendingReviewLoad_ = std::move(res);
+            shouldPost = !hasPendingReviewLoad_;
+            hasPendingReviewLoad_ = true;
+        }
+        if (shouldPost && msgHwnd_) PostMessageW(msgHwnd_, WM_REVIEW_LOADED, 0, 0);
     });
 }
 
@@ -476,15 +533,25 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_COPYDATA: {
             const auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
-            if (cds && cds->dwData == kFastSnipCopyDataOpenFile && cds->lpData && cds->cbData >= sizeof(wchar_t)) {
+            if (cds && cds->lpData && cds->cbData >= sizeof(wchar_t)) {
                 const size_t chars = cds->cbData / sizeof(wchar_t);
-                std::wstring path(reinterpret_cast<const wchar_t*>(cds->lpData), chars);
-                while (!path.empty() && path.back() == L'\0') path.pop_back();
-                if (!path.empty()) {
-                    std::error_code ec;
-                    const bool isDir = std::filesystem::is_directory(path, ec);
-                    openFileAsync(path, isDir);
-                    return TRUE;
+                std::wstring payload(reinterpret_cast<const wchar_t*>(cds->lpData), chars);
+                while (!payload.empty() && payload.back() == L'\0') payload.pop_back();
+                if (!payload.empty()) {
+                    if (cds->dwData == kFastSnipCopyDataOpenReview) {
+                        openReviewManifestAsync(payload);
+                        return TRUE;
+                    }
+                    if (cds->dwData == kFastSnipCopyDataOpenUrl) {
+                        openUrlTargetAsync(payload);
+                        return TRUE;
+                    }
+                    if (cds->dwData == kFastSnipCopyDataOpenFile) {
+                        std::error_code ec;
+                        const bool isDir = std::filesystem::is_directory(payload, ec);
+                        openFileAsync(payload, isDir);
+                        return TRUE;
+                    }
                 }
             }
             return FALSE;
@@ -560,6 +627,33 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 editor_.showStatusToast(L"Opened " + std::filesystem::path(path).filename().wstring());
             } else {
                 editor_.showStatusToast(L"Could not load capture file");
+            }
+            return 0;
+        }
+        case WM_REVIEW_LOADED: {
+            ReviewLoadResult res{};
+            {
+                std::lock_guard<std::mutex> lock(reviewLoadMutex_);
+                if (!hasPendingReviewLoad_) return 0;
+                res = std::move(pendingReviewLoad_);
+                hasPendingReviewLoad_ = false;
+            }
+            if (res.ok && !res.doc.empty()) {
+                if (res.reviewConfig.has_value()) {
+                    editor_.openReviewSession(std::move(res.doc), std::move(*res.reviewConfig));
+                } else {
+                    editor_.openDocument(std::move(res.doc), false);
+                    editor_.showStatusToast(L"Opened " + res.displayName);
+                }
+            } else {
+                const std::wstring err = res.error.empty() ? L"Could not load image/review target" : res.error;
+                if (res.reviewConfig.has_value()) {
+                    CaptureDocument emptyDoc;
+                    reviewBridge_.submitReviewResult(*res.reviewConfig, ReviewVerdict::Cancel, err, emptyDoc, {});
+                }
+                balloonClickOpensUpdate_ = false;
+                tray_.showBalloon(L"FastSnip Open Failed", err.c_str());
+                if (editor_.isVisible()) editor_.showStatusToast(err);
             }
             return 0;
         }

@@ -2,6 +2,19 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [1.4.0] - 2026-12-11
+
+### Added
+- **Open Image URLs & CLI `WM_COPYDATA` Forwarding**:
+  - Pass local image paths, `file://` URLs (RFC 8089 percent-decoding + UNC support), or `http(s)://` image URLs on the command line (or via `--url <target>`). URLs are downloaded via native WinHTTP into `%TEMP%\FastSnipUrlCache\` (64 MB safety cap) on an on-demand worker thread and opened cleanly in the resident tray instance via `WM_COPYDATA`.
+- **Universal Before/After Split-Wipe Comparison (`W`) & Blink Toggle (`Space`)**:
+  - Works on any 2+ frame document (burst captures, multi-tap captures, or 2-image comparisons) with a smooth draggable Direct2D split divider (`IDC_SIZEWE`) and instant `Space` blink-toggle on 2-frame pairs.
+- **Zero-Bloat Contextual Visual Review Mode (`--review <session.json>`)**:
+  - Opens single images, contact-sheet grids, or Before/After comparison pairs with a compact 38 px contextual Review Action Bar (`0 px` height and zero idle threads in normal snipping mode): **Approve (`Ctrl+Shift+Enter`)**, **Send / Save (`Ctrl+S` / `Ctrl+Enter`)**, **Cancel (`Esc` / window close)**, native modal **Note** dialog, and configurable 1-click preset tag chips.
+  - **Grid Tile-Flag Snap (`K`)**: Supports optional pre-populated external/AI flags (`AI` amber -> left-click cycles `FIX` / `MINOR` / `OK` / Clear, right-click clears, double-click or `Shift+Click` edits tile note). Selecting any drawing tool automatically exits Tile-Flag mode so vector markup works seamlessly over grids.
+  - **Structured JSON + Flattened PNG Export & Zero-Polling Completion Event**: Atomically writes `result.json` (with exact vector annotation coordinates, anchor-aware grid `tileIndex`/`tileLabel`/`tileLocalBounds`, and active `tileFlags`) plus flattened `annotated.png` with baked tile badges, then signals `doneEventName` via Windows Named Event.
+- **Formalized Workspace Dev & Release Skill**: Added `AGENTS.md` and `.agents/skills/fastsnip-dev-and-release/SKILL.md` documenting FastSnip's architecture invariants, build/test gate, Conventional Commit Semantic Release pipeline, SHA-256 installer verification, and interactive tray relaunch workflow.
+
 ## [1.3.3] - 2026-12-11
 
 ### Fixed

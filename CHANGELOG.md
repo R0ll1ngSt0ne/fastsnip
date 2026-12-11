@@ -2,6 +2,17 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [1.3.2] - 2026-12-11
+
+### Fixed
+- **Unified Settings UI Grid & Alignment Across All 4 Tabs**:
+  - Replaced hardcoded card heights and mismatched `14px`/`18px` margins with a 2-pass auto-measuring card system (`SettingsWidgets::drawCard`) locked strictly to a unified `16px` inner horizontal grid (`innerX .. innerRight`) and consistent `8px` control gaps across **General & Capture**, **Auto-Save Queue**, **Retention & Cleanup**, and **Updates & About**.
+  - Eliminated card bottom overflows on **General & Capture** and **Updates & About**, aligned the **Auto-Save** path box / `Browse...` / `Open` row flush with the segmented controls below, aligned the **Retention** usage summary vertically with `Run Cleanup Now`, aligned sidebar brand text with navigation labels on a single `24px` vertical rail, and added smooth vertical scrolling + a bottom-right resize grip to `SettingsWindow`.
+  - Aligned Row 1 & Row 2 left/right rails in `EditorToolbar` and tightened primary tool spacing (`kMinWindowW = 900`) so multi-frame export buttons never crowd tool icons.
+
+### Refactored
+- **SOLID / OOP Modularity Decomposition**: Extracted `SettingsPageRenderer` from `SettingsWindow`, `AnnotationPainter` from `CanvasRenderer`, and `EditorCommandController` (via `IEditorCommandHost`) from `EditorWindow`, plus split domain unit tests into `test_eraser_and_masks.cpp`, `test_layered_and_recents.cpp`, and `test_settings_ui.cpp`.
+
 ## [1.3.1] - 2026-12-11
 
 ### Fixed

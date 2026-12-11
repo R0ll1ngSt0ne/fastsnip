@@ -26,7 +26,7 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
 
     // --- Row 1: Recents + Primary Tools (Left) + Export & Settings (Right) ---
     float x = 10.0f;
-    const float btnW = 34.0f;
+    const float btnW = 32.0f;
     const float btnH = 32.0f;
     const float btnY = (kPrimaryH - btnH) * 0.5f;
 
@@ -52,7 +52,7 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
                     (state.activeTool == ToolKind::EraseAnnotation || state.activeTool == ToolKind::ErasePixel ||
                      state.activeTool == ToolKind::EraseWholeObject));
         items_.push_back(std::move(b));
-        x += btnW + 3.0f;
+        x += btnW + 2.0f;
     };
 
     addTool(ToolKind::Select, IconId::Select, L"Select / Move (V)");
@@ -132,7 +132,7 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
     // --- Row 2: Contextual Options + Swatches + Interactive Brush Slider + Zoom ---
     const float subTop = kPrimaryH + 5.0f;
     const float subH = kSubH - 10.0f;
-    float sx = 12.0f;
+    float sx = 10.0f;
 
     auto addSubPill = [&](ToolbarActionKind kind, const wchar_t* lbl, const wchar_t* tip, float w, bool active = false, bool primary = false) {
         ButtonItem b;

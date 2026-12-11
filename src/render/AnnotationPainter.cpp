@@ -1,0 +1,451 @@
+#include "render/AnnotationPainter.h"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <vector>
+
+namespace fastsnip {
+
+using Microsoft::WRL::ComPtr;
+
+namespace {
+D2D1_COLOR_F toD2DColor(const ColorRGBA& c, float alphaOverride = -1.0f) noexcept {
+    return D2D1::ColorF(c.rf(), c.gf(), c.bf(), alphaOverride >= 0.0f ? alphaOverride : c.af());
+}
+} // namespace
+
+AnnotationPainter::AnnotationPainter(D2DContext& ctx) : ctx_(ctx) {}
+
+ComPtr<ID2D1Geometry> AnnotationPainter::buildMaskKeepGeometry(
+    const Annotation& ann,
+    const RectF& clipBox) const {
+    if (ann.maskStrokes.empty() || !ctx_.d2dFactory()) return nullptr;
+
+    ComPtr<ID2D1RectangleGeometry> fullBoxGeo;
+    if (FAILED(ctx_.d2dFactory()->CreateRectangleGeometry(
+            D2D1::RectF(clipBox.left, clipBox.top, clipBox.right, clipBox.bottom), &fullBoxGeo))) {
+        return nullptr;
+    }
+
+    ComPtr<ID2D1StrokeStyle> roundStyle;
+    ctx_.d2dFactory()->CreateStrokeStyle(
+        D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
+        nullptr, 0, &roundStyle);
+
+    ComPtr<ID2D1Geometry> keepGeo = fullBoxGeo;
+    auto excludeGeometry = [&](ID2D1Geometry* holeGeo) {
+        if (!holeGeo || !keepGeo) return;
+        ComPtr<ID2D1PathGeometry> nextKeep;
+        if (SUCCEEDED(ctx_.d2dFactory()->CreatePathGeometry(&nextKeep))) {
+            ComPtr<ID2D1GeometrySink> keepSink;
+            if (SUCCEEDED(nextKeep->Open(&keepSink))) {
+                const HRESULT hr = keepGeo->CombineWithGeometry(
+                    holeGeo, D2D1_COMBINE_MODE_EXCLUDE, nullptr, keepSink.Get());
+                if (SUCCEEDED(hr) && SUCCEEDED(keepSink->Close())) {
+                    keepGeo = nextKeep;
+                }
+            }
+        }
+    };
+
+    for (const auto& ms : ann.maskStrokes) {
+        if (ms.points.empty()) continue;
+        const float rad = std::max(1.0f, ms.radius);
+
+        std::vector<Vec2> cleanPts;
+        cleanPts.reserve(ms.points.size());
+        cleanPts.push_back(ms.points[0]);
+        for (size_t k = 1; k < ms.points.size(); ++k) {
+            if ((ms.points[k] - cleanPts.back()).length() >= 0.25f) {
+                cleanPts.push_back(ms.points[k]);
+            }
+        }
+
+        if (cleanPts.size() == 1) {
+            ComPtr<ID2D1EllipseGeometry> dot;
+            if (SUCCEEDED(ctx_.d2dFactory()->CreateEllipseGeometry(
+                    D2D1::Ellipse(D2D1::Point2F(cleanPts[0].x, cleanPts[0].y), rad, rad), &dot))) {
+                excludeGeometry(dot.Get());
+            }
+            continue;
+        }
+
+        // Split 180-degree hairpin scrubs into monotone widened runs so Widen never self-cancels
+        size_t runStart = 0;
+        while (runStart + 1 < cleanPts.size()) {
+            size_t runEnd = runStart + 1;
+            while (runEnd + 1 < cleanPts.size()) {
+                const Vec2 prevDir = cleanPts[runEnd] - cleanPts[runEnd - 1];
+                const Vec2 nextDir = cleanPts[runEnd + 1] - cleanPts[runEnd];
+                if (prevDir.x * nextDir.x + prevDir.y * nextDir.y < 0.0f) break;
+                ++runEnd;
+            }
+
+            ComPtr<ID2D1PathGeometry> rawStroke;
+            if (SUCCEEDED(ctx_.d2dFactory()->CreatePathGeometry(&rawStroke))) {
+                ComPtr<ID2D1GeometrySink> s;
+                if (SUCCEEDED(rawStroke->Open(&s))) {
+                    s->BeginFigure(D2D1::Point2F(cleanPts[runStart].x, cleanPts[runStart].y), D2D1_FIGURE_BEGIN_HOLLOW);
+                    for (size_t k = runStart + 1; k <= runEnd; ++k) {
+                        s->AddLine(D2D1::Point2F(cleanPts[k].x, cleanPts[k].y));
+                    }
+                    s->EndFigure(D2D1_FIGURE_END_OPEN);
+                    if (SUCCEEDED(s->Close())) {
+                        ComPtr<ID2D1PathGeometry> widened;
+                        if (SUCCEEDED(ctx_.d2dFactory()->CreatePathGeometry(&widened))) {
+                            ComPtr<ID2D1GeometrySink> ws;
+                            if (SUCCEEDED(widened->Open(&ws))) {
+                                ws->SetFillMode(D2D1_FILL_MODE_WINDING);
+                                if (SUCCEEDED(rawStroke->Widen(rad * 2.0f, roundStyle.Get(), nullptr, ws.Get())) &&
+                                    SUCCEEDED(ws->Close())) {
+                                    excludeGeometry(widened.Get());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            runStart = runEnd;
+        }
+    }
+
+    return keepGeo;
+}
+
+void AnnotationPainter::drawWithMask(
+    ID2D1RenderTarget* rt,
+    const FrameBuffer& baseImage,
+    const Annotation& ann,
+    bool isEditingText,
+    bool showCaret) const {
+    if (!rt) return;
+
+    ComPtr<ID2D1Layer> maskLayer;
+    if (!ann.maskStrokes.empty()) {
+        const RectF clipBox = ann.boundingBox().expanded(std::max(64.0f, ann.strokeWidth * 4.0f));
+        if (auto keepGeo = buildMaskKeepGeometry(ann, clipBox)) {
+            if (SUCCEEDED(rt->CreateLayer(nullptr, &maskLayer)) && maskLayer) {
+                D2D1_LAYER_PARAMETERS lp = D2D1::LayerParameters(
+                    D2D1::RectF(clipBox.left, clipBox.top, clipBox.right, clipBox.bottom),
+                    keepGeo.Get(),
+                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                rt->PushLayer(&lp, maskLayer.Get());
+            }
+        }
+    }
+
+    draw(rt, baseImage, ann, isEditingText, showCaret);
+    if (maskLayer) {
+        rt->PopLayer();
+    }
+}
+
+void AnnotationPainter::drawSelectionOverlay(ID2D1RenderTarget* rt, const Annotation& sel, float zoom) const {
+    if (!rt || !ctx_.d2dFactory()) return;
+    const RectF box = sel.boundingBox().expanded(4.0f);
+    ComPtr<ID2D1SolidColorBrush> selBrush;
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.22f, 0.78f, 1.0f, 0.95f), &selBrush);
+    ComPtr<ID2D1StrokeStyle> dashed;
+    const float dashes[] = {4.0f, 3.0f};
+    D2D1_STROKE_STYLE_PROPERTIES sp = D2D1::StrokeStyleProperties();
+    sp.dashStyle = D2D1_DASH_STYLE_CUSTOM;
+    ctx_.d2dFactory()->CreateStrokeStyle(sp, dashes, 2, &dashed);
+    const float invZ = 1.5f / std::max(0.25f, zoom);
+    rt->DrawRectangle(D2D1::RectF(box.left, box.top, box.right, box.bottom), selBrush.Get(), invZ, dashed.Get());
+
+    const auto handles = sel.controlHandles();
+    if (!handles.empty()) {
+        ComPtr<ID2D1SolidColorBrush> fillBrush;
+        rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.98f), &fillBrush);
+        const float hr = 5.5f / std::max(0.25f, zoom);
+        for (const auto& ctrl : handles) {
+            const D2D1_ELLIPSE el = D2D1::Ellipse(D2D1::Point2F(ctrl.pos.x, ctrl.pos.y), hr, hr);
+            rt->FillEllipse(el, fillBrush.Get());
+            rt->DrawEllipse(el, selBrush.Get(), invZ * 1.25f);
+        }
+    }
+}
+
+void AnnotationPainter::draw(
+    ID2D1RenderTarget* rt,
+    const FrameBuffer& baseImage,
+    const Annotation& ann,
+    bool isEditingText,
+    bool showCaret) const {
+    switch (ann.kind) {
+        case AnnotationKind::Pen:
+        case AnnotationKind::Highlighter: {
+            if (ann.points.empty()) return;
+            const bool isHi = (ann.kind == AnnotationKind::Highlighter);
+            ComPtr<ID2D1SolidColorBrush> brush;
+            rt->CreateSolidColorBrush(toD2DColor(ann.color, isHi ? 0.36f : ann.color.af()), &brush);
+
+            ComPtr<ID2D1StrokeStyle> style;
+            D2D1_STROKE_STYLE_PROPERTIES sp = D2D1::StrokeStyleProperties(
+                isHi ? D2D1_CAP_STYLE_FLAT : D2D1_CAP_STYLE_ROUND,
+                isHi ? D2D1_CAP_STYLE_FLAT : D2D1_CAP_STYLE_ROUND,
+                D2D1_CAP_STYLE_ROUND,
+                D2D1_LINE_JOIN_ROUND);
+            ctx_.d2dFactory()->CreateStrokeStyle(sp, nullptr, 0, &style);
+
+            const float width = isHi ? std::max(16.0f, ann.strokeWidth * 3.5f) : ann.strokeWidth;
+            if (ann.points.size() == 1) {
+                rt->FillEllipse(
+                    D2D1::Ellipse(D2D1::Point2F(ann.points[0].x, ann.points[0].y), width * 0.5f, width * 0.5f),
+                    brush.Get());
+                return;
+            }
+            ComPtr<ID2D1PathGeometry> path;
+            if (SUCCEEDED(ctx_.d2dFactory()->CreatePathGeometry(&path))) {
+                ComPtr<ID2D1GeometrySink> sink;
+                if (SUCCEEDED(path->Open(&sink))) {
+                    sink->BeginFigure(D2D1::Point2F(ann.points[0].x, ann.points[0].y), D2D1_FIGURE_BEGIN_HOLLOW);
+                    for (size_t i = 1; i + 1 < ann.points.size(); ++i) {
+                        const Vec2 mid{
+                            (ann.points[i].x + ann.points[i + 1].x) * 0.5f,
+                            (ann.points[i].y + ann.points[i + 1].y) * 0.5f,
+                        };
+                        sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(
+                            D2D1::Point2F(ann.points[i].x, ann.points[i].y),
+                            D2D1::Point2F(mid.x, mid.y)));
+                    }
+                    const auto& last = ann.points.back();
+                    sink->AddLine(D2D1::Point2F(last.x, last.y));
+                    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                    sink->Close();
+                    rt->DrawGeometry(path.Get(), brush.Get(), width, style.Get());
+                }
+            }
+            break;
+        }
+        case AnnotationKind::Line: {
+            ComPtr<ID2D1SolidColorBrush> brush;
+            rt->CreateSolidColorBrush(toD2DColor(ann.color), &brush);
+            ComPtr<ID2D1StrokeStyle> style;
+            ctx_.d2dFactory()->CreateStrokeStyle(
+                D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND), nullptr, 0, &style);
+            rt->DrawLine(
+                D2D1::Point2F(ann.start.x, ann.start.y),
+                D2D1::Point2F(ann.end.x, ann.end.y),
+                brush.Get(),
+                ann.strokeWidth,
+                style.Get());
+            break;
+        }
+        case AnnotationKind::Arrow: {
+            ComPtr<ID2D1SolidColorBrush> brush;
+            rt->CreateSolidColorBrush(toD2DColor(ann.color), &brush);
+            drawArrow(rt, ann, brush.Get());
+            break;
+        }
+        case AnnotationKind::Rect: {
+            const RectF r = RectF{ann.start.x, ann.start.y, ann.end.x, ann.end.y}.normalized();
+            ComPtr<ID2D1SolidColorBrush> brush;
+            rt->CreateSolidColorBrush(toD2DColor(ann.color), &brush);
+            if (ann.filled) {
+                ComPtr<ID2D1SolidColorBrush> fillBrush;
+                rt->CreateSolidColorBrush(toD2DColor(ann.color, 0.25f), &fillBrush);
+                rt->FillRectangle(D2D1::RectF(r.left, r.top, r.right, r.bottom), fillBrush.Get());
+            }
+            rt->DrawRectangle(D2D1::RectF(r.left, r.top, r.right, r.bottom), brush.Get(), ann.strokeWidth);
+            break;
+        }
+        case AnnotationKind::Ellipse: {
+            const RectF r = RectF{ann.start.x, ann.start.y, ann.end.x, ann.end.y}.normalized();
+            const D2D1_ELLIPSE el = D2D1::Ellipse(
+                D2D1::Point2F((r.left + r.right) * 0.5f, (r.top + r.bottom) * 0.5f),
+                r.width() * 0.5f,
+                r.height() * 0.5f);
+            ComPtr<ID2D1SolidColorBrush> brush;
+            rt->CreateSolidColorBrush(toD2DColor(ann.color), &brush);
+            if (ann.filled) {
+                ComPtr<ID2D1SolidColorBrush> fillBrush;
+                rt->CreateSolidColorBrush(toD2DColor(ann.color, 0.25f), &fillBrush);
+                rt->FillEllipse(el, fillBrush.Get());
+            }
+            rt->DrawEllipse(el, brush.Get(), ann.strokeWidth);
+            break;
+        }
+        case AnnotationKind::Pixelate: drawPixelate(rt, baseImage, ann); break;
+        case AnnotationKind::Text: drawTextAnnotation(rt, ann, isEditingText, showCaret); break;
+        case AnnotationKind::StepBadge: drawStepBadge(rt, ann); break;
+        case AnnotationKind::PixelErase: break;
+    }
+}
+
+void AnnotationPainter::drawArrow(ID2D1RenderTarget* rt, const Annotation& ann, ID2D1SolidColorBrush* brush) const {
+    const Vec2 d = ann.end - ann.start;
+    const float len = d.length();
+    if (len < 2.0f) return;
+
+    const Vec2 u{d.x / len, d.y / len};
+    const Vec2 perp{-u.y, u.x};
+
+    const float headLen = std::clamp(ann.strokeWidth * 4.2f, 14.0f, std::min(44.0f, len * 0.65f));
+    const float headHalfW = headLen * 0.48f;
+    const Vec2 shaftEnd{ann.end.x - u.x * (headLen * 0.72f), ann.end.y - u.y * (headLen * 0.72f)};
+
+    ComPtr<ID2D1StrokeStyle> style;
+    ctx_.d2dFactory()->CreateStrokeStyle(
+        D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_FLAT), nullptr, 0, &style);
+
+    ComPtr<ID2D1SolidColorBrush> shadowBrush;
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.35f), &shadowBrush);
+    rt->DrawLine(D2D1::Point2F(ann.start.x + 1.0f, ann.start.y + 2.0f),
+                 D2D1::Point2F(shaftEnd.x + 1.0f, shaftEnd.y + 2.0f),
+                 shadowBrush.Get(), ann.strokeWidth + 1.0f, style.Get());
+    rt->DrawLine(D2D1::Point2F(ann.start.x, ann.start.y),
+                 D2D1::Point2F(shaftEnd.x, shaftEnd.y),
+                 brush, ann.strokeWidth, style.Get());
+
+    const Vec2 wing1{ann.end.x - u.x * headLen + perp.x * headHalfW, ann.end.y - u.y * headLen + perp.y * headHalfW};
+    const Vec2 wing2{ann.end.x - u.x * headLen - perp.x * headHalfW, ann.end.y - u.y * headLen - perp.y * headHalfW};
+    const Vec2 notch{ann.end.x - u.x * (headLen * 0.78f), ann.end.y - u.y * (headLen * 0.78f)};
+
+    ComPtr<ID2D1PathGeometry> head;
+    if (SUCCEEDED(ctx_.d2dFactory()->CreatePathGeometry(&head))) {
+        ComPtr<ID2D1GeometrySink> sink;
+        if (SUCCEEDED(head->Open(&sink))) {
+            sink->BeginFigure(D2D1::Point2F(ann.end.x, ann.end.y), D2D1_FIGURE_BEGIN_FILLED);
+            sink->AddLine(D2D1::Point2F(wing1.x, wing1.y));
+            sink->AddLine(D2D1::Point2F(notch.x, notch.y));
+            sink->AddLine(D2D1::Point2F(wing2.x, wing2.y));
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink->Close();
+            rt->FillGeometry(head.Get(), brush);
+        }
+    }
+}
+
+void AnnotationPainter::drawPixelate(ID2D1RenderTarget* rt, const FrameBuffer& baseImage, const Annotation& ann) const {
+    if (!baseImage.isValid()) return;
+    const RectF r = RectF{ann.start.x, ann.start.y, ann.end.x, ann.end.y}.normalized();
+    const int x0 = std::clamp(static_cast<int>(std::floor(r.left)), 0, baseImage.width);
+    const int y0 = std::clamp(static_cast<int>(std::floor(r.top)), 0, baseImage.height);
+    const int x1 = std::clamp(static_cast<int>(std::ceil(r.right)), 0, baseImage.width);
+    const int y1 = std::clamp(static_cast<int>(std::ceil(r.bottom)), 0, baseImage.height);
+    if (x1 <= x0 || y1 <= y0) return;
+
+    const int block = std::clamp(ann.pixelateBlockSize, 4, 48);
+    ComPtr<ID2D1SolidColorBrush> brush;
+    rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &brush);
+
+    for (int by = y0; by < y1; by += block) {
+        const int byEnd = std::min(by + block, y1);
+        for (int bx = x0; bx < x1; bx += block) {
+            const int bxEnd = std::min(bx + block, x1);
+            uint64_t sumR = 0, sumG = 0, sumB = 0, count = 0;
+            for (int py = by; py < byEnd; ++py) {
+                const uint8_t* row = baseImage.pixels.data() + static_cast<size_t>(py) * baseImage.stride;
+                for (int px = bx; px < bxEnd; ++px) {
+                    sumB += row[px * 4 + 0];
+                    sumG += row[px * 4 + 1];
+                    sumR += row[px * 4 + 2];
+                    ++count;
+                }
+            }
+            if (count == 0) continue;
+            brush->SetColor(D2D1::ColorF(
+                static_cast<float>(sumR) / (255.0f * static_cast<float>(count)),
+                static_cast<float>(sumG) / (255.0f * static_cast<float>(count)),
+                static_cast<float>(sumB) / (255.0f * static_cast<float>(count)),
+                1.0f));
+            rt->FillRectangle(D2D1::RectF(static_cast<float>(bx), static_cast<float>(by),
+                                          static_cast<float>(bxEnd), static_cast<float>(byEnd)),
+                              brush.Get());
+        }
+    }
+}
+
+void AnnotationPainter::drawTextAnnotation(
+    ID2D1RenderTarget* rt,
+    const Annotation& ann,
+    bool isEditing,
+    bool showCaret) const {
+    auto fmt = ctx_.createTextFormat(ann.fontSize, ann.bold);
+    if (!fmt) return;
+
+    const std::wstring displayText = ann.text.empty() && isEditing ? L" " : ann.text;
+    if (displayText.empty()) return;
+
+    ComPtr<IDWriteTextLayout> layout;
+    if (FAILED(ctx_.dwriteFactory()->CreateTextLayout(
+            displayText.c_str(), static_cast<UINT32>(displayText.size()), fmt.Get(), 2000.0f, 2000.0f, &layout))) {
+        return;
+    }
+
+    DWRITE_TEXT_METRICS metrics{};
+    layout->GetMetrics(&metrics);
+
+    const float padX = 8.0f;
+    const float padY = 4.0f;
+    const float boxW = std::max(28.0f, metrics.widthIncludingTrailingWhitespace) + padX * 2.0f;
+    const float boxH = std::max(ann.fontSize * 1.25f, metrics.height) + padY * 2.0f;
+    const D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(
+        D2D1::RectF(ann.start.x - padX, ann.start.y - padY, ann.start.x - padX + boxW, ann.start.y - padY + boxH),
+        6.0f, 6.0f);
+
+    if (ann.textBackdrop || isEditing) {
+        ComPtr<ID2D1SolidColorBrush> bgBrush;
+        rt->CreateSolidColorBrush(D2D1::ColorF(0.06f, 0.08f, 0.12f, ann.textBackdrop ? 0.80f : 0.45f), &bgBrush);
+        rt->FillRoundedRectangle(pill, bgBrush.Get());
+        if (isEditing) {
+            ComPtr<ID2D1SolidColorBrush> borderBrush;
+            rt->CreateSolidColorBrush(D2D1::ColorF(0.25f, 0.78f, 1.0f, 0.95f), &borderBrush);
+            rt->DrawRoundedRectangle(pill, borderBrush.Get(), 1.5f);
+        }
+    }
+
+    ComPtr<ID2D1SolidColorBrush> shadowBrush;
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.65f), &shadowBrush);
+    if (!ann.text.empty()) {
+        rt->DrawTextLayout(D2D1::Point2F(ann.start.x + 1.0f, ann.start.y + 1.5f), layout.Get(), shadowBrush.Get());
+        ComPtr<ID2D1SolidColorBrush> fgBrush;
+        rt->CreateSolidColorBrush(toD2DColor(ann.color), &fgBrush);
+        rt->DrawTextLayout(D2D1::Point2F(ann.start.x, ann.start.y), layout.Get(), fgBrush.Get());
+    }
+
+    if (isEditing && showCaret) {
+        float caretX = 0.0f, caretY = 0.0f;
+        DWRITE_HIT_TEST_METRICS htm{};
+        if (!ann.text.empty()) {
+            layout->HitTestTextPosition(static_cast<UINT32>(ann.text.size()), TRUE, &caretX, &caretY, &htm);
+        } else {
+            htm.height = ann.fontSize * 1.2f;
+        }
+        ComPtr<ID2D1SolidColorBrush> caretBrush;
+        rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.95f), &caretBrush);
+        rt->DrawLine(D2D1::Point2F(ann.start.x + caretX + 1.0f, ann.start.y + caretY),
+                     D2D1::Point2F(ann.start.x + caretX + 1.0f, ann.start.y + caretY + std::max(ann.fontSize, htm.height)),
+                     caretBrush.Get(), 2.0f);
+    }
+}
+
+void AnnotationPainter::drawStepBadge(ID2D1RenderTarget* rt, const Annotation& ann) const {
+    const float r = std::max(14.0f, ann.strokeWidth * 2.6f);
+    const D2D1_POINT_2F center = D2D1::Point2F(ann.start.x, ann.start.y);
+
+    ComPtr<ID2D1SolidColorBrush> shadowBrush, fillBrush, ringBrush;
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.40f), &shadowBrush);
+    rt->CreateSolidColorBrush(toD2DColor(ann.color), &fillBrush);
+    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.96f), &ringBrush);
+    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(center.x + 1.0f, center.y + 2.5f), r + 1.0f, r + 1.0f), shadowBrush.Get());
+    rt->FillEllipse(D2D1::Ellipse(center, r, r), fillBrush.Get());
+    rt->DrawEllipse(D2D1::Ellipse(center, r, r), ringBrush.Get(), 2.2f);
+
+    const std::wstring label = std::to_wstring(ann.stepNumber);
+    if (auto fmt = ctx_.createTextFormat(r * 1.15f, true)) {
+        fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        const float lum = 0.299f * ann.color.rf() + 0.587f * ann.color.gf() + 0.114f * ann.color.bf();
+        ComPtr<ID2D1SolidColorBrush> numBrush;
+        rt->CreateSolidColorBrush(
+            lum > 0.68f ? D2D1::ColorF(0.08f, 0.08f, 0.10f, 1.0f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f),
+            &numBrush);
+        rt->DrawTextW(label.c_str(), static_cast<UINT32>(label.size()), fmt.Get(),
+                      D2D1::RectF(center.x - r, center.y - r, center.x + r, center.y + r), numBrush.Get());
+    }
+}
+
+} // namespace fastsnip

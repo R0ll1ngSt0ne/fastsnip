@@ -3,11 +3,12 @@
 #include "model/CaptureDocument.h"
 #include "render/CanvasRenderer.h"
 #include "render/D2DContext.h"
-#include "render/Exporter.h"
 #include "storage/RecentCapturesService.h"
 #include "ui/CanvasToolController.h"
 #include "ui/EditorChromeRenderer.h"
+#include "ui/EditorCommandController.h"
 #include "ui/EditorToolbar.h"
+#include "ui/EditorViewport.h"
 #include "ui/FilmstripBar.h"
 #include "ui/RecentCapturesPanel.h"
 
@@ -22,10 +23,12 @@
 
 namespace fastsnip {
 
-class EditorWindow {
+// Focused Win32 + Direct2D editor window shell coordinating viewport transforms,
+// pointer routing, bitmap caching, and composed UI/command collaborators.
+class EditorWindow : private IEditorCommandHost {
 public:
     EditorWindow(HINSTANCE hInstance, D2DContext& d2d);
-    ~EditorWindow();
+    ~EditorWindow() override;
 
     EditorWindow(const EditorWindow&) = delete;
     EditorWindow& operator=(const EditorWindow&) = delete;
@@ -37,7 +40,7 @@ public:
     void openBrowserOnly();
     void setBackedFilePath(std::wstring path) { backedFilePath_ = std::move(path); }
     void setRecentEntries(std::vector<RecentCaptureEntry> entries, bool loading);
-    void showStatusToast(const std::wstring& msg) { showToast(msg); }
+    void showStatusToast(const std::wstring& msg) override { showToast(msg); }
 
     void setOnClosingWithEdits(std::function<void(CaptureDocument, std::wstring)> cb) { onClosingWithEdits_ = std::move(cb); }
     void setOnOpenSettings(std::function<void()> cb) { onOpenSettings_ = std::move(cb); }
@@ -52,8 +55,34 @@ public:
 
 private:
     static constexpr float kStatusBarH = 26.0f;
-    static constexpr int kMinWindowW = 820;
-    static constexpr int kMinWindowH = 520;
+    static constexpr int kMinWindowW = 900;
+    static constexpr int kMinWindowH = 540;
+
+    // IEditorCommandHost implementation
+    HWND editorHwnd() const noexcept override { return hwnd_; }
+    CaptureDocument& document() noexcept override { return doc_; }
+    CanvasToolController& tools() noexcept override { return tools_; }
+    FilmstripBar& filmstrip() noexcept override { return filmstrip_; }
+    std::wstring& backedFilePath() noexcept override { return backedFilePath_; }
+    uint64_t& lastManualSaveSignature() noexcept override { return lastManualSaveSig_; }
+    bool toggleRecentsPanel() override;
+    void openSettingsDialog() override;
+    void requestOpenDocumentPath(const std::wstring& path) override;
+    void hideEditorWindow() override { hideAndReleaseMemory(); }
+    void applyToolOutcome(const ToolEventOutcome& outcome) override { applyOutcome(outcome); }
+    void invalidateCanvasCache() override { invalidateBitmapCache(); }
+    void clearOnionSkinCache() override { cachedOnionBmp_.Reset(); }
+    void refreshWindowTitle() override { updateWindowTitle(); }
+    void triggerRepaint() override { render(); }
+    void flashBrushSizeHud() override { showBrushHudBriefly(); }
+    void zoomStepCentered(float factor) override;
+    void resetZoom100() override;
+    void fitCanvasToWindow() override;
+    void togglePixelGrid() override;
+    void toggleOnionSkin() override;
+    void togglePlayback() override;
+    void syncPlaybackTimer() override { updatePlaybackTimer(); }
+    void setSpacePanHeld(bool down) override;
 
     static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT handleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
@@ -63,6 +92,7 @@ private:
     void ensureCachedBitmaps();
     void render();
     EditorChromeState buildChromeState() const noexcept;
+    ToolbarState buildToolbarState() const noexcept;
 
     D2D1_RECT_F recentsPanelRect() const noexcept;
     D2D1_RECT_F canvasViewport() const noexcept;
@@ -70,33 +100,20 @@ private:
     Vec2 screenToImage(float sx, float sy) const noexcept;
     Vec2 imageToScreen(Vec2 img) const noexcept;
 
-    void zoomToFit();
-    void setZoomCentered(float newZoom, float anchorScreenX, float anchorScreenY);
     void applyOutcome(const ToolEventOutcome& outcome);
-    void handleToolbarAction(const ToolbarAction& action);
-    void handleFilmstripAction(const FilmstripAction& action);
     void flushPendingEditsIfNeeded();
     void showToast(const std::wstring& msg);
     void showBrushHudBriefly();
     void updateWindowTitle();
     void updatePlaybackTimer();
 
-    void performCopyCurrent();
-    void performCopyContactSheet();
-    void performSaveCurrent();
-    void performOpenDocument();
-    void performSaveAllPng();
-    void performSaveGif();
-    uint64_t computeDocRevisionSignature() const noexcept;
-
-    ToolbarState buildToolbarState() const noexcept;
-
     HINSTANCE hInstance_;
     D2DContext& d2d_;
     CanvasRenderer renderer_;
     EditorChromeRenderer chrome_;
-    Exporter exporter_;
+    EditorCommandController commands_;
     EditorToolbar toolbar_;
+    EditorViewport viewport_;
     FilmstripBar filmstrip_;
     RecentCapturesPanel recentsPanel_;
     CanvasToolController tools_;
@@ -107,29 +124,16 @@ private:
     int clientH_ = 740;
 
     CaptureDocument doc_;
-    std::wstring backedFilePath_; // .fsnip path backed by auto-save or opened file
+    std::wstring backedFilePath_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> cachedFrameBmp_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> cachedOnionBmp_;
     size_t cachedFrameIdx_ = static_cast<size_t>(-1);
     uint64_t cachedFrameRev_ = 0;
 
-    // View transform, panels & playback
-    float zoom_ = 1.0f;
-    float panX_ = 0.0f;
-    float panY_ = 0.0f;
     bool showPixelGrid_ = true;
     bool showRecentsPanel_ = true;
     bool onionSkin_ = false;
     bool isPlaying_ = false;
-
-    // Viewport pan & Adobe Alt+Right-Drag brush resize state
-    bool isPanning_ = false;
-    bool spaceDown_ = false;
-    bool pannedWhileSpaceDown_ = false;
-    float panStartMouseX_ = 0.0f;
-    float panStartMouseY_ = 0.0f;
-    float panStartX_ = 0.0f;
-    float panStartY_ = 0.0f;
 
     bool isBrushSizingDrag_ = false;
     float brushDragAnchorX_ = 0.0f;
@@ -137,7 +141,6 @@ private:
     float brushDragStartWidth_ = 4.0f;
     DWORD brushBadgeExpireTick_ = 0;
 
-    // Cursor tracking for status bar & circular brush cursor
     bool cursorInCanvas_ = false;
     float cursorScreenX_ = 0.0f;
     float cursorScreenY_ = 0.0f;

@@ -75,6 +75,7 @@ void testBackgroundAutoSaveQueueModes() {
 
     AutoSaveConfig cfg;
     cfg.enabled = true;
+    cfg.format = AutoSaveFormat::FlattenedPng;
     cfg.folderPath = tmp.path.wstring();
     cfg.folderLayout = FolderLayout::Flat;
     cfg.maxAgeDays = 0;

@@ -81,6 +81,187 @@ bool FrameDocument::eraseAnnotationsAt(Vec2 pt, float radius) {
     return false;
 }
 
+namespace {
+
+std::vector<Vec2> densifyPolyline(const std::vector<Vec2>& pts, float maxStep) {
+    std::vector<Vec2> out;
+    if (pts.empty()) return out;
+    out.push_back(pts[0]);
+    const float step = std::max(1.5f, maxStep);
+    for (size_t i = 1; i < pts.size(); ++i) {
+        const Vec2 a = pts[i - 1];
+        const Vec2 b = pts[i];
+        const float dist = (b - a).length();
+        const int segs = std::max(1, static_cast<int>(std::ceil(dist / step)));
+        for (int s = 1; s <= segs; ++s) {
+            const float t = static_cast<float>(s) / static_cast<float>(segs);
+            out.push_back({a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t});
+        }
+    }
+    return out;
+}
+
+std::vector<Vec2> convertOutlineShapeToPolyline(const Annotation& ann) {
+    std::vector<Vec2> pts;
+    if (ann.kind == AnnotationKind::Line) {
+        pts = {ann.start, ann.end};
+    } else if (ann.kind == AnnotationKind::Rect && !ann.filled) {
+        const RectF r = RectF{ann.start.x, ann.start.y, ann.end.x, ann.end.y}.normalized();
+        pts = {{r.left, r.top}, {r.right, r.top}, {r.right, r.bottom}, {r.left, r.bottom}, {r.left, r.top}};
+    } else if (ann.kind == AnnotationKind::Ellipse && !ann.filled) {
+        const RectF r = RectF{ann.start.x, ann.start.y, ann.end.x, ann.end.y}.normalized();
+        const float cx = (r.left + r.right) * 0.5f;
+        const float cy = (r.top + r.bottom) * 0.5f;
+        const float rx = std::max(1.0f, r.width() * 0.5f);
+        const float ry = std::max(1.0f, r.height() * 0.5f);
+        constexpr int kSteps = 64;
+        constexpr float kTwoPi = 6.2831853071795864769f;
+        pts.reserve(kSteps + 1);
+        for (int i = 0; i <= kSteps; ++i) {
+            const float a = kTwoPi * static_cast<float>(i) / static_cast<float>(kSteps);
+            pts.push_back({cx + std::cos(a) * rx, cy + std::sin(a) * ry});
+        }
+    }
+    return pts;
+}
+
+std::vector<std::vector<Vec2>> splitPolylineOutsideCircle(const std::vector<Vec2>& rawPts, Vec2 center, float radius) {
+    const float maxStep = std::clamp(radius * 0.28f, 1.5f, 4.0f);
+    const auto dense = densifyPolyline(rawPts, maxStep);
+    const float rSq = radius * radius;
+
+    std::vector<std::vector<Vec2>> pieces;
+    std::vector<Vec2> current;
+    for (const auto& pt : dense) {
+        const float dSq = (pt - center).lengthSq();
+        if (dSq > rSq) {
+            current.push_back(pt);
+        } else {
+            if (current.size() >= 2) {
+                pieces.push_back(std::move(current));
+            }
+            current.clear();
+        }
+    }
+    if (current.size() >= 2) {
+        pieces.push_back(std::move(current));
+    }
+    return pieces;
+}
+
+} // namespace
+
+bool FrameDocument::eraseDrawingPortionsAt(Vec2 center, float radius) {
+    return eraseDrawingSegment(center, center, radius, false);
+}
+
+bool FrameDocument::eraseDrawingSegment(Vec2 prevPt, Vec2 currPt, float radius, bool continueActiveStroke) {
+    const float r = std::max(2.0f, radius);
+    const RectF sweepBox = RectF{prevPt.x, prevPt.y, currPt.x, currPt.y}.normalized().expanded(r + 2.0f);
+    bool modified = false;
+    std::vector<Annotation> nextList;
+    nextList.reserve(state_.annotations.size() + 4);
+
+    for (auto& ann : state_.annotations) {
+        if (ann.kind == AnnotationKind::PixelErase) {
+            nextList.push_back(std::move(ann));
+            continue;
+        }
+
+        const RectF bb = ann.boundingBox();
+        if (bb.right < sweepBox.left || bb.left > sweepBox.right || bb.bottom < sweepBox.top || bb.top > sweepBox.bottom) {
+            nextList.push_back(std::move(ann));
+            continue;
+        }
+
+        std::vector<Vec2> polyPts;
+        bool splittable = false;
+        AnnotationKind targetKind = ann.kind;
+
+        if (ann.kind == AnnotationKind::Pen || ann.kind == AnnotationKind::Highlighter) {
+            polyPts = ann.points;
+            splittable = true;
+        } else if (ann.kind == AnnotationKind::Line ||
+                   ((ann.kind == AnnotationKind::Rect || ann.kind == AnnotationKind::Ellipse) && !ann.filled)) {
+            if (ann.hitTest(currPt, r) || ann.hitTest(prevPt, r)) {
+                polyPts = convertOutlineShapeToPolyline(ann);
+                targetKind = AnnotationKind::Pen;
+                splittable = !polyPts.empty();
+            }
+        }
+
+        if (splittable) {
+            bool hitsCircle = false;
+            if (polyPts.size() == 1) {
+                hitsCircle = distancePointToSegment(polyPts[0], prevPt, currPt) <= r;
+            } else {
+                for (size_t i = 1; i < polyPts.size(); ++i) {
+                    if (distancePointToSegment(currPt, polyPts[i - 1], polyPts[i]) <= r ||
+                        distancePointToSegment(prevPt, polyPts[i - 1], polyPts[i]) <= r) {
+                        hitsCircle = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!hitsCircle) {
+                nextList.push_back(std::move(ann));
+                continue;
+            }
+
+            modified = true;
+            // Carve smoothly along the swept segment so fast drags leave no gaps
+            const float sweepLen = (currPt - prevPt).length();
+            const int steps = std::max(1, static_cast<int>(std::ceil(sweepLen / std::max(2.0f, r * 0.45f))));
+            std::vector<std::vector<Vec2>> surviving = {std::move(polyPts)};
+            for (int s = 0; s <= steps; ++s) {
+                const float t = (steps == 0) ? 1.0f : static_cast<float>(s) / static_cast<float>(steps);
+                const Vec2 c{prevPt.x + (currPt.x - prevPt.x) * t, prevPt.y + (currPt.y - prevPt.y) * t};
+                std::vector<std::vector<Vec2>> nextSurviving;
+                for (const auto& piece : surviving) {
+                    auto split = splitPolylineOutsideCircle(piece, c, r);
+                    for (auto& sp : split) nextSurviving.push_back(std::move(sp));
+                }
+                surviving = std::move(nextSurviving);
+                if (surviving.empty()) break;
+            }
+            for (auto& piece : surviving) {
+                Annotation sub = ann;
+                sub.id = nextAnnotationId_++;
+                sub.kind = targetKind;
+                sub.points = std::move(piece);
+                nextList.push_back(std::move(sub));
+            }
+        } else {
+            // Structured vector object (Arrow, Text, StepBadge, filled Rect/Ellipse, Pixelate):
+            // Attach a non-destructive dynamic circular mask stroke right onto this object!
+            if (ann.hitTest(currPt, r) || ann.hitTest(prevPt, r)) {
+                modified = true;
+                if (continueActiveStroke && !ann.maskStrokes.empty() &&
+                    std::abs(ann.maskStrokes.back().radius - r) < 0.5f) {
+                    auto& pts = ann.maskStrokes.back().points;
+                    if (pts.empty() || (currPt - pts.back()).length() >= 1.0f) {
+                        pts.push_back(currPt);
+                    }
+                } else {
+                    MaskStroke ms;
+                    ms.radius = r;
+                    ms.points.push_back(prevPt);
+                    if ((currPt - prevPt).length() >= 0.5f) ms.points.push_back(currPt);
+                    ann.maskStrokes.push_back(std::move(ms));
+                }
+            }
+            nextList.push_back(std::move(ann));
+        }
+    }
+
+    if (modified) {
+        state_.annotations = std::move(nextList);
+        ++revision_;
+    }
+    return modified;
+}
+
 void FrameDocument::setTearBorder(const TearBorderConfig& cfg) {
     state_.tearBorder = cfg;
     ++revision_;
@@ -131,6 +312,11 @@ bool FrameDocument::applySplitTear(const SplitTearCut& cut) {
         adjustCoord(ann.end);
         for (auto& p : ann.points) {
             adjustCoord(p);
+        }
+        for (auto& ms : ann.maskStrokes) {
+            for (auto& p : ms.points) {
+                adjustCoord(p);
+            }
         }
     }
 

@@ -45,11 +45,13 @@ public:
         std::function<void(AutoSaveResult)> onSaved = nullptr);
 
     // Non-blocking enqueue of a full CaptureDocument (including annotations, crops, torn edges).
+    // If `overrideTargetPath` is non-empty and ends with .fsnip, updates that exact layered file atomically.
     void enqueueDocument(
         CaptureDocument doc,
         const AutoSaveConfig& config,
         bool isEditedSnapshot,
-        std::function<void(AutoSaveResult)> onSaved = nullptr);
+        std::function<void(AutoSaveResult)> onSaved = nullptr,
+        std::wstring overrideTargetPath = L"");
 
     // Schedules a background retention cleanup pass (used on startup or manual "Run Cleanup Now").
     void enqueueCleanup(
@@ -68,6 +70,7 @@ private:
         AutoSaveConfig config;
         bool isEditedSnapshot = false;
         uint32_t sequenceId = 0;
+        std::wstring overrideTargetPath;
         std::function<void(AutoSaveResult)> onSaved;
         std::function<void(CleanupSummary)> onCleanupDone;
     };

@@ -28,6 +28,10 @@ struct AppConfig {
 
     static bool isAutoStartEnabled();
     static bool setAutoStartEnabled(bool enable);
+
+    // Per-user (HKEY_CURRENT_USER\Software\Classes) .fsnip shell file association — zero admin required!
+    static bool isFsnipAssociated();
+    static bool setFsnipAssociated(bool enable);
 };
 
 } // namespace fastsnip

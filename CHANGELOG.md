@@ -2,6 +2,25 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [1.3.0] - 2026-12-11
+
+### Added
+- **Dedicated Native Direct2D Settings Window (`SettingsWindow`)**:
+  - Clean category-tree navigation (**General & Capture**, **Auto-Save Queue**, **Retention & Cleanup** with live folder usage stats, **Updates & About**) launchable from both the streamlined **System Tray** menu and the **Editor** toolbar gear icon (`Ctrl+,`).
+- **Snagit-Style Layered Capture Format (`.fsnip`) & Per-User Shell Association**:
+  - Auto-Save Queue now saves layered `.fsnip` projects by default (configurable between `Layered .fsnip`, `Flattened PNG / Burst`, or `Both`), preserving all frames, lossless base pixels, torn-edge borders, and editable vector annotation layers (plus an embedded preview thumbnail for fast network-share browsing).
+  - Registers per-user (`HKCU\Software\Classes\.fsnip`) Windows Explorer file association with **zero administrator privileges required** (available both in the Inno Setup installer and in Settings → General). Double-clicking a `.fsnip` file opens it directly in the resident Editor via `WM_COPYDATA`.
+- **Asynchronous Recent Captures Sidebar (`RecentCapturesPanel` + `RecentCapturesService`)**:
+  - Collapsible left thumbnail rail (`Ctrl+R`) that scans your auto-save folder (including SMB/network shares) asynchronously on a background thread after the Editor opens instantly, caching decoded thumbnails locally in `%LOCALAPPDATA%\FastSnip\thumb_cache\` so thumbnails never re-download unless files change.
+- **Adobe-Style On-Canvas Circular Brush/Eraser Cursor & Live Resizing**:
+  - Exact-scale dual-contrast circular cursor overlay on canvas for Pen, Highlighter, and Eraser tools (replacing the cross cursor).
+  - Resize live right over the screenshot using **`Alt + Mouse Wheel`**, **`Alt + Right-Drag`** (horizontal), **`[` / `]`**, or the new interactive draggable **Brush Size Slider (`1–64 px`)** in the sub-toolbar.
+- **Selective Circular Partial-Stroke Eraser & Dynamic Per-Object Vector Masks**:
+  - Dragging the circular eraser across Pen, Highlighter, Line, or outline shapes selectively carves out only the touched circular portion by splitting strokes cleanly.
+  - Dragging across structured vector objects (Arrows, filled shapes, Text, Step Badges) attaches a non-destructive dynamic geometric mask (`D2D1_COMBINE_MODE_EXCLUDE`) that automatically adapts to future moves, width/color edits, and `.fsnip` saves/reloads — plus draggable **endpoint & corner reshape handles** in Select mode (`V`) that drift-freely transform attached masks whenever an Arrow/Line/Shape is resized, rotated, or reshaped.
+- **Editor Window Ergonomics**:
+  - Enforces a comfortable minimum track size (`820×520`) via `WM_GETMINMAXINFO` and renders a crisp bottom-right **resize grip** with `WM_NCHITTEST` (`HTBOTTOMRIGHT`) drag support.
+
 ## [1.2.0] - 2026-12-11
 
 ### Added

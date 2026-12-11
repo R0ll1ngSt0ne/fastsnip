@@ -16,13 +16,20 @@ enum class BurstAutoSaveMode : int {
 };
 
 enum class FolderLayout : int {
-    Flat = 0,            // <root>\2026-12-11_14-12-05.png
-    DailySubfolders = 1, // <root>\2026-12-11\2026-12-11_14-12-05.png
+    Flat = 0,            // <root>\2026-12-11_14-12-05.fsnip
+    DailySubfolders = 1, // <root>\2026-12-11\2026-12-11_14-12-05.fsnip
+};
+
+enum class AutoSaveFormat : int {
+    LayeredFsnip = 0,    // Native layered .fsnip project (keeps all frames & editable annotation layers)
+    FlattenedPng = 1,    // Standard flattened PNG / burst export
+    BothFsnipAndPng = 2, // Save both editable .fsnip and flattened PNG/burst output
 };
 
 struct AutoSaveConfig {
     bool enabled = true;
     bool saveEditedOnClose = true;
+    AutoSaveFormat format = AutoSaveFormat::LayeredFsnip;
     std::wstring folderPath; // Default resolved to %USERPROFILE%\Pictures\FastSnip
     FolderLayout folderLayout = FolderLayout::Flat;
     BurstAutoSaveMode burstMode = BurstAutoSaveMode::SubfolderPngs;

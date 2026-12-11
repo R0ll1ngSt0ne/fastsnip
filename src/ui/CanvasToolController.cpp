@@ -16,8 +16,40 @@ void CanvasToolController::resetForNewDocument() {
 void CanvasToolController::clearSelectionAndTransientState() {
     selectedAnnId_.reset();
     draggingSelected_ = false;
+    activeHandle_ = HandleKind::None;
+    continuousStrokeUndoPushed_ = false;
     isDrawing_ = false;
     eraseUndoPushed_ = false;
+    eraseStrokeActive_ = false;
+}
+
+bool CanvasToolController::usesCircularCursor() const noexcept {
+    return activeTool_ == ToolKind::Pen ||
+           activeTool_ == ToolKind::Highlighter ||
+           activeTool_ == ToolKind::EraseAnnotation ||
+           activeTool_ == ToolKind::EraseWholeObject ||
+           activeTool_ == ToolKind::ErasePixel;
+}
+
+float CanvasToolController::effectiveBrushDiameter() const noexcept {
+    switch (activeTool_) {
+        case ToolKind::Highlighter:
+            return std::max(16.0f, strokeWidth_ * 3.5f);
+        case ToolKind::EraseAnnotation:
+        case ToolKind::EraseWholeObject:
+        case ToolKind::ErasePixel:
+            return std::max(10.0f, strokeWidth_ * 2.5f);
+        default:
+            return std::max(2.0f, strokeWidth_);
+    }
+}
+
+ToolKind CanvasToolController::toolForEraserMode(EraserMode mode) const noexcept {
+    switch (mode) {
+        case EraserMode::ImagePixels: return ToolKind::ErasePixel;
+        case EraserMode::WholeObject: return ToolKind::EraseWholeObject;
+        default: return ToolKind::EraseAnnotation;
+    }
 }
 
 void CanvasToolController::setActiveTool(CaptureDocument& doc, ToolKind tool, ToolEventOutcome& out) {
@@ -33,6 +65,10 @@ void CanvasToolController::setActiveTool(CaptureDocument& doc, ToolKind tool, To
     if (tool != ToolKind::Select) {
         selectedAnnId_.reset();
     }
+    if (tool == ToolKind::EraseAnnotation) eraserMode_ = EraserMode::SelectiveDrawing;
+    else if (tool == ToolKind::ErasePixel) eraserMode_ = EraserMode::ImagePixels;
+    else if (tool == ToolKind::EraseWholeObject) eraserMode_ = EraserMode::WholeObject;
+
     activeTool_ = tool;
     out.needsRepaint = true;
 }
@@ -41,37 +77,82 @@ void CanvasToolController::setColor(CaptureDocument& doc, ColorRGBA color) {
     activeColor_ = color;
     if (doc.empty()) return;
     if (editingTextId_.has_value()) {
-        if (auto* a = doc.activeFrame().findAnnotation(*editingTextId_)) a->color = activeColor_;
+        if (auto* a = doc.activeFrame().findAnnotation(*editingTextId_)) {
+            a->color = activeColor_;
+            doc.activeFrame().bumpRevision();
+        }
     } else if (selectedAnnId_.has_value()) {
         doc.pushUndoSingleFrame(doc.activeIndex());
-        if (auto* a = doc.activeFrame().findAnnotation(*selectedAnnId_)) a->color = activeColor_;
+        if (auto* a = doc.activeFrame().findAnnotation(*selectedAnnId_)) {
+            a->color = activeColor_;
+            doc.activeFrame().bumpRevision();
+        }
     }
+}
+
+void CanvasToolController::setStrokeWidth(CaptureDocument& doc, float w, bool recordUndo) {
+    strokeWidth_ = std::clamp(w, 1.0f, 64.0f);
+    if (!doc.empty() && selectedAnnId_.has_value()) {
+        if (auto* a = doc.activeFrame().findAnnotation(*selectedAnnId_)) {
+            if (recordUndo && !continuousStrokeUndoPushed_) {
+                doc.pushUndoSingleFrame(doc.activeIndex());
+                a = doc.activeFrame().findAnnotation(*selectedAnnId_);
+            }
+            if (a) {
+                a->strokeWidth = strokeWidth_;
+                doc.activeFrame().bumpRevision();
+            }
+        }
+    }
+}
+
+void CanvasToolController::beginContinuousStrokeEdit(CaptureDocument& doc) {
+    if (!doc.empty() && selectedAnnId_.has_value() && !continuousStrokeUndoPushed_) {
+        doc.pushUndoSingleFrame(doc.activeIndex());
+        continuousStrokeUndoPushed_ = true;
+    }
+}
+
+bool CanvasToolController::isHoveringControlHandle(const CaptureDocument& doc, Vec2 imgPt, float zoom) const noexcept {
+    if (activeTool_ != ToolKind::Select || doc.empty() || !selectedAnnId_.has_value()) return false;
+    const Annotation* sel = doc.activeFrame().findAnnotation(*selectedAnnId_);
+    if (!sel) return false;
+    return sel->hitTestHandle(imgPt, 9.5f / std::max(0.25f, zoom)) != HandleKind::None;
 }
 
 void CanvasToolController::toggleTextBold(CaptureDocument& doc) {
     textBold_ = !textBold_;
     if (!doc.empty() && editingTextId_.has_value()) {
-        if (auto* a = doc.activeFrame().findAnnotation(*editingTextId_)) a->bold = textBold_;
+        if (auto* a = doc.activeFrame().findAnnotation(*editingTextId_)) {
+            a->bold = textBold_;
+            doc.activeFrame().bumpRevision();
+        }
     }
 }
 
 void CanvasToolController::toggleTextBackdrop(CaptureDocument& doc) {
     textBackdrop_ = !textBackdrop_;
     if (!doc.empty() && editingTextId_.has_value()) {
-        if (auto* a = doc.activeFrame().findAnnotation(*editingTextId_)) a->textBackdrop = textBackdrop_;
+        if (auto* a = doc.activeFrame().findAnnotation(*editingTextId_)) {
+            a->textBackdrop = textBackdrop_;
+            doc.activeFrame().bumpRevision();
+        }
     }
 }
 
 void CanvasToolController::adjustTextSize(CaptureDocument& doc, float delta) {
     textFontSize_ = std::clamp(textFontSize_ + delta, 10.0f, 72.0f);
     if (!doc.empty() && editingTextId_.has_value()) {
-        if (auto* a = doc.activeFrame().findAnnotation(*editingTextId_)) a->fontSize = textFontSize_;
+        if (auto* a = doc.activeFrame().findAnnotation(*editingTextId_)) {
+            a->fontSize = textFontSize_;
+            doc.activeFrame().bumpRevision();
+        }
     }
 }
 
-void CanvasToolController::toggleErasePixelsMode() noexcept {
-    erasePixelsMode_ = !erasePixelsMode_;
-    activeTool_ = erasePixelsMode_ ? ToolKind::ErasePixel : ToolKind::EraseAnnotation;
+void CanvasToolController::cycleEraserMode() noexcept {
+    eraserMode_ = static_cast<EraserMode>((static_cast<int>(eraserMode_) + 1) % 3);
+    activeTool_ = toolForEraserMode(eraserMode_);
 }
 
 ToolEventOutcome CanvasToolController::commitTextEdit(CaptureDocument& doc) {
@@ -146,10 +227,34 @@ ToolEventOutcome CanvasToolController::onPointerDown(CaptureDocument& doc, Vec2 
     }
 
     if (activeTool_ == ToolKind::Select) {
+        // First check draggable endpoint/corner handles on currently selected annotation
+        if (selectedAnnId_.has_value()) {
+            if (const auto* sel = doc.activeFrame().findAnnotation(*selectedAnnId_)) {
+                const HandleKind h = sel->hitTestHandle(imgPt, 9.5f / std::max(0.25f, zoom));
+                if (h != HandleKind::None) {
+                    doc.pushUndoSingleFrame(doc.activeIndex());
+                    if (const auto* fresh = doc.activeFrame().findAnnotation(*selectedAnnId_)) {
+                        reshapeOrigAnn_ = *fresh;
+                    }
+                    activeHandle_ = h;
+                    draggingSelected_ = true;
+                    dragLastImg_ = imgPt;
+                    out.capturePointer = true;
+                    out.needsRepaint = true;
+                    return out;
+                }
+            }
+        }
+
         const auto hit = doc.activeFrame().hitTestTopAnnotation(imgPt, 7.0f / std::max(0.25f, zoom));
         selectedAnnId_ = hit;
+        activeHandle_ = HandleKind::None;
         if (hit.has_value()) {
             doc.pushUndoSingleFrame(doc.activeIndex());
+            if (const auto* sel = doc.activeFrame().findAnnotation(*hit)) {
+                strokeWidth_ = sel->strokeWidth;
+            }
+            activeHandle_ = HandleKind::Move;
             draggingSelected_ = true;
             dragLastImg_ = imgPt;
             out.capturePointer = true;
@@ -205,25 +310,32 @@ ToolEventOutcome CanvasToolController::onPointerDown(CaptureDocument& doc, Vec2 
         return out;
     }
 
-    if (activeTool_ == ToolKind::EraseAnnotation) {
+    if (activeTool_ == ToolKind::EraseAnnotation || activeTool_ == ToolKind::EraseWholeObject) {
         isDrawing_ = true;
         eraseUndoPushed_ = false;
+        eraseStrokeActive_ = false;
+        lastEraseImgPt_ = imgPt;
         out.capturePointer = true;
-        const float rad = std::max(8.0f, strokeWidth_);
+        const float rad = effectiveBrushDiameter() * 0.5f;
         if (doc.activeFrame().hitTestTopAnnotation(imgPt, rad)) {
             doc.pushUndoSingleFrame(doc.activeIndex());
             eraseUndoPushed_ = true;
-            doc.activeFrame().eraseAnnotationsAt(imgPt, rad);
+            if (activeTool_ == ToolKind::EraseWholeObject) {
+                doc.activeFrame().eraseAnnotationsAt(imgPt, rad);
+            } else {
+                doc.activeFrame().eraseDrawingSegment(imgPt, imgPt, rad, false);
+                eraseStrokeActive_ = true;
+            }
             out.needsRepaint = true;
         }
         return out;
     }
 
-    // Standard drawing tools
+    // Standard drawing tools + Image Pixel Eraser
     isDrawing_ = true;
     draftAnn_ = {};
     draftAnn_.color = activeColor_;
-    draftAnn_.strokeWidth = activeTool_ == ToolKind::ErasePixel ? std::max(14.0f, strokeWidth_ * 2.5f) : strokeWidth_;
+    draftAnn_.strokeWidth = (activeTool_ == ToolKind::ErasePixel) ? effectiveBrushDiameter() : strokeWidth_;
     draftAnn_.filled = shapeFilled_;
     draftAnn_.start = imgPt;
     draftAnn_.end = imgPt;
@@ -252,7 +364,11 @@ ToolEventOutcome CanvasToolController::onPointerMove(CaptureDocument& doc, Vec2 
 
     if (draggingSelected_ && selectedAnnId_.has_value()) {
         if (auto* a = doc.activeFrame().findAnnotation(*selectedAnnId_)) {
-            a->translate(imgPt - dragLastImg_);
+            if (activeHandle_ == HandleKind::Move || activeHandle_ == HandleKind::None) {
+                a->translate(imgPt - dragLastImg_);
+            } else {
+                a->reshapeFrom(reshapeOrigAnn_, activeHandle_, imgPt, shiftHeld);
+            }
             doc.activeFrame().bumpRevision();
         }
         dragLastImg_ = imgPt;
@@ -279,15 +395,24 @@ ToolEventOutcome CanvasToolController::onPointerMove(CaptureDocument& doc, Vec2 
     }
 
     if (isDrawing_) {
-        if (activeTool_ == ToolKind::EraseAnnotation) {
-            const float rad = std::max(8.0f, strokeWidth_);
-            if (doc.activeFrame().hitTestTopAnnotation(imgPt, rad)) {
-                if (!eraseUndoPushed_) {
+        if (activeTool_ == ToolKind::EraseAnnotation || activeTool_ == ToolKind::EraseWholeObject) {
+            const float rad = effectiveBrushDiameter() * 0.5f;
+            if (!eraseUndoPushed_) {
+                if (doc.activeFrame().hitTestTopAnnotation(imgPt, rad) ||
+                    doc.activeFrame().hitTestTopAnnotation(lastEraseImgPt_, rad)) {
                     doc.pushUndoSingleFrame(doc.activeIndex());
                     eraseUndoPushed_ = true;
                 }
-                doc.activeFrame().eraseAnnotationsAt(imgPt, rad);
             }
+            if (eraseUndoPushed_) {
+                if (activeTool_ == ToolKind::EraseWholeObject) {
+                    doc.activeFrame().eraseAnnotationsAt(imgPt, rad);
+                } else {
+                    doc.activeFrame().eraseDrawingSegment(lastEraseImgPt_, imgPt, rad, eraseStrokeActive_);
+                    eraseStrokeActive_ = true;
+                }
+            }
+            lastEraseImgPt_ = imgPt;
             out.needsRepaint = true;
             return out;
         }
@@ -313,6 +438,7 @@ ToolEventOutcome CanvasToolController::onPointerUp(CaptureDocument& doc, uint32_
     ToolEventOutcome out;
     if (draggingSelected_) {
         draggingSelected_ = false;
+        activeHandle_ = HandleKind::None;
         out.releasePointer = true;
         out.needsRepaint = true;
         return out;
@@ -349,9 +475,10 @@ ToolEventOutcome CanvasToolController::onPointerUp(CaptureDocument& doc, uint32_
     }
     if (isDrawing_) {
         isDrawing_ = false;
+        eraseStrokeActive_ = false;
         out.releasePointer = true;
         out.needsRepaint = true;
-        if (!doc.empty() && activeTool_ != ToolKind::EraseAnnotation) {
+        if (!doc.empty() && activeTool_ != ToolKind::EraseAnnotation && activeTool_ != ToolKind::EraseWholeObject) {
             const bool valid =
                 draftAnn_.kind == AnnotationKind::Pen ||
                 draftAnn_.kind == AnnotationKind::Highlighter ||

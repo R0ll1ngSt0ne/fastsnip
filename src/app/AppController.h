@@ -8,14 +8,22 @@
 #include "render/D2DContext.h"
 #include "render/Exporter.h"
 #include "storage/AutoSaveQueue.h"
+#include "storage/RecentCapturesService.h"
 #include "ui/BurstHudWindow.h"
 #include "ui/EditorWindow.h"
 #include "ui/OverlayWindow.h"
+#include "ui/SettingsWindow.h"
 
 #include <mutex>
+#include <string>
+#include <vector>
 #include <windows.h>
 
 namespace fastsnip {
+
+constexpr ULONG_PTR kFastSnipCopyDataOpenFile = 0x46534F50u; // 'FSOP'
+constexpr wchar_t kFastSnipMsgClassName[] = L"FastSnipControllerMsgClass";
+constexpr wchar_t kFastSnipMsgWindowTitle[] = L"FastSnipHost";
 
 class AppController {
 public:
@@ -25,7 +33,7 @@ public:
     AppController(const AppController&) = delete;
     AppController& operator=(const AppController&) = delete;
 
-    bool initialize(bool startImmediateCapture = false);
+    bool initialize(bool startImmediateCapture = false, const std::wstring& initialFileToOpen = L"");
     int runMessageLoop();
     void shutdown();
 
@@ -33,6 +41,10 @@ private:
     static constexpr UINT WM_BURST_PROGRESS = WM_APP + 20;
     static constexpr UINT WM_UPDATE_CHECK_DONE = WM_APP + 21;
     static constexpr UINT WM_CLEANUP_DONE = WM_APP + 22;
+    static constexpr UINT WM_RECENTS_UPDATED = WM_APP + 23;
+    static constexpr UINT WM_RECENT_LOADED = WM_APP + 24;
+    static constexpr UINT WM_AUTOSAVE_DONE = WM_APP + 25;
+
     static constexpr UINT_PTR kTimerStartupUpdate = 301;
     static constexpr UINT_PTR kTimerPeriodicUpdate = 302;
     static constexpr UINT_PTR kTimerStartupCleanup = 303;
@@ -42,6 +54,11 @@ private:
 
     void onHotkey(HotkeyAction action);
     void onTrayCommand(UINT cmd);
+    void openSettingsWindow(SettingsCategory cat = SettingsCategory::GeneralCapture);
+    void openAutoSaveFolder();
+    void openFileAsync(const std::wstring& path, bool isDirectory);
+    void triggerRecentsRefresh();
+    void triggerManualCleanup();
     void triggerUpdateCheck(bool isManual);
     void onUpdateCheckDone(const UpdateCheckResult& result);
     void openPendingUpdateUrl();
@@ -66,8 +83,10 @@ private:
     BurstHudWindow burstHud_;
     OverlayWindow overlay_;
     EditorWindow editor_;
+    SettingsWindow settingsWin_;
     Exporter exporter_;
     AutoSaveQueue autoSaveQueue_;
+    RecentCapturesService recentsService_;
     UpdateChecker updater_;
 
     std::mutex progressMutex_;
@@ -81,6 +100,17 @@ private:
 
     std::mutex cleanupMutex_;
     CleanupSummary latestCleanupSummary_{};
+
+    std::mutex recentsMutex_;
+    std::vector<RecentCaptureEntry> latestRecents_;
+    bool latestRecentsLoading_ = false;
+
+    std::mutex loadedDocMutex_;
+    CaptureDocument pendingLoadedDoc_;
+    std::wstring pendingLoadedPath_;
+
+    std::mutex autoSaveMutex_;
+    AutoSaveResult latestAutoSaveResult_{};
 };
 
 } // namespace fastsnip

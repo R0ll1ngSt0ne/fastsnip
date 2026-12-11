@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(FASTSNIP_VERSION "1.2.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
+set(FASTSNIP_VERSION "1.3.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
 project(FastSnip VERSION ${FASTSNIP_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -38,8 +38,10 @@ add_library(fastsnip_engine STATIC
     src/render/D2DContext.cpp
     src/render/CanvasRenderer.cpp
     src/render/Exporter.cpp
+    src/storage/LayeredDocumentIO.cpp
     src/storage/AutoSaveCleaner.cpp
     src/storage/AutoSaveQueue.cpp
+    src/storage/RecentCapturesService.cpp
 )
 target_include_directories(fastsnip_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(fastsnip_engine PUBLIC
@@ -75,9 +77,13 @@ add_executable(FastSnip WIN32
     src/ui/OverlayWindow.cpp
     src/ui/EditorTheme.cpp
     src/ui/EditorDialogs.cpp
+    src/ui/EditorChromeRenderer.cpp
     src/ui/CanvasToolController.cpp
     src/ui/EditorToolbar.cpp
     src/ui/FilmstripBar.cpp
+    src/ui/RecentCapturesPanel.cpp
+    src/ui/SettingsWidgets.cpp
+    src/ui/SettingsWindow.cpp
     src/ui/EditorWindow.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/FastSnip.rc
     src/FastSnip.manifest
@@ -112,6 +118,7 @@ add_executable(fastsnip_tests
     tests/test_document_and_undo.cpp
     tests/test_semver_and_update.cpp
     tests/test_autosave_queue_and_cleaner.cpp
+    tests/test_layered_and_recents.cpp
     tests/test_exporter_and_capture.cpp
 )
 target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine)

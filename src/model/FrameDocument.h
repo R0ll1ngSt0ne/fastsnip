@@ -38,6 +38,11 @@ public:
     const Annotation* findAnnotation(uint64_t id) const noexcept;
     std::optional<uint64_t> hitTestTopAnnotation(Vec2 pt, float tolerance = 6.0f) const noexcept;
     bool eraseAnnotationsAt(Vec2 pt, float radius);
+    // Selectively erases ONLY the circular region along [prevPt..currPt] (radius) from drawn strokes/outlines:
+    // splits Pen/Highlighter/Lines/unfilled outlines cleanly, and attaches non-destructive dynamic
+    // circular masks to structured objects (Arrows, filled shapes, Text, StepBadges) so future edits stay intact.
+    bool eraseDrawingPortionsAt(Vec2 center, float radius);
+    bool eraseDrawingSegment(Vec2 prevPt, Vec2 currPt, float radius, bool continueActiveStroke);
 
     void setTearBorder(const TearBorderConfig& cfg);
     bool crop(const PixelRect& rect);

@@ -1,5 +1,6 @@
 #include "ui/EditorTheme.h"
 
+#include <cmath>
 #include <wrl/client.h>
 
 namespace fastsnip {
@@ -266,6 +267,34 @@ void drawVectorIcon(
             rt->DrawRectangle(D2D1::RectF(cx - e, cy - e, cx + e, cy + e), brush, 1.3f);
             rt->DrawLine(D2D1::Point2F(cx, cy - e), D2D1::Point2F(cx, cy + e), brush, 1.2f);
             rt->DrawLine(D2D1::Point2F(cx - e, cy), D2D1::Point2F(cx + e, cy), brush, 1.2f);
+            break;
+        }
+        case IconId::Settings: {
+            // Crisp geometric gear icon (outer ring + 8 radial teeth + inner hole)
+            const float rIn = s * 0.25f;
+            const float rMid = s * 0.52f;
+            const float rOut = s * 0.72f;
+            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rIn, rIn), brush, 1.4f);
+            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rMid, rMid), brush, 1.5f);
+            constexpr float kPi = 3.14159265f;
+            for (int i = 0; i < 8; ++i) {
+                const float a = static_cast<float>(i) * (kPi * 0.25f);
+                const float ca = std::cos(a);
+                const float sa = std::sin(a);
+                rt->DrawLine(
+                    D2D1::Point2F(cx + ca * rMid, cy + sa * rMid),
+                    D2D1::Point2F(cx + ca * rOut, cy + sa * rOut),
+                    brush,
+                    2.0f);
+            }
+            break;
+        }
+        case IconId::Recents: {
+            // Crisp history clock icon
+            const float r = s * 0.62f;
+            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), brush, 1.5f);
+            rt->DrawLine(D2D1::Point2F(cx, cy), D2D1::Point2F(cx, cy - r * 0.58f), brush, 1.6f);
+            rt->DrawLine(D2D1::Point2F(cx, cy), D2D1::Point2F(cx + r * 0.48f, cy + r * 0.22f), brush, 1.6f);
             break;
         }
     }

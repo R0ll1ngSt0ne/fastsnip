@@ -19,10 +19,32 @@ enum class ToolKind {
     Text,
     StepBadge,
     Pixelate,
-    EraseAnnotation,
-    ErasePixel,
+    EraseAnnotation, // Selective circular drawing eraser (splits ink, masks structured vectors)
+    EraseWholeObject, // Deletes entire touched annotation object
+    ErasePixel,       // Carves transparent circular holes in base image pixels
     Crop,
     Tear,
+};
+
+struct MaskStroke {
+    float radius = 10.0f;
+    std::vector<Vec2> points;
+};
+
+enum class HandleKind {
+    None = 0,
+    Move,
+    Start,
+    End,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+};
+
+struct ControlHandle {
+    HandleKind kind = HandleKind::None;
+    Vec2 pos{};
 };
 
 enum class AnnotationKind {
@@ -61,9 +83,16 @@ struct Annotation {
     // Pixelate properties
     int pixelateBlockSize = 12;
 
+    // Non-destructive circular eraser mask strokes attached to this annotation
+    // (dynamically clips the rendered vector even after future moves, resizes, or width changes).
+    std::vector<MaskStroke> maskStrokes;
+
     RectF boundingBox() const noexcept;
     bool hitTest(Vec2 point, float tolerance = 6.0f) const noexcept;
     void translate(Vec2 delta) noexcept;
+    std::vector<ControlHandle> controlHandles() const;
+    HandleKind hitTestHandle(Vec2 point, float handleRadius) const noexcept;
+    void reshapeFrom(const Annotation& orig, HandleKind handle, Vec2 newPos, bool constrainShift) noexcept;
 };
 
 } // namespace fastsnip

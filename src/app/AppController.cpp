@@ -1,7 +1,6 @@
 #include "app/AppController.h"
 
-#include "ui/EditorDialogs.h"
-
+#include <cwctype>
 #include <filesystem>
 #include <iomanip>
 #include <random>
@@ -12,7 +11,6 @@
 namespace fastsnip {
 
 namespace {
-constexpr wchar_t kMsgClassName[] = L"FastSnipControllerMsgClass";
 constexpr int64_t kUpdateIntervalSeconds = 86400; // 24 hours
 constexpr UINT kPeriodicCheckTimerMs = 6 * 60 * 60 * 1000; // 6 hours
 
@@ -20,7 +18,13 @@ SemVer compiledAppVersion() noexcept {
 #ifdef FASTSNIP_VERSION_W
     if (auto v = SemVer::parse(FASTSNIP_VERSION_W)) return *v;
 #endif
-    return {1, 1, 0};
+    return {1, 3, 0};
+}
+
+bool endsWithFsnip(const std::wstring& path) {
+    std::wstring ext = std::filesystem::path(path).extension().wstring();
+    for (auto& ch : ext) ch = static_cast<wchar_t>(std::towlower(ch));
+    return ext == L".fsnip";
 }
 } // namespace
 
@@ -29,6 +33,7 @@ AppController::AppController(HINSTANCE hInstance)
       burstHud_(hInstance, d2d_),
       overlay_(hInstance, d2d_),
       editor_(hInstance, d2d_),
+      settingsWin_(hInstance, d2d_),
       exporter_(d2d_),
       updater_(L"R0ll1ngSt0ne", L"fastsnip", compiledAppVersion()) {}
 
@@ -36,23 +41,24 @@ AppController::~AppController() {
     shutdown();
 }
 
-bool AppController::initialize(bool startImmediateCapture) {
+bool AppController::initialize(bool startImmediateCapture, const std::wstring& initialFileToOpen) {
     config_ = AppConfig::load();
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = msgWndProc;
     wc.hInstance = hInstance_;
-    wc.lpszClassName = kMsgClassName;
+    wc.lpszClassName = kFastSnipMsgClassName;
     RegisterClassExW(&wc);
 
+    // Top-level invisible message window (not HWND_MESSAGE) so FindWindowW + WM_COPYDATA works reliably!
     msgHwnd_ = CreateWindowExW(
-        0, kMsgClassName, L"FastSnipHost", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, hInstance_, this);
+        0, kFastSnipMsgClassName, kFastSnipMsgWindowTitle, WS_OVERLAPPED,
+        0, 0, 0, 0, nullptr, nullptr, hInstance_, this);
     if (!msgHwnd_) return false;
 
     if (!d2d_.initialize()) return false;
 
-    // Pre-warm EVERYTHING in memory so PrintScreen responds in <15ms!
     capture_.warmUp();
     burstHud_.create();
     burstHud_.setCallbacks(
@@ -66,12 +72,64 @@ bool AppController::initialize(bool startImmediateCapture) {
         });
     overlay_.create();
     editor_.create();
-    editor_.setOnClosingWithEdits([this](CaptureDocument editedDoc) {
-        if (config_.autoSave.enabled && config_.autoSave.saveEditedOnClose) {
-            autoSaveQueue_.enqueueDocument(std::move(editedDoc), config_.autoSave, true);
-        }
+    settingsWin_.create();
+
+    editor_.setOnOpenSettings([this]() { openSettingsWindow(); });
+    editor_.setOnRequestRecentsRefresh([this]() { triggerRecentsRefresh(); });
+    editor_.setOnSelectRecent([this](std::wstring path, bool isDir) { openFileAsync(path, isDir); });
+    editor_.setOnClosingWithEdits([this](CaptureDocument editedDoc, std::wstring backedPath) {
+        if (!config_.autoSave.enabled || !config_.autoSave.saveEditedOnClose) return;
+        const std::wstring overrideFsnip = endsWithFsnip(backedPath) ? backedPath : L"";
+        autoSaveQueue_.enqueueDocument(
+            std::move(editedDoc),
+            config_.autoSave,
+            overrideFsnip.empty(),
+            [this](AutoSaveResult res) {
+                {
+                    std::lock_guard<std::mutex> lock(autoSaveMutex_);
+                    latestAutoSaveResult_ = std::move(res);
+                }
+                if (msgHwnd_) PostMessageW(msgHwnd_, WM_AUTOSAVE_DONE, 0, 0);
+            },
+            overrideFsnip);
     });
+
+    SettingsCallbacks sc;
+    sc.onConfigChanged = [this](const AppConfig& next) {
+        const bool folderChanged = (next.autoSave.folderPath != config_.autoSave.folderPath);
+        config_ = next;
+        config_.save();
+        if (config_.autoCheckUpdates) {
+            SetTimer(msgHwnd_, kTimerPeriodicUpdate, kPeriodicCheckTimerMs, nullptr);
+        } else {
+            KillTimer(msgHwnd_, kTimerStartupUpdate);
+            KillTimer(msgHwnd_, kTimerPeriodicUpdate);
+        }
+        if (folderChanged) triggerRecentsRefresh();
+    };
+    sc.onAutoStartToggled = [](bool enable) { AppConfig::setAutoStartEnabled(enable); };
+    sc.onFileAssocToggled = [](bool enable) { AppConfig::setFsnipAssociated(enable); };
+    sc.onRunCleanupNow = [this]() { triggerManualCleanup(); };
+    sc.onCheckUpdatesNow = [this]() { triggerUpdateCheck(true); };
+    sc.onOpenUpdateUrl = [this]() { openPendingUpdateUrl(); };
+    sc.onOpenAutoSaveFolder = [this]() { openAutoSaveFolder(); };
+    sc.onOpenConfigIni = []() {
+        ShellExecuteW(nullptr, L"open", AppConfig::configFilePath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    };
+    sc.onResetDefaults = [this]() {
+        AppConfig fresh;
+        fresh.autoSave.folderPath = AppConfig::defaultAutoSaveFolder();
+        fresh.lastUpdateCheckEpoch = config_.lastUpdateCheckEpoch;
+        fresh.lastNotifiedVersion = config_.lastNotifiedVersion;
+        config_ = fresh;
+        config_.save();
+        settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Restored default settings");
+        triggerRecentsRefresh();
+    };
+    settingsWin_.setCallbacks(std::move(sc));
+
     autoSaveQueue_.start();
+    recentsService_.start();
 
     tray_.create(msgHwnd_);
     hotkeyHook_.install(msgHwnd_);
@@ -80,13 +138,9 @@ bool AppController::initialize(bool startImmediateCapture) {
         L"FastSnip Ready (Resident)",
         L"PrintScreen: Snip  •  Shift+PrintScreen: Rapid Burst  •  Ctrl+PrintScreen: Multi-Tap");
 
-    // Non-blocking initial folder retention pass 15s after startup
     if (config_.autoSave.enabled) {
         SetTimer(msgHwnd_, kTimerStartupCleanup, 15000u, nullptr);
     }
-
-    // Schedule lightweight background update check 35–65s after boot (with random jitter)
-    // and re-check eligibility every 6h so resident sessions stay cleanly throttled to once per 24h.
     if (config_.autoCheckUpdates) {
         std::random_device rd;
         const UINT jitterMs = 35000u + (rd() % 30001u);
@@ -94,7 +148,11 @@ bool AppController::initialize(bool startImmediateCapture) {
         SetTimer(msgHwnd_, kTimerPeriodicUpdate, kPeriodicCheckTimerMs, nullptr);
     }
 
-    if (startImmediateCapture) {
+    if (!initialFileToOpen.empty()) {
+        std::error_code ec;
+        const bool isDir = std::filesystem::is_directory(initialFileToOpen, ec);
+        openFileAsync(initialFileToOpen, isDir);
+    } else if (startImmediateCapture) {
         PostMessageW(msgHwnd_, WM_FASTSNIP_HOTKEY, static_cast<WPARAM>(HotkeyAction::SingleCapture), 0);
     }
     return true;
@@ -116,12 +174,13 @@ void AppController::shutdown() {
         KillTimer(msgHwnd_, kTimerStartupCleanup);
     }
     updater_.shutdown();
+    recentsService_.shutdown();
     hotkeyHook_.uninstall();
     tray_.destroy();
     burstHud_.destroy();
     overlay_.destroy();
+    settingsWin_.destroy();
     editor_.destroy();
-    // Gracefully flush every queued auto-save capture before exiting
     autoSaveQueue_.shutdown();
     capture_.shutdown();
     if (msgHwnd_) {
@@ -130,31 +189,68 @@ void AppController::shutdown() {
     }
 }
 
+void AppController::openSettingsWindow(SettingsCategory cat) {
+    settingsWin_.open(
+        config_,
+        AppConfig::isAutoStartEnabled(),
+        AppConfig::isFsnipAssociated(),
+        compiledAppVersion().toString(),
+        availableUpdateVersion_,
+        cat);
+}
+
+void AppController::openAutoSaveFolder() {
+    std::error_code ec;
+    std::filesystem::create_directories(config_.autoSave.folderPath, ec);
+    ShellExecuteW(nullptr, L"open", config_.autoSave.folderPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void AppController::openFileAsync(const std::wstring& path, bool isDirectory) {
+    recentsService_.loadCaptureAsync(path, isDirectory, [this](CaptureDocument doc, std::wstring loadedPath) {
+        {
+            std::lock_guard<std::mutex> lock(loadedDocMutex_);
+            pendingLoadedDoc_ = std::move(doc);
+            pendingLoadedPath_ = std::move(loadedPath);
+        }
+        if (msgHwnd_) PostMessageW(msgHwnd_, WM_RECENT_LOADED, 0, 0);
+    });
+}
+
+void AppController::triggerRecentsRefresh() {
+    if (config_.autoSave.folderPath.empty()) return;
+    recentsService_.refreshAsync(config_.autoSave.folderPath, 24, [this](std::vector<RecentCaptureEntry> entries, bool loading) {
+        {
+            std::lock_guard<std::mutex> lock(recentsMutex_);
+            latestRecents_ = std::move(entries);
+            latestRecentsLoading_ = loading;
+        }
+        if (msgHwnd_) PostMessageW(msgHwnd_, WM_RECENTS_UPDATED, 0, 0);
+    });
+}
+
+void AppController::triggerManualCleanup() {
+    autoSaveQueue_.enqueueCleanup(config_.autoSave, [this](CleanupSummary s) {
+        {
+            std::lock_guard<std::mutex> lock(cleanupMutex_);
+            latestCleanupSummary_ = s;
+        }
+        if (msgHwnd_) PostMessageW(msgHwnd_, WM_CLEANUP_DONE, 0, 0);
+    });
+}
+
 void AppController::triggerSingleCapture() {
     if (overlay_.isActive()) return;
-    if (capture_.isBurstActive()) {
-        finishBurstAndSelect();
-        return;
-    }
-    if (capture_.isTapSessionActive()) {
-        finishTapAndSelect();
-        return;
-    }
+    if (capture_.isBurstActive()) { finishBurstAndSelect(); return; }
+    if (capture_.isTapSessionActive()) { finishTapAndSelect(); return; }
 
     CaptureSession session = capture_.captureSingle();
-    if (!session.empty()) {
-        openRegionSelector(std::move(session));
-    }
+    if (!session.empty()) openRegionSelector(std::move(session));
 }
 
 void AppController::toggleBurstCapture() {
     if (overlay_.isActive()) return;
     if (capture_.isTapSessionActive()) cancelTap();
-
-    if (capture_.isBurstActive()) {
-        finishBurstAndSelect();
-        return;
-    }
+    if (capture_.isBurstActive()) { finishBurstAndSelect(); return; }
 
     hotkeyHook_.setCaptureSessionActive(true);
     burstHud_.showBurst(0, config_.maxBurstFrames, config_.burstFps, 0.0, true);
@@ -164,9 +260,7 @@ void AppController::toggleBurstCapture() {
             std::lock_guard<std::mutex> lock(progressMutex_);
             latestProgress_ = p;
         }
-        if (msgHwnd_) {
-            PostMessageW(msgHwnd_, WM_BURST_PROGRESS, 0, 0);
-        }
+        if (msgHwnd_) PostMessageW(msgHwnd_, WM_BURST_PROGRESS, 0, 0);
     });
 }
 
@@ -174,9 +268,7 @@ void AppController::finishBurstAndSelect() {
     hotkeyHook_.setCaptureSessionActive(false);
     burstHud_.hide();
     CaptureSession session = capture_.stopBurst();
-    if (!session.empty()) {
-        openRegionSelector(std::move(session));
-    }
+    if (!session.empty()) openRegionSelector(std::move(session));
 }
 
 void AppController::cancelBurst() {
@@ -187,11 +279,7 @@ void AppController::cancelBurst() {
 
 void AppController::triggerTapFrame() {
     if (overlay_.isActive()) return;
-    if (capture_.isBurstActive()) {
-        finishBurstAndSelect();
-        return;
-    }
-
+    if (capture_.isBurstActive()) { finishBurstAndSelect(); return; }
     if (capture_.captureTapFrame()) {
         hotkeyHook_.setCaptureSessionActive(true);
         burstHud_.showMultiTap(capture_.tapFrameCount());
@@ -202,9 +290,7 @@ void AppController::finishTapAndSelect() {
     hotkeyHook_.setCaptureSessionActive(false);
     burstHud_.hide();
     CaptureSession session = capture_.finishTapSession();
-    if (!session.empty()) {
-        openRegionSelector(std::move(session));
-    }
+    if (!session.empty()) openRegionSelector(std::move(session));
 }
 
 void AppController::cancelTap() {
@@ -220,23 +306,29 @@ void AppController::openRegionSelector(CaptureSession session) {
 }
 
 void AppController::onSelectionComplete(SelectionResult result) {
-    if (result.cancelled || result.session.empty() || result.cropRect.isEmpty()) {
-        return;
-    }
+    if (result.cancelled || result.session.empty() || result.cropRect.isEmpty()) return;
 
     std::vector<FrameBuffer> croppedFrames;
     croppedFrames.reserve(result.session.frames.size());
     for (const auto& f : result.session.frames) {
         FrameBuffer c = f.crop(result.cropRect);
-        if (c.isValid()) {
-            croppedFrames.push_back(std::move(c));
-        }
+        if (c.isValid()) croppedFrames.push_back(std::move(c));
     }
     if (croppedFrames.empty()) return;
 
-    // Enqueue immediately on background writer thread (<1ms, zero UI/editor delay!)
+    // Enqueue immediately on background writer thread (<0.2ms, zero UI/editor delay!)
     if (config_.autoSave.enabled) {
-        autoSaveQueue_.enqueueRawCapture(croppedFrames, result.session.targetFps, config_.autoSave);
+        autoSaveQueue_.enqueueRawCapture(
+            croppedFrames,
+            result.session.targetFps,
+            config_.autoSave,
+            [this](AutoSaveResult res) {
+                {
+                    std::lock_guard<std::mutex> lock(autoSaveMutex_);
+                    latestAutoSaveResult_ = std::move(res);
+                }
+                if (msgHwnd_) PostMessageW(msgHwnd_, WM_AUTOSAVE_DONE, 0, 0);
+            });
     }
 
     bool copied = false;
@@ -250,21 +342,16 @@ void AppController::onSelectionComplete(SelectionResult result) {
         doc.loadFrames(std::move(croppedFrames), result.session.targetFps);
         editor_.openDocument(std::move(doc), copied);
     } else if (copied) {
+        balloonClickOpensUpdate_ = false;
         tray_.showBalloon(L"FastSnip", L"Selected region copied to clipboard!");
     }
 }
 
 void AppController::onHotkey(HotkeyAction action) {
     switch (action) {
-        case HotkeyAction::SingleCapture:
-            triggerSingleCapture();
-            break;
-        case HotkeyAction::ToggleBurst:
-            toggleBurstCapture();
-            break;
-        case HotkeyAction::TapFrame:
-            triggerTapFrame();
-            break;
+        case HotkeyAction::SingleCapture: triggerSingleCapture(); break;
+        case HotkeyAction::ToggleBurst: toggleBurstCapture(); break;
+        case HotkeyAction::TapFrame: triggerTapFrame(); break;
         case HotkeyAction::FinishActiveCapture:
             if (capture_.isBurstActive()) finishBurstAndSelect();
             else if (capture_.isTapSessionActive()) finishTapAndSelect();
@@ -280,9 +367,7 @@ void AppController::triggerUpdateCheck(bool isManual) {
     if (!isManual) {
         if (!config_.autoCheckUpdates) return;
         const int64_t now = UpdateChecker::currentEpochSeconds();
-        if (!SemVer::isUpdateCheckDue(config_.lastUpdateCheckEpoch, now, kUpdateIntervalSeconds)) {
-            return;
-        }
+        if (!SemVer::isUpdateCheckDue(config_.lastUpdateCheckEpoch, now, kUpdateIntervalSeconds)) return;
     }
 
     const bool started = updater_.checkAsync(isManual, [this](UpdateCheckResult res) {
@@ -290,9 +375,7 @@ void AppController::triggerUpdateCheck(bool isManual) {
             std::lock_guard<std::mutex> lock(updateMutex_);
             latestUpdateResult_ = std::move(res);
         }
-        if (msgHwnd_) {
-            PostMessageW(msgHwnd_, WM_UPDATE_CHECK_DONE, 0, 0);
-        }
+        if (msgHwnd_) PostMessageW(msgHwnd_, WM_UPDATE_CHECK_DONE, 0, 0);
     });
     if (!started && isManual) {
         balloonClickOpensUpdate_ = false;
@@ -304,9 +387,8 @@ void AppController::onUpdateCheckDone(const UpdateCheckResult& result) {
     if (!result.success) {
         if (result.isManual) {
             balloonClickOpensUpdate_ = false;
-            tray_.showBalloon(
-                L"Update Check Failed",
-                L"Could not reach GitHub Releases. Please check your internet connection.");
+            tray_.showBalloon(L"Update Check Failed", L"Could not reach GitHub Releases. Please check your connection.");
+            settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Update check failed (offline)");
         }
         return;
     }
@@ -322,13 +404,14 @@ void AppController::onUpdateCheckDone(const UpdateCheckResult& result) {
             config_.lastNotifiedVersion = latestStr;
             balloonClickOpensUpdate_ = true;
             const std::wstring title = L"FastSnip v" + latestStr + L" Available";
-            const std::wstring body = L"Click here or choose Download Update from the tray menu to open GitHub Releases.";
-            tray_.showBalloon(title.c_str(), body.c_str());
+            tray_.showBalloon(title.c_str(), L"Click here or open Settings to download the new release.");
         }
+        settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Update v" + latestStr + L" available!");
     } else if (result.isManual) {
         balloonClickOpensUpdate_ = false;
         const std::wstring body = L"You are running the latest version (v" + result.currentVersion.toString() + L").";
         tray_.showBalloon(L"FastSnip Is Up to Date", body.c_str());
+        settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Up to date (v" + result.currentVersion.toString() + L")");
     }
     config_.save();
 }
@@ -341,111 +424,20 @@ void AppController::openPendingUpdateUrl() {
 
 void AppController::onTrayCommand(UINT cmd) {
     switch (cmd) {
-        case IDM_CAPTURE_SINGLE:
-            triggerSingleCapture();
-            break;
-        case IDM_TOGGLE_BURST:
-            toggleBurstCapture();
-            break;
-        case IDM_TAP_FRAME:
-            triggerTapFrame();
-            break;
-        case IDM_FINISH_TAP:
-            finishTapAndSelect();
-            break;
-        case IDM_FPS_10: config_.burstFps = 10; config_.save(); break;
-        case IDM_FPS_15: config_.burstFps = 15; config_.save(); break;
-        case IDM_FPS_30: config_.burstFps = 30; config_.save(); break;
-        case IDM_FPS_60: config_.burstFps = 60; config_.save(); break;
-        case IDM_MAX_30: config_.maxBurstFrames = 30; config_.save(); break;
-        case IDM_MAX_60: config_.maxBurstFrames = 60; config_.save(); break;
-        case IDM_MAX_90: config_.maxBurstFrames = 90; config_.save(); break;
-        case IDM_MAX_150: config_.maxBurstFrames = 150; config_.save(); break;
-        case IDM_TOGGLE_AUTOCOPY:
-            config_.autoCopyOnSelect = !config_.autoCopyOnSelect;
-            config_.save();
-            break;
-        case IDM_TOGGLE_AUTOSTART:
-            AppConfig::setAutoStartEnabled(!AppConfig::isAutoStartEnabled());
-            break;
-        case IDM_TOGGLE_AUTOUPDATE:
-            config_.autoCheckUpdates = !config_.autoCheckUpdates;
-            config_.save();
-            if (config_.autoCheckUpdates) {
-                SetTimer(msgHwnd_, kTimerPeriodicUpdate, kPeriodicCheckTimerMs, nullptr);
-            } else {
-                KillTimer(msgHwnd_, kTimerStartupUpdate);
-                KillTimer(msgHwnd_, kTimerPeriodicUpdate);
-            }
-            break;
-        case IDM_CHECK_UPDATES:
-            triggerUpdateCheck(true);
-            break;
-        case IDM_OPEN_UPDATE_URL:
-            openPendingUpdateUrl();
-            break;
-        case IDM_AUTOSAVE_TOGGLE:
-            config_.autoSave.enabled = !config_.autoSave.enabled;
-            config_.save();
-            break;
-        case IDM_AUTOSAVE_TOGGLE_EDITED:
-            config_.autoSave.saveEditedOnClose = !config_.autoSave.saveEditedOnClose;
-            config_.save();
-            break;
-        case IDM_AUTOSAVE_OPEN_FOLDER: {
-            std::error_code ec;
-            std::filesystem::create_directories(config_.autoSave.folderPath, ec);
-            ShellExecuteW(nullptr, L"open", config_.autoSave.folderPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            break;
-        }
-        case IDM_AUTOSAVE_CHOOSE_FOLDER:
-            if (auto folder = EditorDialogs::pickOutputFolder(msgHwnd_, L"Choose FastSnip Auto-Save Folder")) {
-                config_.autoSave.folderPath = *folder;
-                config_.save();
-                balloonClickOpensUpdate_ = false;
-                tray_.showBalloon(L"Auto-Save Folder Updated", config_.autoSave.folderPath.c_str());
-            }
-            break;
-        case IDM_AUTOSAVE_CLEANUP_NOW:
-            autoSaveQueue_.enqueueCleanup(config_.autoSave, [this](CleanupSummary s) {
-                {
-                    std::lock_guard<std::mutex> lock(cleanupMutex_);
-                    latestCleanupSummary_ = s;
-                }
-                if (msgHwnd_) PostMessageW(msgHwnd_, WM_CLEANUP_DONE, 0, 0);
-            });
-            break;
-        case IDM_AUTOSAVE_LAYOUT_FLAT: config_.autoSave.folderLayout = FolderLayout::Flat; config_.save(); break;
-        case IDM_AUTOSAVE_LAYOUT_DAILY: config_.autoSave.folderLayout = FolderLayout::DailySubfolders; config_.save(); break;
-        case IDM_AUTOSAVE_BURST_SUBFOLDER: config_.autoSave.burstMode = BurstAutoSaveMode::SubfolderPngs; config_.save(); break;
-        case IDM_AUTOSAVE_BURST_SHEET: config_.autoSave.burstMode = BurstAutoSaveMode::ContactSheetPng; config_.save(); break;
-        case IDM_AUTOSAVE_BURST_GIF: config_.autoSave.burstMode = BurstAutoSaveMode::AnimatedGif; config_.save(); break;
-        case IDM_AUTOSAVE_BURST_SUBFOLDER_GIF: config_.autoSave.burstMode = BurstAutoSaveMode::SubfolderAndGif; config_.save(); break;
-        case IDM_AUTOSAVE_BURST_FIRST: config_.autoSave.burstMode = BurstAutoSaveMode::FirstFrameOnly; config_.save(); break;
-        case IDM_AUTOSAVE_BURST_SKIP: config_.autoSave.burstMode = BurstAutoSaveMode::SkipBursts; config_.save(); break;
-        case IDM_AUTOSAVE_AGE_0: config_.autoSave.maxAgeDays = 0; config_.save(); break;
-        case IDM_AUTOSAVE_AGE_7: config_.autoSave.maxAgeDays = 7; config_.save(); break;
-        case IDM_AUTOSAVE_AGE_14: config_.autoSave.maxAgeDays = 14; config_.save(); break;
-        case IDM_AUTOSAVE_AGE_30: config_.autoSave.maxAgeDays = 30; config_.save(); break;
-        case IDM_AUTOSAVE_AGE_90: config_.autoSave.maxAgeDays = 90; config_.save(); break;
-        case IDM_AUTOSAVE_SIZE_0: config_.autoSave.maxFolderSizeMB = 0; config_.save(); break;
-        case IDM_AUTOSAVE_SIZE_250: config_.autoSave.maxFolderSizeMB = 250; config_.save(); break;
-        case IDM_AUTOSAVE_SIZE_500: config_.autoSave.maxFolderSizeMB = 500; config_.save(); break;
-        case IDM_AUTOSAVE_SIZE_1024: config_.autoSave.maxFolderSizeMB = 1024; config_.save(); break;
-        case IDM_AUTOSAVE_SIZE_2048: config_.autoSave.maxFolderSizeMB = 2048; config_.save(); break;
-        case IDM_AUTOSAVE_COUNT_0: config_.autoSave.maxCaptures = 0; config_.save(); break;
-        case IDM_AUTOSAVE_COUNT_100: config_.autoSave.maxCaptures = 100; config_.save(); break;
-        case IDM_AUTOSAVE_COUNT_250: config_.autoSave.maxCaptures = 250; config_.save(); break;
-        case IDM_AUTOSAVE_COUNT_500: config_.autoSave.maxCaptures = 500; config_.save(); break;
-        case IDM_AUTOSAVE_COUNT_1000: config_.autoSave.maxCaptures = 1000; config_.save(); break;
+        case IDM_CAPTURE_SINGLE: triggerSingleCapture(); break;
+        case IDM_TOGGLE_BURST: toggleBurstCapture(); break;
+        case IDM_TAP_FRAME: triggerTapFrame(); break;
+        case IDM_FINISH_TAP: finishTapAndSelect(); break;
+        case IDM_OPEN_SETTINGS: openSettingsWindow(); break;
+        case IDM_OPEN_AUTOSAVE_FOLDER: openAutoSaveFolder(); break;
         case IDM_SHOW_EDITOR:
-            editor_.bringToFront();
+            if (editor_.hasDocument()) editor_.bringToFront();
+            else editor_.openBrowserOnly();
             break;
-        case IDM_EXIT:
-            PostQuitMessage(0);
-            break;
-        default:
-            break;
+        case IDM_CHECK_UPDATES: triggerUpdateCheck(true); break;
+        case IDM_OPEN_UPDATE_URL: openPendingUpdateUrl(); break;
+        case IDM_EXIT: PostQuitMessage(0); break;
+        default: break;
     }
 }
 
@@ -464,6 +456,21 @@ LRESULT CALLBACK AppController::msgWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
 
 LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+        case WM_COPYDATA: {
+            const auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+            if (cds && cds->dwData == kFastSnipCopyDataOpenFile && cds->lpData && cds->cbData >= sizeof(wchar_t)) {
+                const size_t chars = cds->cbData / sizeof(wchar_t);
+                std::wstring path(reinterpret_cast<const wchar_t*>(cds->lpData), chars);
+                while (!path.empty() && path.back() == L'\0') path.pop_back();
+                if (!path.empty()) {
+                    std::error_code ec;
+                    const bool isDir = std::filesystem::is_directory(path, ec);
+                    openFileAsync(path, isDir);
+                    return TRUE;
+                }
+            }
+            return FALSE;
+        }
         case WM_FASTSNIP_HOTKEY:
             onHotkey(static_cast<HotkeyAction>(wParam));
             return 0;
@@ -473,11 +480,8 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 std::lock_guard<std::mutex> lock(progressMutex_);
                 p = latestProgress_;
             }
-            if (p.frameCount >= p.maxFrames) {
-                finishBurstAndSelect();
-            } else if (capture_.isBurstActive()) {
-                burstHud_.showBurst(p.frameCount, p.maxFrames, p.targetFps, p.elapsedSec, p.usingDxgi);
-            }
+            if (p.frameCount >= p.maxFrames) finishBurstAndSelect();
+            else if (capture_.isBurstActive()) burstHud_.showBurst(p.frameCount, p.maxFrames, p.targetFps, p.elapsedSec, p.usingDxgi);
             return 0;
         }
         case WM_TIMER:
@@ -491,6 +495,50 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 autoSaveQueue_.enqueueCleanup(config_.autoSave);
             }
             return 0;
+        case WM_AUTOSAVE_DONE: {
+            AutoSaveResult res{};
+            {
+                std::lock_guard<std::mutex> lock(autoSaveMutex_);
+                res = latestAutoSaveResult_;
+            }
+            if (res.success && !res.isEditedSnapshot && endsWithFsnip(res.savedPath) && editor_.isVisible()) {
+                editor_.setBackedFilePath(res.savedPath);
+            }
+            if (res.success) {
+                if (editor_.isVisible()) triggerRecentsRefresh();
+                if (settingsWin_.isVisible()) {
+                    settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_);
+                }
+            }
+            return 0;
+        }
+        case WM_RECENTS_UPDATED: {
+            std::vector<RecentCaptureEntry> entries;
+            bool loading = false;
+            {
+                std::lock_guard<std::mutex> lock(recentsMutex_);
+                entries = std::move(latestRecents_);
+                loading = latestRecentsLoading_;
+            }
+            editor_.setRecentEntries(std::move(entries), loading);
+            return 0;
+        }
+        case WM_RECENT_LOADED: {
+            CaptureDocument doc;
+            std::wstring path;
+            {
+                std::lock_guard<std::mutex> lock(loadedDocMutex_);
+                doc = std::move(pendingLoadedDoc_);
+                path = std::move(pendingLoadedPath_);
+            }
+            if (!doc.empty()) {
+                editor_.openDocument(std::move(doc), false, endsWithFsnip(path) ? path : L"");
+                editor_.showStatusToast(L"Opened " + std::filesystem::path(path).filename().wstring());
+            } else {
+                editor_.showStatusToast(L"Could not load capture file");
+            }
+            return 0;
+        }
         case WM_CLEANUP_DONE: {
             CleanupSummary s{};
             {
@@ -498,15 +546,20 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 s = latestCleanupSummary_;
             }
             balloonClickOpensUpdate_ = false;
+            std::wstring msgText;
             if (s.removedItems > 0) {
                 std::wostringstream oss;
-                oss << L"Removed " << s.removedItems << (s.removedItems == 1 ? L" old capture (" : L" old captures (")
+                oss << L"Removed " << s.removedItems << (s.removedItems == 1 ? L" capture (" : L" captures (")
                     << std::fixed << std::setprecision(1) << (static_cast<double>(s.freedBytes) / (1024.0 * 1024.0))
-                    << L" MB freed).";
-                tray_.showBalloon(L"Auto-Save Cleanup Complete", oss.str().c_str());
+                    << L" MB freed)";
+                msgText = oss.str();
+                tray_.showBalloon(L"Auto-Save Cleanup Complete", msgText.c_str());
             } else {
-                tray_.showBalloon(L"Auto-Save Folder Clean", L"All captures are already within your retention limits.");
+                msgText = L"Folder is already within retention limits";
+                tray_.showBalloon(L"Auto-Save Folder Clean", msgText.c_str());
             }
+            settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, msgText);
+            if (editor_.isVisible()) triggerRecentsRefresh();
             return 0;
         }
         case WM_UPDATE_CHECK_DONE: {

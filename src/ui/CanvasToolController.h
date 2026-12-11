@@ -9,6 +9,12 @@
 
 namespace fastsnip {
 
+enum class EraserMode : int {
+    SelectiveDrawing = 0, // Circular brush splits ink/outlines + dynamically masks structured vectors (Arrows/Shapes/Text)
+    ImagePixels = 1,      // Circular brush carves transparent holes in the base screenshot pixels
+    WholeObject = 2,      // Removes entire touched annotation object
+};
+
 struct ToolEventOutcome {
     bool needsRepaint = false;
     bool capturePointer = false;
@@ -28,7 +34,6 @@ public:
     void resetForNewDocument();
     void clearSelectionAndTransientState();
 
-    // Tool configuration getters/setters
     ToolKind activeTool() const noexcept { return activeTool_; }
     ColorRGBA activeColor() const noexcept { return activeColor_; }
     float strokeWidth() const noexcept { return strokeWidth_; }
@@ -36,20 +41,27 @@ public:
     float textFontSize() const noexcept { return textFontSize_; }
     bool textBold() const noexcept { return textBold_; }
     bool textBackdrop() const noexcept { return textBackdrop_; }
-    bool erasePixelsMode() const noexcept { return erasePixelsMode_; }
+    EraserMode eraserMode() const noexcept { return eraserMode_; }
     bool applyAllFrames() const noexcept { return applyAllFrames_; }
+
+    // True for tools that render an Adobe-style circular brush/eraser cursor on the canvas.
+    bool usesCircularCursor() const noexcept;
+    // Exact diameter in image pixels matching what drawing/erasing actually paints.
+    float effectiveBrushDiameter() const noexcept;
 
     void setActiveTool(CaptureDocument& doc, ToolKind tool, ToolEventOutcome& out);
     void setColor(CaptureDocument& doc, ColorRGBA color);
-    void setStrokeWidth(float w) noexcept { strokeWidth_ = std::clamp(w, 1.0f, 36.0f); }
+    void setStrokeWidth(CaptureDocument& doc, float w, bool recordUndo = true);
+    void beginContinuousStrokeEdit(CaptureDocument& doc);
+    void endContinuousStrokeEdit() noexcept { continuousStrokeUndoPushed_ = false; }
+    bool isHoveringControlHandle(const CaptureDocument& doc, Vec2 imgPt, float zoom) const noexcept;
     void toggleFilled() noexcept { shapeFilled_ = !shapeFilled_; }
     void toggleTextBold(CaptureDocument& doc);
     void toggleTextBackdrop(CaptureDocument& doc);
     void adjustTextSize(CaptureDocument& doc, float delta);
-    void toggleErasePixelsMode() noexcept;
+    void cycleEraserMode() noexcept;
     void toggleApplyAllFrames() noexcept { applyAllFrames_ = !applyAllFrames_; }
 
-    // Transient drawing / overlay state for renderer
     bool isDrawing() const noexcept { return isDrawing_; }
     const Annotation* activeDraft() const noexcept { return isDrawing_ ? &draftAnn_ : nullptr; }
     std::optional<uint64_t> selectedAnnotationId() const noexcept { return selectedAnnId_; }
@@ -63,7 +75,6 @@ public:
     Vec2 tearDragStart() const noexcept { return tearDragStart_; }
     Vec2 tearDragCurr() const noexcept { return tearDragCurr_; }
 
-    // Actions
     ToolEventOutcome onPointerDown(CaptureDocument& doc, Vec2 imgPt, float zoom);
     ToolEventOutcome onPointerMove(CaptureDocument& doc, Vec2 imgPt, bool shiftHeld);
     ToolEventOutcome onPointerUp(CaptureDocument& doc, uint32_t tickSeed);
@@ -75,6 +86,8 @@ public:
     bool handleEscape(CaptureDocument& doc, ToolEventOutcome& out);
 
 private:
+    ToolKind toolForEraserMode(EraserMode mode) const noexcept;
+
     ToolKind activeTool_ = ToolKind::Arrow;
     ColorRGBA activeColor_ = EditorPalette::kSwatches[0];
     float strokeWidth_ = 4.0f;
@@ -82,15 +95,21 @@ private:
     float textFontSize_ = 22.0f;
     bool textBold_ = true;
     bool textBackdrop_ = true;
-    bool erasePixelsMode_ = false;
+    EraserMode eraserMode_ = EraserMode::SelectiveDrawing;
     bool applyAllFrames_ = true;
 
     bool isDrawing_ = false;
     bool eraseUndoPushed_ = false;
+    bool eraseStrokeActive_ = false;
+    Vec2 lastEraseImgPt_{};
+
     Annotation draftAnn_{};
     std::optional<uint64_t> selectedAnnId_;
     bool draggingSelected_ = false;
+    HandleKind activeHandle_ = HandleKind::None;
+    Annotation reshapeOrigAnn_{};
     Vec2 dragLastImg_{};
+    bool continuousStrokeUndoPushed_ = false;
 
     std::optional<uint64_t> editingTextId_;
     bool caretVisible_ = true;

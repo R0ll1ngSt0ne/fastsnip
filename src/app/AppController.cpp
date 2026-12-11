@@ -85,11 +85,14 @@ bool AppController::initialize(bool startImmediateCapture, const std::wstring& i
             config_.autoSave,
             overrideFsnip.empty(),
             [this](AutoSaveResult res) {
+                bool shouldPost = false;
                 {
                     std::lock_guard<std::mutex> lock(autoSaveMutex_);
                     latestAutoSaveResult_ = std::move(res);
+                    shouldPost = !hasPendingAutoSave_;
+                    hasPendingAutoSave_ = true;
                 }
-                if (msgHwnd_) PostMessageW(msgHwnd_, WM_AUTOSAVE_DONE, 0, 0);
+                if (shouldPost && msgHwnd_) PostMessageW(msgHwnd_, WM_AUTOSAVE_DONE, 0, 0);
             },
             overrideFsnip);
     });
@@ -207,34 +210,43 @@ void AppController::openAutoSaveFolder() {
 
 void AppController::openFileAsync(const std::wstring& path, bool isDirectory) {
     recentsService_.loadCaptureAsync(path, isDirectory, [this](CaptureDocument doc, std::wstring loadedPath) {
+        bool shouldPost = false;
         {
             std::lock_guard<std::mutex> lock(loadedDocMutex_);
             pendingLoadedDoc_ = std::move(doc);
             pendingLoadedPath_ = std::move(loadedPath);
+            shouldPost = !hasPendingLoadedDoc_;
+            hasPendingLoadedDoc_ = true;
         }
-        if (msgHwnd_) PostMessageW(msgHwnd_, WM_RECENT_LOADED, 0, 0);
+        if (shouldPost && msgHwnd_) PostMessageW(msgHwnd_, WM_RECENT_LOADED, 0, 0);
     });
 }
 
 void AppController::triggerRecentsRefresh() {
     if (config_.autoSave.folderPath.empty()) return;
     recentsService_.refreshAsync(config_.autoSave.folderPath, 24, [this](std::vector<RecentCaptureEntry> entries, bool loading) {
+        bool shouldPost = false;
         {
             std::lock_guard<std::mutex> lock(recentsMutex_);
             latestRecents_ = std::move(entries);
             latestRecentsLoading_ = loading;
+            shouldPost = !hasPendingRecents_;
+            hasPendingRecents_ = true;
         }
-        if (msgHwnd_) PostMessageW(msgHwnd_, WM_RECENTS_UPDATED, 0, 0);
+        if (shouldPost && msgHwnd_) PostMessageW(msgHwnd_, WM_RECENTS_UPDATED, 0, 0);
     });
 }
 
 void AppController::triggerManualCleanup() {
     autoSaveQueue_.enqueueCleanup(config_.autoSave, [this](CleanupSummary s) {
+        bool shouldPost = false;
         {
             std::lock_guard<std::mutex> lock(cleanupMutex_);
             latestCleanupSummary_ = s;
+            shouldPost = !hasPendingCleanup_;
+            hasPendingCleanup_ = true;
         }
-        if (msgHwnd_) PostMessageW(msgHwnd_, WM_CLEANUP_DONE, 0, 0);
+        if (shouldPost && msgHwnd_) PostMessageW(msgHwnd_, WM_CLEANUP_DONE, 0, 0);
     });
 }
 
@@ -323,11 +335,14 @@ void AppController::onSelectionComplete(SelectionResult result) {
             result.session.targetFps,
             config_.autoSave,
             [this](AutoSaveResult res) {
+                bool shouldPost = false;
                 {
                     std::lock_guard<std::mutex> lock(autoSaveMutex_);
                     latestAutoSaveResult_ = std::move(res);
+                    shouldPost = !hasPendingAutoSave_;
+                    hasPendingAutoSave_ = true;
                 }
-                if (msgHwnd_) PostMessageW(msgHwnd_, WM_AUTOSAVE_DONE, 0, 0);
+                if (shouldPost && msgHwnd_) PostMessageW(msgHwnd_, WM_AUTOSAVE_DONE, 0, 0);
             });
     }
 
@@ -371,11 +386,14 @@ void AppController::triggerUpdateCheck(bool isManual) {
     }
 
     const bool started = updater_.checkAsync(isManual, [this](UpdateCheckResult res) {
+        bool shouldPost = false;
         {
             std::lock_guard<std::mutex> lock(updateMutex_);
             latestUpdateResult_ = std::move(res);
+            shouldPost = !hasPendingUpdateResult_;
+            hasPendingUpdateResult_ = true;
         }
-        if (msgHwnd_) PostMessageW(msgHwnd_, WM_UPDATE_CHECK_DONE, 0, 0);
+        if (shouldPost && msgHwnd_) PostMessageW(msgHwnd_, WM_UPDATE_CHECK_DONE, 0, 0);
     });
     if (!started && isManual) {
         balloonClickOpensUpdate_ = false;
@@ -499,7 +517,9 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             AutoSaveResult res{};
             {
                 std::lock_guard<std::mutex> lock(autoSaveMutex_);
-                res = latestAutoSaveResult_;
+                if (!hasPendingAutoSave_) return 0;
+                res = std::move(latestAutoSaveResult_);
+                hasPendingAutoSave_ = false;
             }
             if (res.success && !res.isEditedSnapshot && endsWithFsnip(res.savedPath) && editor_.isVisible()) {
                 editor_.setBackedFilePath(res.savedPath);
@@ -517,8 +537,10 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             bool loading = false;
             {
                 std::lock_guard<std::mutex> lock(recentsMutex_);
+                if (!hasPendingRecents_) return 0;
                 entries = std::move(latestRecents_);
                 loading = latestRecentsLoading_;
+                hasPendingRecents_ = false;
             }
             editor_.setRecentEntries(std::move(entries), loading);
             return 0;
@@ -528,8 +550,10 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             std::wstring path;
             {
                 std::lock_guard<std::mutex> lock(loadedDocMutex_);
+                if (!hasPendingLoadedDoc_) return 0;
                 doc = std::move(pendingLoadedDoc_);
                 path = std::move(pendingLoadedPath_);
+                hasPendingLoadedDoc_ = false;
             }
             if (!doc.empty()) {
                 editor_.openDocument(std::move(doc), false, endsWithFsnip(path) ? path : L"");
@@ -543,7 +567,9 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             CleanupSummary s{};
             {
                 std::lock_guard<std::mutex> lock(cleanupMutex_);
+                if (!hasPendingCleanup_) return 0;
                 s = latestCleanupSummary_;
+                hasPendingCleanup_ = false;
             }
             balloonClickOpensUpdate_ = false;
             std::wstring msgText;
@@ -566,7 +592,9 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             UpdateCheckResult res{};
             {
                 std::lock_guard<std::mutex> lock(updateMutex_);
-                res = latestUpdateResult_;
+                if (!hasPendingUpdateResult_) return 0;
+                res = std::move(latestUpdateResult_);
+                hasPendingUpdateResult_ = false;
             }
             onUpdateCheckDone(res);
             return 0;

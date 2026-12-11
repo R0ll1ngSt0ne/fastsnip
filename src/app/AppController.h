@@ -94,23 +94,28 @@ private:
 
     std::mutex updateMutex_;
     UpdateCheckResult latestUpdateResult_{};
+    bool hasPendingUpdateResult_ = false;
     std::wstring availableUpdateVersion_;
     std::wstring availableUpdateUrl_;
     bool balloonClickOpensUpdate_ = false;
 
     std::mutex cleanupMutex_;
     CleanupSummary latestCleanupSummary_{};
+    bool hasPendingCleanup_ = false;
 
     std::mutex recentsMutex_;
     std::vector<RecentCaptureEntry> latestRecents_;
     bool latestRecentsLoading_ = false;
+    bool hasPendingRecents_ = false;
 
     std::mutex loadedDocMutex_;
     CaptureDocument pendingLoadedDoc_;
     std::wstring pendingLoadedPath_;
+    bool hasPendingLoadedDoc_ = false;
 
     std::mutex autoSaveMutex_;
     AutoSaveResult latestAutoSaveResult_{};
+    bool hasPendingAutoSave_ = false;
 };
 
 } // namespace fastsnip

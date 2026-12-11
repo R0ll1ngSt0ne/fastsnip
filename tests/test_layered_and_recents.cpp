@@ -149,13 +149,17 @@ void testAsyncRecentCapturesAndLocalThumbCache() {
     }
     CHECK(cacheFiles == 1);
 
+    // Run async scan #2 (local cache HIT -> fires EXACTLY ONCE with loading=false and valid thumbnail!)
+    int hitCallbacks = 0;
     bool sawImmediateHit = false;
     recents.refreshAsync(saveDir.path.wstring(), 16, [&](std::vector<RecentCaptureEntry> list, bool stillLoading) {
+        ++hitCallbacks;
         if (!stillLoading && list.size() == 1 && list[0].thumbnail.isValid()) {
             sawImmediateHit = true;
         }
     });
     recents.waitForIdle();
+    CHECK(hitCallbacks == 1);
     CHECK(sawImmediateHit);
 
     CaptureDocument loadedDoc;

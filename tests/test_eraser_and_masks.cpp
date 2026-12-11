@@ -256,6 +256,38 @@ void testInteractiveEraserControllerAndMultiMask() {
     CHECK(((img2.sampleArgb(105, 110) >> 16) & 0xFF) < 35);
     CHECK(((img2.sampleArgb(160, 110) >> 16) & 0xFF) > 180);
     CHECK(((img2.sampleArgb(210, 110) >> 16) & 0xFF) < 35);
+
+    // 6. Freehand Pen quadratic Bezier smoothing MUST be preserved after partial erasing!
+    // Raw 3-point V-shape {(20,160), (150,20), (280,160)} has exact midpoint Bezier crest at (164, 67),
+    // NOT a sharp jagged triangle peaking at (150, 20)!
+    FrameDocument curveDoc(makeFrame(320, 200, 15, 20, 30));
+    Annotation curvedPen;
+    curvedPen.kind = AnnotationKind::Pen;
+    curvedPen.color = {255, 59, 48, 255};
+    curvedPen.strokeWidth = 8.0f;
+    curvedPen.points = {{20.0f, 160.0f}, {150.0f, 20.0f}, {280.0f, 160.0f}};
+    curveDoc.addAnnotation(curvedPen);
+
+    const FrameBuffer beforeCurve = renderWithDraft(d2d, renderer, curveDoc, nullptr);
+    CHECK(((beforeCurve.sampleArgb(150, 25) >> 16) & 0xFF) < 35);  // Sharp triangle vertex is empty
+    CHECK(((beforeCurve.sampleArgb(164, 67) >> 16) & 0xFF) > 180); // Exact smooth Bezier crest is red!
+
+    // Erase a small bite strictly at the left start tail (25, 155)
+    CHECK(curveDoc.eraseDrawingPortionsAt({25.0f, 155.0f}, 12.0f));
+    const FrameBuffer afterCurve = renderWithDraft(d2d, renderer, curveDoc, nullptr);
+    CHECK(((afterCurve.sampleArgb(25, 155) >> 16) & 0xFF) < 35);   // Left tail erased cleanly
+    CHECK(((afterCurve.sampleArgb(150, 25) >> 16) & 0xFF) < 35);   // STILL NOT flattened into spiky triangle!
+    CHECK(((afterCurve.sampleArgb(164, 67) >> 16) & 0xFF) > 180);  // Exact smooth Bezier crest 100% preserved!
+    // Verify untouched right side (x >= 70) stayed virtually pixel-identical (no smoothing loss anywhere!)
+    int diffPixels = 0;
+    for (int y = 0; y < 200; ++y) {
+        for (int x = 70; x < 320; ++x) {
+            const int r0 = (beforeCurve.sampleArgb(x, y) >> 16) & 0xFF;
+            const int r1 = (afterCurve.sampleArgb(x, y) >> 16) & 0xFF;
+            if (std::abs(r0 - r1) > 40) ++diffPixels;
+        }
+    }
+    CHECK(diffPixels == 0);
 }
 
 struct Registrar {

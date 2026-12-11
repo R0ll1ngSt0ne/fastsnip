@@ -2,6 +2,15 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [1.3.3] - 2026-12-11
+
+### Fixed
+- **Recent Captures Sidebar Showing `RECENT (0)` Despite Existing Auto-Saved Files**:
+  - Fixed a queued-message move race in `AppController` where back-to-back `WM_RECENTS_UPDATED` messages from `RecentCapturesService` caused the first handler to `std::move(latestRecents_)` empty and the immediately following queued message to overwrite the Editor sidebar with an empty list. Added coalesced pending-state guards across all 5 background-to-UI message channels (`WM_RECENTS_UPDATED`, `WM_RECENT_LOADED`, `WM_AUTOSAVE_DONE`, `WM_CLEANUP_DONE`, `WM_UPDATE_CHECK_DONE`).
+  - Eliminated redundant duplicate callback firing in `RecentCapturesService` when all thumbnails hit the local SSD cache.
+- **Freehand Pen / Highlighter Smoothing Preserved When Erasing**: Updated `FrameDocument::eraseDrawingSegment` to evaluate the exact midpoint quadratic Bézier spline rendered by `AnnotationPainter` (plus exact circle-boundary intersection endpoints) instead of linear straight chords, so partially erased freehand drawings retain 100% of their original smooth curvature.
+- **Compact Multi-Frame Toolbar Layout**: Auto-compacts multi-frame export buttons when the Editor window is narrowed below `1040 px` so right-aligned controls stay clear of tool icons.
+
 ## [1.3.2] - 2026-12-11
 
 ### Fixed

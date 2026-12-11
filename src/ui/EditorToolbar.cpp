@@ -121,13 +121,14 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
         rx -= 6.0f;
     };
 
+    const bool compact = state.isMultiFrame && (windowWidth < 1040.0f);
     if (state.isMultiFrame) {
-        addRightPill(ToolbarActionKind::SaveGif, IconId::Gif, L"GIF", L"Export Looping Animated GIF", 56.0f, false);
-        addRightPill(ToolbarActionKind::SaveAllPng, IconId::SaveAll, L"All PNG", L"Save All Frames as PNG Sequence (Ctrl+Shift+S)", 74.0f, false);
-        addRightPill(ToolbarActionKind::CopyContactSheet, IconId::ContactSheet, L"Strip", L"Copy Multi-Frame Contact Sheet to Clipboard (Ctrl+Shift+C)", 64.0f, false);
+        addRightPill(ToolbarActionKind::SaveGif, IconId::Gif, L"GIF", L"Export Looping Animated GIF", compact ? 48.0f : 56.0f, false);
+        addRightPill(ToolbarActionKind::SaveAllPng, IconId::SaveAll, L"All PNG", L"Save All Frames as PNG Sequence (Ctrl+Shift+S)", compact ? 66.0f : 74.0f, false);
+        addRightPill(ToolbarActionKind::CopyContactSheet, IconId::ContactSheet, L"Strip", L"Copy Multi-Frame Contact Sheet to Clipboard (Ctrl+Shift+C)", compact ? 54.0f : 64.0f, false);
     }
-    addRightPill(ToolbarActionKind::Save, IconId::Save, L"Save", L"Save PNG / Layered .fsnip / JPG (Ctrl+S)", 66.0f, false);
-    addRightPill(ToolbarActionKind::Copy, IconId::Copy, L"Copy", L"Copy to Clipboard (Ctrl+C)", 72.0f, true);
+    addRightPill(ToolbarActionKind::Save, IconId::Save, L"Save", L"Save PNG / Layered .fsnip / JPG (Ctrl+S)", compact ? 58.0f : 66.0f, false);
+    addRightPill(ToolbarActionKind::Copy, IconId::Copy, L"Copy", L"Copy to Clipboard (Ctrl+C)", compact ? 64.0f : 72.0f, true);
 
     // --- Row 2: Contextual Options + Swatches + Interactive Brush Slider + Zoom ---
     const float subTop = kPrimaryH + 5.0f;

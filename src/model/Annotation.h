@@ -1,0 +1,69 @@
+#pragma once
+
+#include "model/Geometry.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace fastsnip {
+
+enum class ToolKind {
+    Select,
+    Pen,
+    Highlighter,
+    Arrow,
+    Line,
+    Rect,
+    Ellipse,
+    Text,
+    StepBadge,
+    Pixelate,
+    EraseAnnotation,
+    ErasePixel,
+    Crop,
+    Tear,
+};
+
+enum class AnnotationKind {
+    Pen,
+    Highlighter,
+    Arrow,
+    Line,
+    Rect,
+    Ellipse,
+    Text,
+    StepBadge,
+    Pixelate,
+    PixelErase,
+};
+
+struct Annotation {
+    uint64_t id = 0;
+    AnnotationKind kind = AnnotationKind::Pen;
+    ColorRGBA color{255, 69, 58, 255};
+    float strokeWidth = 4.0f;
+    bool filled = false;
+
+    Vec2 start{};
+    Vec2 end{};
+    std::vector<Vec2> points;
+
+    // Text properties
+    std::wstring text;
+    float fontSize = 22.0f;
+    bool bold = true;
+    bool textBackdrop = true;
+
+    // Step badge properties
+    int stepNumber = 1;
+
+    // Pixelate properties
+    int pixelateBlockSize = 12;
+
+    RectF boundingBox() const noexcept;
+    bool hitTest(Vec2 point, float tolerance = 6.0f) const noexcept;
+    void translate(Vec2 delta) noexcept;
+};
+
+} // namespace fastsnip

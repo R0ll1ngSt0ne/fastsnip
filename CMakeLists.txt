@@ -1,0 +1,98 @@
+cmake_minimum_required(VERSION 3.24)
+project(FastSnip VERSION 1.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(MSVC)
+    add_compile_options(/W4 /permissive- /utf-8 /EHsc /MP)
+    add_compile_definitions(
+        UNICODE
+        _UNICODE
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+        _CRT_SECURE_NO_WARNINGS
+    )
+endif()
+
+# Core pure model library (UI-free, unit-testable)
+add_library(fastsnip_core STATIC
+    src/model/Annotation.cpp
+    src/model/TearEffect.cpp
+    src/model/FrameDocument.cpp
+    src/model/CaptureDocument.cpp
+)
+target_include_directories(fastsnip_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
+# Capture & rendering engine library (Windows/DXGI/D2D/WIC, testable headless)
+add_library(fastsnip_engine STATIC
+    src/capture/GdiCaptureBackend.cpp
+    src/capture/DxgiCaptureBackend.cpp
+    src/capture/CaptureEngine.cpp
+    src/render/D2DContext.cpp
+    src/render/CanvasRenderer.cpp
+    src/render/Exporter.cpp
+)
+target_include_directories(fastsnip_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(fastsnip_engine PUBLIC
+    fastsnip_core
+    d3d11
+    dxgi
+    d2d1
+    dwrite
+    windowscodecs
+    gdi32
+    user32
+    ole32
+)
+
+# Main Windows GUI executable
+add_executable(FastSnip WIN32
+    src/main.cpp
+    src/app/AppConfig.cpp
+    src/app/GlobalHotkeyHook.cpp
+    src/app/TrayIcon.cpp
+    src/app/AppController.cpp
+    src/ui/BurstHudWindow.cpp
+    src/ui/OverlayHudRenderer.cpp
+    src/ui/OverlayWindow.cpp
+    src/ui/EditorTheme.cpp
+    src/ui/EditorDialogs.cpp
+    src/ui/CanvasToolController.cpp
+    src/ui/EditorToolbar.cpp
+    src/ui/FilmstripBar.cpp
+    src/ui/EditorWindow.cpp
+    src/FastSnip.manifest
+)
+target_include_directories(FastSnip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(FastSnip PRIVATE
+    fastsnip_engine
+    dwmapi
+    shell32
+    comdlg32
+    advapi32
+    shlwapi
+    uxtheme
+    winmm
+)
+
+# Enable Per-Monitor DPI Awareness V2 via manifest
+if(MSVC)
+    set_target_properties(FastSnip PROPERTIES
+        LINK_FLAGS "/MANIFEST:EMBED /MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/src/FastSnip.manifest"
+    )
+    # Remove manifest from source list so MSVC doesn't complain about unknown file type
+    set_source_files_properties(src/FastSnip.manifest PROPERTIES HEADER_FILE_ONLY TRUE)
+endif()
+
+enable_testing()
+
+add_executable(fastsnip_tests
+    tests/test_main.cpp
+    tests/test_geometry_and_tear.cpp
+    tests/test_document_and_undo.cpp
+    tests/test_exporter_and_capture.cpp
+)
+target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine)
+add_test(NAME FastSnipUnitTests COMMAND fastsnip_tests)

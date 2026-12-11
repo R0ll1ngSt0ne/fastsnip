@@ -10,7 +10,7 @@
 namespace fastsnip {
 
 enum class EraserMode : int {
-    SelectiveDrawing = 0, // Circular brush splits ink/outlines + dynamically masks structured vectors (Arrows/Shapes/Text)
+    SelectiveDrawing = 0, // Circular brush attaches non-destructive dynamic masks to any touched vector layer
     ImagePixels = 1,      // Circular brush carves transparent holes in the base screenshot pixels
     WholeObject = 2,      // Removes entire touched annotation object
 };
@@ -24,6 +24,7 @@ struct ToolEventOutcome {
     bool invalidateBitmap = false;
     bool titleChanged = false;
     bool zoomFitRequested = false;
+    CanvasExpansion canvasExpansion{};
     std::wstring toastMessage;
 };
 
@@ -41,8 +42,13 @@ public:
     float textFontSize() const noexcept { return textFontSize_; }
     bool textBold() const noexcept { return textBold_; }
     bool textBackdrop() const noexcept { return textBackdrop_; }
+    int pixelateBlockSize() const noexcept { return pixelateBlockSize_; }
     EraserMode eraserMode() const noexcept { return eraserMode_; }
     bool applyAllFrames() const noexcept { return applyAllFrames_; }
+
+    std::optional<AnnotationKind> selectedAnnotationKind(const CaptureDocument& doc) const noexcept;
+    bool usesPixelateSlider(const CaptureDocument& doc) const noexcept;
+    bool usesTextSizing(const CaptureDocument& doc) const noexcept;
 
     // True for tools that render an Adobe-style circular brush/eraser cursor on the canvas.
     bool usesCircularCursor() const noexcept;
@@ -51,14 +57,15 @@ public:
 
     void setActiveTool(CaptureDocument& doc, ToolKind tool, ToolEventOutcome& out);
     void setColor(CaptureDocument& doc, ColorRGBA color);
-    void setStrokeWidth(CaptureDocument& doc, float w, bool recordUndo = true);
+    ToolEventOutcome setStrokeWidth(CaptureDocument& doc, float w, bool recordUndo = true);
+    void setPixelateBlockSize(CaptureDocument& doc, int blockPx, bool recordUndo = true);
     void beginContinuousStrokeEdit(CaptureDocument& doc);
     void endContinuousStrokeEdit() noexcept { continuousStrokeUndoPushed_ = false; }
     bool isHoveringControlHandle(const CaptureDocument& doc, Vec2 imgPt, float zoom) const noexcept;
-    void toggleFilled() noexcept { shapeFilled_ = !shapeFilled_; }
+    void toggleFilled(CaptureDocument& doc);
     void toggleTextBold(CaptureDocument& doc);
     void toggleTextBackdrop(CaptureDocument& doc);
-    void adjustTextSize(CaptureDocument& doc, float delta);
+    ToolEventOutcome adjustTextSize(CaptureDocument& doc, float delta);
     void cycleEraserMode() noexcept;
     void toggleApplyAllFrames() noexcept { applyAllFrames_ = !applyAllFrames_; }
 
@@ -87,6 +94,8 @@ public:
 
 private:
     ToolKind toolForEraserMode(EraserMode mode) const noexcept;
+    static void expandCanvasIfNeeded(CaptureDocument& doc, ToolEventOutcome& out);
+    static void mergeOutcome(ToolEventOutcome& dst, const ToolEventOutcome& src);
 
     ToolKind activeTool_ = ToolKind::Arrow;
     ColorRGBA activeColor_ = EditorPalette::kSwatches[0];
@@ -95,6 +104,7 @@ private:
     float textFontSize_ = 22.0f;
     bool textBold_ = true;
     bool textBackdrop_ = true;
+    int pixelateBlockSize_ = 12;
     EraserMode eraserMode_ = EraserMode::SelectiveDrawing;
     bool applyAllFrames_ = true;
 

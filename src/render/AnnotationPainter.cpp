@@ -123,7 +123,10 @@ void AnnotationPainter::drawWithMask(
 
     ComPtr<ID2D1Layer> maskLayer;
     if (!ann.maskStrokes.empty()) {
-        const RectF clipBox = ann.boundingBox().expanded(std::max(64.0f, ann.strokeWidth * 4.0f));
+        const float effW = (ann.kind == AnnotationKind::Highlighter)
+            ? std::max(16.0f, ann.strokeWidth * 3.5f)
+            : ann.strokeWidth;
+        const RectF clipBox = ann.boundingBox().expanded(std::max(64.0f, effW * 4.0f));
         if (auto keepGeo = buildMaskKeepGeometry(ann, clipBox)) {
             if (SUCCEEDED(rt->CreateLayer(nullptr, &maskLayer)) && maskLayer) {
                 D2D1_LAYER_PARAMETERS lp = D2D1::LayerParameters(
@@ -335,22 +338,27 @@ void AnnotationPainter::drawPixelate(ID2D1RenderTarget* rt, const FrameBuffer& b
         const int byEnd = std::min(by + block, y1);
         for (int bx = x0; bx < x1; bx += block) {
             const int bxEnd = std::min(bx + block, x1);
-            uint64_t sumR = 0, sumG = 0, sumB = 0, count = 0;
+            uint64_t sumR = 0, sumG = 0, sumB = 0, sumA = 0, count = 0;
             for (int py = by; py < byEnd; ++py) {
                 const uint8_t* row = baseImage.pixels.data() + static_cast<size_t>(py) * baseImage.stride;
                 for (int px = bx; px < bxEnd; ++px) {
-                    sumB += row[px * 4 + 0];
-                    sumG += row[px * 4 + 1];
-                    sumR += row[px * 4 + 2];
-                    ++count;
+                    const uint8_t a = row[px * 4 + 3];
+                    sumA += a;
+                    if (a > 0) {
+                        sumB += row[px * 4 + 0];
+                        sumG += row[px * 4 + 1];
+                        sumR += row[px * 4 + 2];
+                        ++count;
+                    }
                 }
             }
-            if (count == 0) continue;
+            if (count == 0 || sumA == 0) continue;
+            const uint64_t totalPx = static_cast<uint64_t>(bxEnd - bx) * static_cast<uint64_t>(byEnd - by);
             brush->SetColor(D2D1::ColorF(
                 static_cast<float>(sumR) / (255.0f * static_cast<float>(count)),
                 static_cast<float>(sumG) / (255.0f * static_cast<float>(count)),
                 static_cast<float>(sumB) / (255.0f * static_cast<float>(count)),
-                1.0f));
+                static_cast<float>(sumA) / (255.0f * static_cast<float>(totalPx))));
             rt->FillRectangle(D2D1::RectF(static_cast<float>(bx), static_cast<float>(by),
                                           static_cast<float>(bxEnd), static_cast<float>(byEnd)),
                               brush.Get());

@@ -82,15 +82,18 @@ void EditorCommandController::handleToolbarAction(IEditorCommandHost& host, cons
             }
             return;
         case ToolbarActionKind::SelectStrokeWidth:
-            tools.setStrokeWidth(doc, action.strokeWidth);
+            host.applyToolOutcome(tools.setStrokeWidth(doc, action.strokeWidth));
             host.flashBrushSizeHud();
+            return;
+        case ToolbarActionKind::SelectPixelateBlockSize:
+            tools.setPixelateBlockSize(doc, action.pixelateBlockSize);
             host.triggerRepaint();
             return;
-        case ToolbarActionKind::ToggleFilled: tools.toggleFilled(); host.triggerRepaint(); return;
+        case ToolbarActionKind::ToggleFilled: tools.toggleFilled(doc); host.triggerRepaint(); return;
         case ToolbarActionKind::ToggleTextBold: tools.toggleTextBold(doc); host.triggerRepaint(); return;
         case ToolbarActionKind::ToggleTextBackdrop: tools.toggleTextBackdrop(doc); host.triggerRepaint(); return;
-        case ToolbarActionKind::TextSizeDown: tools.adjustTextSize(doc, -3.0f); host.triggerRepaint(); return;
-        case ToolbarActionKind::TextSizeUp: tools.adjustTextSize(doc, 3.0f); host.triggerRepaint(); return;
+        case ToolbarActionKind::TextSizeDown: host.applyToolOutcome(tools.adjustTextSize(doc, -3.0f)); return;
+        case ToolbarActionKind::TextSizeUp: host.applyToolOutcome(tools.adjustTextSize(doc, 3.0f)); return;
         case ToolbarActionKind::CycleEraseMode: tools.cycleEraserMode(); host.triggerRepaint(); return;
         case ToolbarActionKind::CropApply: host.applyToolOutcome(tools.applyPendingCrop(doc)); return;
         case ToolbarActionKind::CropCancel: host.applyToolOutcome(tools.cancelPendingCrop()); return;
@@ -264,14 +267,26 @@ void EditorCommandController::handleKeyDown(IEditorCommandHost& host, WPARAM key
         case VK_OEM_PLUS: case VK_ADD: handleToolbarAction(host, {ToolbarActionKind::ZoomIn}); return;
         case VK_OEM_MINUS: case VK_SUBTRACT: handleToolbarAction(host, {ToolbarActionKind::ZoomOut}); return;
         case VK_OEM_4:
-            tools.setStrokeWidth(doc, tools.strokeWidth() - 2.0f);
-            host.flashBrushSizeHud();
-            host.triggerRepaint();
+            if (tools.usesPixelateSlider(doc)) {
+                tools.setPixelateBlockSize(doc, tools.pixelateBlockSize() - 2);
+                host.triggerRepaint();
+            } else if (tools.usesTextSizing(doc)) {
+                host.applyToolOutcome(tools.adjustTextSize(doc, -3.0f));
+            } else {
+                host.applyToolOutcome(tools.setStrokeWidth(doc, tools.strokeWidth() - 2.0f));
+                host.flashBrushSizeHud();
+            }
             return;
         case VK_OEM_6:
-            tools.setStrokeWidth(doc, tools.strokeWidth() + 2.0f);
-            host.flashBrushSizeHud();
-            host.triggerRepaint();
+            if (tools.usesPixelateSlider(doc)) {
+                tools.setPixelateBlockSize(doc, tools.pixelateBlockSize() + 2);
+                host.triggerRepaint();
+            } else if (tools.usesTextSizing(doc)) {
+                host.applyToolOutcome(tools.adjustTextSize(doc, 3.0f));
+            } else {
+                host.applyToolOutcome(tools.setStrokeWidth(doc, tools.strokeWidth() + 2.0f));
+                host.flashBrushSizeHud();
+            }
             return;
         default: return;
     }

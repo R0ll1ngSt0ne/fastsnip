@@ -1,4 +1,5 @@
 #include "app/AppConfig.h"
+#include "shellext/FsnipShellExtGuids.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -174,31 +175,49 @@ bool AppConfig::isFsnipAssociated() {
 }
 
 bool AppConfig::setFsnipAssociated(bool enable) {
-    auto writeDefaultStr = [](const wchar_t* subkey, const std::wstring& value) -> bool {
+    auto writeRegStr = [](const std::wstring& subkey, const wchar_t* valueName, const std::wstring& value) -> bool {
         HKEY hKey = nullptr;
-        if (RegCreateKeyExW(HKEY_CURRENT_USER, subkey, 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr) != ERROR_SUCCESS) {
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, subkey.c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr) != ERROR_SUCCESS) {
             return false;
         }
         const LONG rc = RegSetValueExW(
-            hKey, nullptr, 0, REG_SZ,
+            hKey, valueName, 0, REG_SZ,
             reinterpret_cast<const BYTE*>(value.c_str()),
             static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
         RegCloseKey(hKey);
         return rc == ERROR_SUCCESS;
     };
 
+    using namespace shellext;
+    const std::wstring clsidKey = std::wstring(L"Software\\Classes\\CLSID\\") + kThumbnailProviderClsidStr;
+    const std::wstring inprocKey = clsidKey + L"\\InprocServer32";
+    const std::wstring extShellEx = std::wstring(L"Software\\Classes\\.fsnip\\ShellEx\\") + kThumbnailShellExGuidStr;
+    const std::wstring progShellEx = std::wstring(L"Software\\Classes\\FastSnip.Document\\ShellEx\\") + kThumbnailShellExGuidStr;
+
     bool ok = true;
     if (enable) {
         wchar_t exePath[MAX_PATH] = {};
         GetModuleFileNameW(nullptr, exePath, MAX_PATH);
         const std::wstring exeStr(exePath);
-        ok = ok && writeDefaultStr(L"Software\\Classes\\.fsnip", L"FastSnip.Document");
-        ok = ok && writeDefaultStr(L"Software\\Classes\\FastSnip.Document", L"FastSnip Layered Capture");
-        ok = ok && writeDefaultStr(L"Software\\Classes\\FastSnip.Document\\DefaultIcon", L"\"" + exeStr + L"\",0");
-        ok = ok && writeDefaultStr(L"Software\\Classes\\FastSnip.Document\\shell\\open\\command", L"\"" + exeStr + L"\" \"%1\"");
+        ok = ok && writeRegStr(L"Software\\Classes\\.fsnip", nullptr, L"FastSnip.Document");
+        ok = ok && writeRegStr(L"Software\\Classes\\FastSnip.Document", nullptr, L"FastSnip Layered Capture");
+        ok = ok && writeRegStr(L"Software\\Classes\\FastSnip.Document\\DefaultIcon", nullptr, L"\"" + exeStr + L"\",0");
+        ok = ok && writeRegStr(L"Software\\Classes\\FastSnip.Document\\shell\\open\\command", nullptr, L"\"" + exeStr + L"\" \"%1\"");
+
+        // Register per-user Windows Explorer IThumbnailProvider shell extension if FastSnipShellExt.dll sits beside FastSnip.exe
+        std::error_code ec;
+        const std::filesystem::path dllPath = std::filesystem::path(exeStr).parent_path() / kShellExtDllName;
+        if (std::filesystem::exists(dllPath, ec)) {
+            ok = ok && writeRegStr(clsidKey, nullptr, L"FastSnip Thumbnail Provider");
+            ok = ok && writeRegStr(inprocKey, nullptr, dllPath.wstring());
+            ok = ok && writeRegStr(inprocKey, L"ThreadingModel", L"Apartment");
+            ok = ok && writeRegStr(extShellEx, nullptr, kThumbnailProviderClsidStr);
+            ok = ok && writeRegStr(progShellEx, nullptr, kThumbnailProviderClsidStr);
+        }
     } else {
         RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\.fsnip");
         RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\FastSnip.Document");
+        RegDeleteTreeW(HKEY_CURRENT_USER, clsidKey.c_str());
     }
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     return ok;

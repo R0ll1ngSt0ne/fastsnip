@@ -52,20 +52,28 @@ public:
         bool isDirectory,
         std::function<void(CaptureDocument, std::wstring)> onLoaded);
 
+    // Asynchronously moves a single capture file or burst folder to the Windows Recycle Bin
+    // without ever blocking the UI thread (even on slow SMB shares).
+    void deleteCaptureAsync(
+        const std::wstring& entryPath,
+        std::function<void(bool, std::wstring)> onDeleted);
+
     void waitForIdle();
 
+    static bool recycleCaptureItem(const std::wstring& path);
     static std::wstring defaultCacheDirectory();
     static uint64_t computeCacheHash(const std::wstring& path, uint64_t sizeBytes, int64_t mtimeTicks) noexcept;
 
 private:
     struct Request {
-        enum class Kind { Refresh, LoadCapture } kind = Kind::Refresh;
+        enum class Kind { Refresh, LoadCapture, DeleteCapture } kind = Kind::Refresh;
         std::wstring path;
         bool isDirectory = false;
         int maxItems = 24;
         uint64_t generation = 0;
         std::function<void(std::vector<RecentCaptureEntry>, bool)> onUpdated;
         std::function<void(CaptureDocument, std::wstring)> onLoaded;
+        std::function<void(bool, std::wstring)> onDeleted;
     };
 
     void workerLoop();

@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "1.3.0",
+    [string]$Version = "1.5.0",
     [string]$BuildDir = (Join-Path $PSScriptRoot "..\build"),
     [string]$OutputDir = (Join-Path $PSScriptRoot "..\dist"),
     [switch]$RequireInstaller
@@ -10,9 +10,13 @@ $ErrorActionPreference = "Stop"
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $buildPath = (Resolve-Path $BuildDir).Path
 $exePath = Join-Path $buildPath "FastSnip.exe"
+$shellExtPath = Join-Path $buildPath "FastSnipShellExt.dll"
 
 if (-not (Test-Path $exePath)) {
     throw "FastSnip.exe not found at $exePath. Build Release first."
+}
+if (-not (Test-Path $shellExtPath)) {
+    throw "FastSnipShellExt.dll not found at $shellExtPath. Build Release first."
 }
 
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
@@ -24,6 +28,7 @@ if (Test-Path $stageDir) { Remove-Item -Recurse -Force $stageDir }
 New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
 Copy-Item $exePath -Destination $stageDir
+Copy-Item $shellExtPath -Destination $stageDir
 Copy-Item (Join-Path $repoRoot "README.md") -Destination $stageDir
 Copy-Item (Join-Path $repoRoot "LICENSE") -Destination $stageDir
 

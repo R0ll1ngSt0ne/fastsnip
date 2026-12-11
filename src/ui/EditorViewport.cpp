@@ -57,6 +57,11 @@ void EditorViewport::setZoomCentered(
     panY_ += (anchorScreenY - afterScreen.y);
 }
 
+void EditorViewport::compensateCanvasExpansion(int padLeft, int padTop, int padRight, int padBottom) noexcept {
+    panX_ -= static_cast<float>(padLeft - padRight) * zoom_ * 0.5f;
+    panY_ -= static_cast<float>(padTop - padBottom) * zoom_ * 0.5f;
+}
+
 void EditorViewport::beginPan(float mouseX, float mouseY, bool fromSpaceKey) noexcept {
     isPanning_ = true;
     if (fromSpaceKey) pannedWhileSpaceDown_ = true;

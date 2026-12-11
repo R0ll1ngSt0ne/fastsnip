@@ -53,6 +53,7 @@ private:
     static constexpr UINT WM_RECENT_LOADED = WM_APP + 24;
     static constexpr UINT WM_AUTOSAVE_DONE = WM_APP + 25;
     static constexpr UINT WM_REVIEW_LOADED = WM_APP + 26;
+    static constexpr UINT WM_RECENT_DELETED = WM_APP + 27;
 
     static constexpr UINT_PTR kTimerStartupUpdate = 301;
     static constexpr UINT_PTR kTimerPeriodicUpdate = 302;
@@ -66,6 +67,7 @@ private:
     void openSettingsWindow(SettingsCategory cat = SettingsCategory::GeneralCapture);
     void openAutoSaveFolder();
     void openFileAsync(const std::wstring& path, bool isDirectory);
+    void deleteRecentCaptureAsync(const std::wstring& path);
     void openUrlTargetAsync(const std::wstring& urlOrPath);
     void openReviewManifestAsync(const std::wstring& manifestPath);
     void triggerRecentsRefresh();
@@ -124,6 +126,11 @@ private:
     CaptureDocument pendingLoadedDoc_;
     std::wstring pendingLoadedPath_;
     bool hasPendingLoadedDoc_ = false;
+
+    std::mutex deletedRecentMutex_;
+    bool pendingDeleteOk_ = false;
+    std::wstring pendingDeletedPath_;
+    bool hasPendingDelete_ = false;
 
     std::mutex autoSaveMutex_;
     AutoSaveResult latestAutoSaveResult_{};

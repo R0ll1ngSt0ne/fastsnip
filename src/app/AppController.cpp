@@ -81,8 +81,10 @@ bool AppController::initialize(
     settingsWin_.create();
 
     editor_.setOnOpenSettings([this]() { openSettingsWindow(); });
+    editor_.setOnOpenAutoSaveFolder([this]() { openAutoSaveFolder(); });
     editor_.setOnRequestRecentsRefresh([this]() { triggerRecentsRefresh(); });
     editor_.setOnSelectRecent([this](std::wstring path, bool isDir) { openFileAsync(path, isDir); });
+    editor_.setOnDeleteRecent([this](std::wstring path, bool) { deleteRecentCaptureAsync(path); });
     editor_.setOnReviewSubmit([this](
                                   const ReviewSessionConfig& cfg,
                                   ReviewVerdict verdict,
@@ -242,6 +244,20 @@ void AppController::openFileAsync(const std::wstring& path, bool isDirectory) {
             hasPendingLoadedDoc_ = true;
         }
         if (shouldPost && msgHwnd_) PostMessageW(msgHwnd_, WM_RECENT_LOADED, 0, 0);
+    });
+}
+
+void AppController::deleteRecentCaptureAsync(const std::wstring& path) {
+    recentsService_.deleteCaptureAsync(path, [this](bool ok, std::wstring deletedPath) {
+        bool shouldPost = false;
+        {
+            std::lock_guard<std::mutex> lock(deletedRecentMutex_);
+            pendingDeleteOk_ = ok;
+            pendingDeletedPath_ = std::move(deletedPath);
+            shouldPost = !hasPendingDelete_;
+            hasPendingDelete_ = true;
+        }
+        if (shouldPost && msgHwnd_) PostMessageW(msgHwnd_, WM_RECENT_DELETED, 0, 0);
     });
 }
 
@@ -627,6 +643,28 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 editor_.showStatusToast(L"Opened " + std::filesystem::path(path).filename().wstring());
             } else {
                 editor_.showStatusToast(L"Could not load capture file");
+            }
+            return 0;
+        }
+        case WM_RECENT_DELETED: {
+            bool ok = false;
+            std::wstring path;
+            {
+                std::lock_guard<std::mutex> lock(deletedRecentMutex_);
+                if (!hasPendingDelete_) return 0;
+                ok = pendingDeleteOk_;
+                path = std::move(pendingDeletedPath_);
+                hasPendingDelete_ = false;
+            }
+            if (ok) {
+                editor_.clearBackedFileIfMatches(path);
+                editor_.showStatusToast(L"Moved capture to Recycle Bin");
+                triggerRecentsRefresh();
+                if (settingsWin_.isVisible()) {
+                    settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_);
+                }
+            } else {
+                editor_.showStatusToast(L"Could not delete capture");
             }
             return 0;
         }

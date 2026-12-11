@@ -19,7 +19,7 @@ enum class ToolKind {
     Text,
     StepBadge,
     Pixelate,
-    EraseAnnotation, // Selective circular drawing eraser (splits ink, masks structured vectors)
+    EraseAnnotation, // Selective circular drawing eraser (non-destructive dynamic mask on any vector layer)
     EraseWholeObject, // Deletes entire touched annotation object
     ErasePixel,       // Carves transparent circular holes in base image pixels
     Crop,

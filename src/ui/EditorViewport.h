@@ -19,6 +19,7 @@ public:
     void zoomToFit(D2D1_RECT_F viewport, int imgW, int imgH) noexcept;
     void reset100() noexcept;
     void setZoomCentered(float newZoom, float anchorScreenX, float anchorScreenY, D2D1_RECT_F viewport, int imgW, int imgH) noexcept;
+    void compensateCanvasExpansion(int padLeft, int padTop, int padRight, int padBottom) noexcept;
 
     void beginPan(float mouseX, float mouseY, bool fromSpaceKey) noexcept;
     void updatePan(float mouseX, float mouseY) noexcept;

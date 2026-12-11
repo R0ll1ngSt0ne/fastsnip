@@ -41,12 +41,15 @@ public:
     void openReviewSession(CaptureDocument doc, ReviewSessionConfig cfg);
     void openBrowserOnly();
     void setBackedFilePath(std::wstring path) { backedFilePath_ = std::move(path); }
+    void clearBackedFileIfMatches(const std::wstring& deletedPath);
     void setRecentEntries(std::vector<RecentCaptureEntry> entries, bool loading);
     void showStatusToast(const std::wstring& msg) override { showToast(msg); }
 
     void setOnClosingWithEdits(std::function<void(CaptureDocument, std::wstring)> cb) { onClosingWithEdits_ = std::move(cb); }
     void setOnOpenSettings(std::function<void()> cb) { onOpenSettings_ = std::move(cb); }
+    void setOnOpenAutoSaveFolder(std::function<void()> cb) { onOpenAutoSaveFolder_ = std::move(cb); }
     void setOnSelectRecent(std::function<void(std::wstring, bool)> cb) { onSelectRecent_ = std::move(cb); }
+    void setOnDeleteRecent(std::function<void(std::wstring, bool)> cb) { onDeleteRecent_ = std::move(cb); }
     void setOnRequestRecentsRefresh(std::function<void()> cb) { onRequestRecentsRefresh_ = std::move(cb); }
     void setOnReviewSubmit(
         std::function<void(
@@ -176,7 +179,9 @@ private:
     uint64_t lastManualSaveSig_ = 0;
     std::function<void(CaptureDocument, std::wstring)> onClosingWithEdits_;
     std::function<void()> onOpenSettings_;
+    std::function<void()> onOpenAutoSaveFolder_;
     std::function<void(std::wstring, bool)> onSelectRecent_;
+    std::function<void(std::wstring, bool)> onDeleteRecent_;
     std::function<void()> onRequestRecentsRefresh_;
     std::function<void(
         const ReviewSessionConfig&,

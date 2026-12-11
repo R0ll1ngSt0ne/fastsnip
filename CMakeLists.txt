@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(FASTSNIP_VERSION "1.3.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
+set(FASTSNIP_VERSION "1.5.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
 project(FastSnip VERSION ${FASTSNIP_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -57,6 +57,7 @@ target_link_libraries(fastsnip_engine PUBLIC
     gdi32
     user32
     ole32
+    shell32
     winhttp
 )
 
@@ -118,12 +119,36 @@ if(MSVC)
     set_source_files_properties(src/FastSnip.manifest PROPERTIES HEADER_FILE_ONLY TRUE)
 endif()
 
+# Native Windows Explorer COM IThumbnailProvider shell extension for .fsnip previews
+configure_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/shellext/FastSnipShellExt.rc.in
+    ${CMAKE_CURRENT_BINARY_DIR}/FastSnipShellExt.rc
+    @ONLY
+)
+add_library(FastSnipShellExt SHARED
+    src/shellext/DllMain.cpp
+    src/shellext/FsnipThumbnailProvider.cpp
+    src/shellext/FastSnipShellExt.def
+    ${CMAKE_CURRENT_BINARY_DIR}/FastSnipShellExt.rc
+)
+target_include_directories(FastSnipShellExt PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(FastSnipShellExt PRIVATE
+    ole32
+    windowscodecs
+    gdi32
+    advapi32
+    shell32
+    uuid
+)
+
 enable_testing()
 
 add_executable(fastsnip_tests
     src/app/AppConfig.cpp
     src/ui/EditorTheme.cpp
     src/ui/EditorDialogs.cpp
+    src/ui/EditorToolbar.cpp
+    src/ui/RecentCapturesPanel.cpp
     src/ui/SettingsWidgets.cpp
     src/ui/SettingsPageRenderer.cpp
     src/ui/SettingsWindow.cpp
@@ -136,8 +161,11 @@ add_executable(fastsnip_tests
     tests/test_eraser_and_masks.cpp
     tests/test_layered_and_recents.cpp
     tests/test_settings_ui.cpp
+    tests/test_toolbar_context.cpp
+    tests/test_shell_thumbnail.cpp
     tests/test_exporter_and_capture.cpp
     tests/test_review_session.cpp
 )
 target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine dwmapi shell32 comdlg32 advapi32 shlwapi)
+add_dependencies(fastsnip_tests FastSnipShellExt)
 add_test(NAME FastSnipUnitTests COMMAND fastsnip_tests)

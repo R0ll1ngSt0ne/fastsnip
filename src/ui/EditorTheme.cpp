@@ -297,6 +297,19 @@ void drawVectorIcon(
             rt->DrawLine(D2D1::Point2F(cx, cy), D2D1::Point2F(cx + r * 0.48f, cy + r * 0.22f), brush, 1.6f);
             break;
         }
+        case IconId::Folder: {
+            // Crisp geometric folder silhouette
+            const D2D1_POINT_2F pts[] = {
+                {cx - s * 0.68f, cy - s * 0.48f},
+                {cx - s * 0.18f, cy - s * 0.48f},
+                {cx - s * 0.02f, cy - s * 0.28f},
+                {cx + s * 0.68f, cy - s * 0.28f},
+                {cx + s * 0.68f, cy + s * 0.52f},
+                {cx - s * 0.68f, cy + s * 0.52f},
+            };
+            drawPath(pts, 6, true, false);
+            break;
+        }
     }
 }
 

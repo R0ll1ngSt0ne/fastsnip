@@ -25,6 +25,30 @@ void CanvasToolController::clearSelectionAndTransientState() {
     eraseStrokeActive_ = false;
 }
 
+std::optional<AnnotationKind> CanvasToolController::selectedAnnotationKind(const CaptureDocument& doc) const noexcept {
+    if (doc.empty() || !selectedAnnId_.has_value()) return std::nullopt;
+    if (const auto* a = doc.activeFrame().findAnnotation(*selectedAnnId_)) {
+        return a->kind;
+    }
+    return std::nullopt;
+}
+
+bool CanvasToolController::usesPixelateSlider(const CaptureDocument& doc) const noexcept {
+    if (activeTool_ == ToolKind::Pixelate) return true;
+    if (activeTool_ == ToolKind::Select) {
+        return selectedAnnotationKind(doc) == AnnotationKind::Pixelate;
+    }
+    return false;
+}
+
+bool CanvasToolController::usesTextSizing(const CaptureDocument& doc) const noexcept {
+    if (activeTool_ == ToolKind::Text || editingTextId_.has_value()) return true;
+    if (activeTool_ == ToolKind::Select) {
+        return selectedAnnotationKind(doc) == AnnotationKind::Text;
+    }
+    return false;
+}
+
 bool CanvasToolController::usesCircularCursor() const noexcept {
     return activeTool_ == ToolKind::Pen ||
            activeTool_ == ToolKind::Highlighter ||
@@ -41,9 +65,41 @@ float CanvasToolController::effectiveBrushDiameter() const noexcept {
         case ToolKind::EraseWholeObject:
         case ToolKind::ErasePixel:
             return std::max(10.0f, strokeWidth_ * 2.5f);
+        case ToolKind::StepBadge:
+            return std::max(14.0f, strokeWidth_ * 2.6f) * 2.0f;
         default:
             return std::max(2.0f, strokeWidth_);
     }
+}
+
+void CanvasToolController::expandCanvasIfNeeded(CaptureDocument& doc, ToolEventOutcome& out) {
+    if (doc.empty()) return;
+    const CanvasExpansion exp = doc.activeFrame().expandCanvasToFitAnnotations(8);
+    if (exp.expanded()) {
+        out.canvasExpansion.padLeft += exp.padLeft;
+        out.canvasExpansion.padTop += exp.padTop;
+        out.canvasExpansion.padRight += exp.padRight;
+        out.canvasExpansion.padBottom += exp.padBottom;
+        out.invalidateBitmap = true;
+        out.titleChanged = true;
+        out.needsRepaint = true;
+    }
+}
+
+void CanvasToolController::mergeOutcome(ToolEventOutcome& dst, const ToolEventOutcome& src) {
+    dst.needsRepaint = dst.needsRepaint || src.needsRepaint;
+    dst.capturePointer = dst.capturePointer || src.capturePointer;
+    dst.releasePointer = dst.releasePointer || src.releasePointer;
+    dst.startCaretTimer = dst.startCaretTimer || src.startCaretTimer;
+    dst.stopCaretTimer = dst.stopCaretTimer || src.stopCaretTimer;
+    dst.invalidateBitmap = dst.invalidateBitmap || src.invalidateBitmap;
+    dst.titleChanged = dst.titleChanged || src.titleChanged;
+    dst.zoomFitRequested = dst.zoomFitRequested || src.zoomFitRequested;
+    dst.canvasExpansion.padLeft += src.canvasExpansion.padLeft;
+    dst.canvasExpansion.padTop += src.canvasExpansion.padTop;
+    dst.canvasExpansion.padRight += src.canvasExpansion.padRight;
+    dst.canvasExpansion.padBottom += src.canvasExpansion.padBottom;
+    if (!src.toastMessage.empty()) dst.toastMessage = src.toastMessage;
 }
 
 ToolKind CanvasToolController::toolForEraserMode(EraserMode mode) const noexcept {
@@ -55,8 +111,7 @@ ToolKind CanvasToolController::toolForEraserMode(EraserMode mode) const noexcept
 }
 
 void CanvasToolController::setActiveTool(CaptureDocument& doc, ToolKind tool, ToolEventOutcome& out) {
-    auto commitOut = commitTextEdit(doc);
-    out.stopCaretTimer = out.stopCaretTimer || commitOut.stopCaretTimer;
+    mergeOutcome(out, commitTextEdit(doc));
     if (tool != ToolKind::Crop) {
         hasCropBox_ = false;
         draggingCrop_ = false;
@@ -92,7 +147,8 @@ void CanvasToolController::setColor(CaptureDocument& doc, ColorRGBA color) {
     }
 }
 
-void CanvasToolController::setStrokeWidth(CaptureDocument& doc, float w, bool recordUndo) {
+ToolEventOutcome CanvasToolController::setStrokeWidth(CaptureDocument& doc, float w, bool recordUndo) {
+    ToolEventOutcome out;
     strokeWidth_ = std::clamp(w, 1.0f, 64.0f);
     if (!doc.empty() && selectedAnnId_.has_value()) {
         if (auto* a = doc.activeFrame().findAnnotation(*selectedAnnId_)) {
@@ -103,6 +159,27 @@ void CanvasToolController::setStrokeWidth(CaptureDocument& doc, float w, bool re
             if (a) {
                 a->strokeWidth = strokeWidth_;
                 doc.activeFrame().bumpRevision();
+                expandCanvasIfNeeded(doc, out);
+            }
+        }
+    }
+    out.needsRepaint = true;
+    return out;
+}
+
+void CanvasToolController::setPixelateBlockSize(CaptureDocument& doc, int blockPx, bool recordUndo) {
+    pixelateBlockSize_ = std::clamp(blockPx, 4, 48);
+    if (!doc.empty() && selectedAnnId_.has_value()) {
+        if (auto* a = doc.activeFrame().findAnnotation(*selectedAnnId_)) {
+            if (a->kind == AnnotationKind::Pixelate) {
+                if (recordUndo && !continuousStrokeUndoPushed_) {
+                    doc.pushUndoSingleFrame(doc.activeIndex());
+                    a = doc.activeFrame().findAnnotation(*selectedAnnId_);
+                }
+                if (a) {
+                    a->pixelateBlockSize = pixelateBlockSize_;
+                    doc.activeFrame().bumpRevision();
+                }
             }
         }
     }
@@ -122,34 +199,88 @@ bool CanvasToolController::isHoveringControlHandle(const CaptureDocument& doc, V
     return sel->hitTestHandle(imgPt, 9.5f / std::max(0.25f, zoom)) != HandleKind::None;
 }
 
+void CanvasToolController::toggleFilled(CaptureDocument& doc) {
+    shapeFilled_ = !shapeFilled_;
+    if (!doc.empty() && selectedAnnId_.has_value()) {
+        if (auto* a = doc.activeFrame().findAnnotation(*selectedAnnId_)) {
+            if (a->kind == AnnotationKind::Rect || a->kind == AnnotationKind::Ellipse) {
+                doc.pushUndoSingleFrame(doc.activeIndex());
+                if (auto* fresh = doc.activeFrame().findAnnotation(*selectedAnnId_)) {
+                    fresh->filled = shapeFilled_;
+                    doc.activeFrame().bumpRevision();
+                }
+            }
+        }
+    }
+}
+
 void CanvasToolController::toggleTextBold(CaptureDocument& doc) {
     textBold_ = !textBold_;
-    if (!doc.empty() && editingTextId_.has_value()) {
+    if (doc.empty()) return;
+    if (editingTextId_.has_value()) {
         if (auto* a = doc.activeFrame().findAnnotation(*editingTextId_)) {
             a->bold = textBold_;
             doc.activeFrame().bumpRevision();
+        }
+    } else if (selectedAnnId_.has_value()) {
+        if (auto* a = doc.activeFrame().findAnnotation(*selectedAnnId_)) {
+            if (a->kind == AnnotationKind::Text) {
+                doc.pushUndoSingleFrame(doc.activeIndex());
+                if (auto* fresh = doc.activeFrame().findAnnotation(*selectedAnnId_)) {
+                    fresh->bold = textBold_;
+                    doc.activeFrame().bumpRevision();
+                }
+            }
         }
     }
 }
 
 void CanvasToolController::toggleTextBackdrop(CaptureDocument& doc) {
     textBackdrop_ = !textBackdrop_;
-    if (!doc.empty() && editingTextId_.has_value()) {
+    if (doc.empty()) return;
+    if (editingTextId_.has_value()) {
         if (auto* a = doc.activeFrame().findAnnotation(*editingTextId_)) {
             a->textBackdrop = textBackdrop_;
             doc.activeFrame().bumpRevision();
         }
+    } else if (selectedAnnId_.has_value()) {
+        if (auto* a = doc.activeFrame().findAnnotation(*selectedAnnId_)) {
+            if (a->kind == AnnotationKind::Text) {
+                doc.pushUndoSingleFrame(doc.activeIndex());
+                if (auto* fresh = doc.activeFrame().findAnnotation(*selectedAnnId_)) {
+                    fresh->textBackdrop = textBackdrop_;
+                    doc.activeFrame().bumpRevision();
+                }
+            }
+        }
     }
 }
 
-void CanvasToolController::adjustTextSize(CaptureDocument& doc, float delta) {
+ToolEventOutcome CanvasToolController::adjustTextSize(CaptureDocument& doc, float delta) {
+    ToolEventOutcome out;
     textFontSize_ = std::clamp(textFontSize_ + delta, 10.0f, 72.0f);
-    if (!doc.empty() && editingTextId_.has_value()) {
-        if (auto* a = doc.activeFrame().findAnnotation(*editingTextId_)) {
-            a->fontSize = textFontSize_;
-            doc.activeFrame().bumpRevision();
+    if (!doc.empty()) {
+        if (editingTextId_.has_value()) {
+            if (auto* a = doc.activeFrame().findAnnotation(*editingTextId_)) {
+                a->fontSize = textFontSize_;
+                doc.activeFrame().bumpRevision();
+                expandCanvasIfNeeded(doc, out);
+            }
+        } else if (selectedAnnId_.has_value()) {
+            if (auto* a = doc.activeFrame().findAnnotation(*selectedAnnId_)) {
+                if (a->kind == AnnotationKind::Text) {
+                    doc.pushUndoSingleFrame(doc.activeIndex());
+                    if (auto* fresh = doc.activeFrame().findAnnotation(*selectedAnnId_)) {
+                        fresh->fontSize = textFontSize_;
+                        doc.activeFrame().bumpRevision();
+                        expandCanvasIfNeeded(doc, out);
+                    }
+                }
+            }
         }
     }
+    out.needsRepaint = true;
+    return out;
 }
 
 void CanvasToolController::cycleEraserMode() noexcept {
@@ -163,6 +294,8 @@ ToolEventOutcome CanvasToolController::commitTextEdit(CaptureDocument& doc) {
     if (auto* ann = doc.activeFrame().findAnnotation(*editingTextId_)) {
         if (ann->text.empty()) {
             doc.activeFrame().removeAnnotation(*editingTextId_);
+        } else {
+            expandCanvasIfNeeded(doc, out);
         }
     }
     editingTextId_.reset();
@@ -226,6 +359,9 @@ ToolEventOutcome CanvasToolController::onPointerDown(CaptureDocument& doc, Vec2 
 
     if (editingTextId_.has_value()) {
         out = commitTextEdit(doc);
+        // If committing text expanded the canvas left/top, shift imgPt into the new coordinate space
+        imgPt.x += static_cast<float>(out.canvasExpansion.padLeft);
+        imgPt.y += static_cast<float>(out.canvasExpansion.padTop);
     }
 
     if (activeTool_ == ToolKind::Select) {
@@ -254,7 +390,13 @@ ToolEventOutcome CanvasToolController::onPointerDown(CaptureDocument& doc, Vec2 
         if (hit.has_value()) {
             doc.pushUndoSingleFrame(doc.activeIndex());
             if (const auto* sel = doc.activeFrame().findAnnotation(*hit)) {
+                activeColor_ = sel->color;
                 strokeWidth_ = sel->strokeWidth;
+                shapeFilled_ = sel->filled;
+                textFontSize_ = sel->fontSize;
+                textBold_ = sel->bold;
+                textBackdrop_ = sel->textBackdrop;
+                pixelateBlockSize_ = sel->pixelateBlockSize;
             }
             activeHandle_ = HandleKind::Move;
             draggingSelected_ = true;
@@ -275,6 +417,7 @@ ToolEventOutcome CanvasToolController::onPointerDown(CaptureDocument& doc, Vec2 
         ann.bold = textBold_;
         ann.textBackdrop = textBackdrop_;
         editingTextId_ = doc.activeFrame().addAnnotation(std::move(ann));
+        expandCanvasIfNeeded(doc, out);
         caretVisible_ = true;
         out.startCaretTimer = true;
         out.needsRepaint = true;
@@ -289,6 +432,7 @@ ToolEventOutcome CanvasToolController::onPointerDown(CaptureDocument& doc, Vec2 
         ann.strokeWidth = strokeWidth_;
         ann.start = imgPt;
         doc.activeFrame().addAnnotation(std::move(ann));
+        expandCanvasIfNeeded(doc, out);
         out.needsRepaint = true;
         return out;
     }
@@ -342,6 +486,7 @@ ToolEventOutcome CanvasToolController::onPointerDown(CaptureDocument& doc, Vec2 
     draftAnn_.color = activeColor_;
     draftAnn_.strokeWidth = (activeTool_ == ToolKind::ErasePixel) ? effectiveBrushDiameter() : strokeWidth_;
     draftAnn_.filled = shapeFilled_;
+    draftAnn_.pixelateBlockSize = pixelateBlockSize_;
     draftAnn_.start = imgPt;
     draftAnn_.end = imgPt;
 
@@ -456,6 +601,7 @@ ToolEventOutcome CanvasToolController::onPointerUp(CaptureDocument& doc, uint32_
     if (draggingSelected_) {
         draggingSelected_ = false;
         activeHandle_ = HandleKind::None;
+        expandCanvasIfNeeded(doc, out);
         out.releasePointer = true;
         out.needsRepaint = true;
         return out;
@@ -506,7 +652,11 @@ ToolEventOutcome CanvasToolController::onPointerUp(CaptureDocument& doc, uint32_
             if (valid) {
                 doc.pushUndoSingleFrame(doc.activeIndex());
                 doc.activeFrame().addAnnotation(std::move(draftAnn_));
-                if (activeTool_ == ToolKind::ErasePixel) out.invalidateBitmap = true;
+                if (activeTool_ == ToolKind::ErasePixel) {
+                    out.invalidateBitmap = true;
+                } else {
+                    expandCanvasIfNeeded(doc, out);
+                }
             }
         }
         draftAnn_ = {};
@@ -532,6 +682,7 @@ ToolEventOutcome CanvasToolController::onTextChar(CaptureDocument& doc, wchar_t 
     }
     caretVisible_ = true;
     doc.activeFrame().bumpRevision();
+    expandCanvasIfNeeded(doc, out);
     out.needsRepaint = true;
     return out;
 }

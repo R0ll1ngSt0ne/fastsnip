@@ -6,6 +6,7 @@
 
 #include <windows.h>
 #include <objbase.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -258,6 +259,42 @@ void RecentCapturesService::loadCaptureAsync(
     cv_.notify_one();
 }
 
+void RecentCapturesService::deleteCaptureAsync(
+    const std::wstring& entryPath,
+    std::function<void(bool, std::wstring)> onDeleted) {
+    Request req;
+    req.kind = Request::Kind::DeleteCapture;
+    req.path = entryPath;
+    req.onDeleted = std::move(onDeleted);
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!running_ || stopping_) return;
+        requests_.push_front(std::move(req));
+    }
+    cv_.notify_one();
+}
+
+bool RecentCapturesService::recycleCaptureItem(const std::wstring& path) {
+    if (path.empty()) return false;
+    std::error_code ec;
+    fs::path p(path);
+    if (!fs::exists(p, ec)) return false;
+
+    std::wstring preferred = p.make_preferred().wstring();
+    // Double-null-terminated string required by SHFileOperationW
+    std::wstring doubleNull = preferred;
+    doubleNull.push_back(L'\0');
+    doubleNull.push_back(L'\0');
+
+    SHFILEOPSTRUCTW op{};
+    op.wFunc = FO_DELETE;
+    op.pFrom = doubleNull.c_str();
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+    const int rc = SHFileOperationW(&op);
+    return (rc == 0 && !op.fAnyOperationsAborted && !fs::exists(p, ec));
+}
+
 void RecentCapturesService::waitForIdle() {
     std::unique_lock<std::mutex> lock(mutex_);
     idleCv_.wait(lock, [this]() { return requests_.empty() && !busy_; });
@@ -355,6 +392,11 @@ void RecentCapturesService::workerLoop() {
             }
             if (req.onLoaded && !stopping_) {
                 req.onLoaded(std::move(doc), req.path);
+            }
+        } else if (req.kind == Request::Kind::DeleteCapture) {
+            const bool ok = recycleCaptureItem(req.path);
+            if (req.onDeleted && !stopping_) {
+                req.onDeleted(ok, req.path);
             }
         } else if (req.kind == Request::Kind::Refresh) {
             auto isSuperseded = [&]() {

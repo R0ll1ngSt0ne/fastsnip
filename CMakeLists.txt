@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(FASTSNIP_VERSION "1.5.1" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
+set(FASTSNIP_VERSION "1.6.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
 project(FastSnip VERSION ${FASTSNIP_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -84,6 +84,7 @@ add_executable(FastSnip WIN32
     src/ui/EditorDialogs.cpp
     src/ui/EditorChromeRenderer.cpp
     src/ui/EditorCommandController.cpp
+    src/ui/EditorDocumentHistory.cpp
     src/ui/EditorViewport.cpp
     src/ui/CanvasToolController.cpp
     src/ui/EditorToolbar.cpp
@@ -147,6 +148,7 @@ add_executable(fastsnip_tests
     src/app/AppConfig.cpp
     src/ui/EditorTheme.cpp
     src/ui/EditorDialogs.cpp
+    src/ui/EditorDocumentHistory.cpp
     src/ui/EditorToolbar.cpp
     src/ui/RecentCapturesPanel.cpp
     src/ui/SettingsWidgets.cpp
@@ -165,6 +167,7 @@ add_executable(fastsnip_tests
     tests/test_shell_thumbnail.cpp
     tests/test_exporter_and_capture.cpp
     tests/test_review_session.cpp
+    tests/test_document_history.cpp
 )
 target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine dwmapi shell32 comdlg32 advapi32 shlwapi)
 add_dependencies(fastsnip_tests FastSnipShellExt)

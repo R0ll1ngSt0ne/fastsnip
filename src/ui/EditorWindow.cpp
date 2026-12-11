@@ -111,6 +111,9 @@ void EditorWindow::hideAndReleaseMemory() {
 
     finishActiveReview(ReviewVerdict::Cancel, false);
     flushPendingEditsIfNeeded();
+    for (auto& snap : docHistory_.drainAll()) {
+        flushOrCancelSnapshot(std::move(snap));
+    }
     review_.resetForNonReviewDoc();
     doc_.clear();
     backedFilePath_.clear();
@@ -118,6 +121,103 @@ void EditorWindow::hideAndReleaseMemory() {
     tools_.resetForNewDocument();
     invalidateBitmapCache();
     filmstrip_.clearCache();
+}
+
+const ReviewSessionSnapshot* EditorWindow::activePausedReview() const noexcept {
+    return review_.isActive() ? nullptr : docHistory_.suspendedReview();
+}
+
+EditorDocumentSnapshot EditorWindow::captureCurrentSnapshot() {
+    EditorDocumentSnapshot snap;
+    snap.doc = std::move(doc_);
+    snap.backedFilePath = std::move(backedFilePath_);
+    snap.initialRevisionSig = initialRevisionSig_;
+    snap.lastManualSaveSig = lastManualSaveSig_;
+    snap.showRecentsPanel = showRecentsPanel_;
+    snap.review = review_.captureSnapshot();
+    doc_.clear();
+    backedFilePath_.clear();
+    return snap;
+}
+
+void EditorWindow::flushOrCancelSnapshot(EditorDocumentSnapshot snap) {
+    if (snap.hasReview()) {
+        if (onReviewSubmit_) {
+            onReviewSubmit_(
+                snap.review->session,
+                ReviewVerdict::Cancel,
+                snap.review->summaryComment,
+                snap.doc,
+                snap.review->tileFlags);
+        }
+        return;
+    }
+    if (onClosingWithEdits_ && !snap.doc.empty()) {
+        const uint64_t curSig = EditorCommandController::computeRevisionSignature(snap.doc);
+        if (snap.hasUnsavedNonReviewEdits(curSig)) {
+            onClosingWithEdits_(std::move(snap.doc), snap.backedFilePath);
+        }
+    }
+}
+
+void EditorWindow::restoreDocumentSnapshot(EditorDocumentSnapshot snap, const std::wstring& toastMsg) {
+    if (snap.doc.empty()) return;
+    doc_ = std::move(snap.doc);
+    backedFilePath_ = std::move(snap.backedFilePath);
+    initialRevisionSig_ = snap.initialRevisionSig;
+    lastManualSaveSig_ = snap.lastManualSaveSig;
+    showRecentsPanel_ = snap.showRecentsPanel;
+    if (snap.review.has_value()) {
+        review_.restoreSnapshot(*snap.review);
+    } else {
+        review_.resetForNonReviewDoc();
+    }
+
+    tools_.resetForNewDocument();
+    isPlaying_ = false;
+    onionSkin_ = false;
+    invalidateBitmapCache();
+    filmstrip_.clearCache();
+    updatePlaybackTimer();
+
+    const auto& img = doc_.activeFrame().image();
+    viewport_.zoomToFit(canvasViewport(), img.width, img.height);
+    updateWindowTitle();
+    if (!toastMsg.empty()) showToast(toastMsg);
+    render();
+}
+
+bool EditorWindow::tryUndoDocumentSwap() {
+    if (!docHistory_.canUndoSwap()) return false;
+    applyOutcome(tools_.commitTextEdit(doc_));
+    auto restored = docHistory_.undoSwap(captureCurrentSnapshot());
+    if (!restored) return false;
+    const std::wstring msg = restored->hasReview()
+        ? L"Restored paused Review session (Ctrl+Y to switch back)"
+        : L"Restored previous document (Ctrl+Y to switch back)";
+    restoreDocumentSnapshot(std::move(*restored), msg);
+    return true;
+}
+
+bool EditorWindow::tryRedoDocumentSwap() {
+    if (!docHistory_.canRedoSwap()) return false;
+    applyOutcome(tools_.commitTextEdit(doc_));
+    auto restored = docHistory_.redoSwap(captureCurrentSnapshot());
+    if (!restored) return false;
+    const std::wstring msg = restored->hasReview()
+        ? L"Switched forward to Review session (Ctrl+Z to go back)"
+        : L"Switched forward to next document (Ctrl+Z to go back)";
+    restoreDocumentSnapshot(std::move(*restored), msg);
+    return true;
+}
+
+bool EditorWindow::tryResumePausedReview() {
+    if (review_.isActive() || !docHistory_.hasSuspendedReview()) return false;
+    applyOutcome(tools_.commitTextEdit(doc_));
+    auto restored = docHistory_.resumeSuspendedReview(captureCurrentSnapshot());
+    if (!restored) return false;
+    restoreDocumentSnapshot(std::move(*restored), L"Resumed Review session (Ctrl+Y to switch back to snip)");
+    return true;
 }
 
 void EditorWindow::openBrowserOnly() {
@@ -163,7 +263,7 @@ void EditorWindow::presentDocumentWindow(bool allowResizeIfVisible, const std::w
 
     const auto& img = doc_.activeFrame().image();
     const int extraW = static_cast<int>(showRecentsPanel_ ? RecentCapturesPanel::kWidth : 0.0f) + 110;
-    const int extraH = static_cast<int>(EditorToolbar::kTotalH + review_.bannerHeight() + kStatusBarH + (doc_.frameCount() > 1 ? FilmstripBar::kHeight : 0.0f) + 90.0f);
+    const int extraH = static_cast<int>(EditorToolbar::kTotalH + review_.bannerHeight(activePausedReview()) + kStatusBarH + (doc_.frameCount() > 1 ? FilmstripBar::kHeight : 0.0f) + 90.0f);
     const int desiredW = std::clamp(img.width + extraW, review_.isActive() ? 1120 : 1020, workW - 44);
     const int desiredH = std::clamp(img.height + extraH, review_.isActive() ? 680 : 620, workH - 44);
     if (!IsZoomed(hwnd_) && (allowResizeIfVisible || !IsWindowVisible(hwnd_))) {
@@ -191,8 +291,13 @@ void EditorWindow::openDocument(CaptureDocument doc, bool autoCopiedToast, std::
     if (!hwnd_ || doc.empty()) return;
 
     applyOutcome(tools_.commitTextEdit(doc_));
-    finishActiveReview(ReviewVerdict::Cancel, false);
-    flushPendingEditsIfNeeded();
+    if (!doc_.empty()) {
+        // Preserve outgoing document (AND any active Visual Review session!) in reversible history
+        // so taking a PrintScreen snip or clicking a recent capture NEVER loses a review!
+        for (auto& evicted : docHistory_.pushPrevious(captureCurrentSnapshot())) {
+            flushOrCancelSnapshot(std::move(evicted));
+        }
+    }
     review_.resetForNonReviewDoc();
 
     doc_ = std::move(doc);
@@ -204,6 +309,10 @@ void EditorWindow::openDocument(CaptureDocument doc, bool autoCopiedToast, std::
             ? (L"Captured " + std::to_wstring(doc_.frameCount()) + L" frames — Frame #1 copied to clipboard!")
             : L"Copied to clipboard (PNG + DIB)";
     }
+    if (docHistory_.hasSuspendedReview()) {
+        if (!toast.empty()) toast += L"  •  ";
+        toast += L"Review paused (Ctrl+Z or Esc to resume)";
+    }
     presentDocumentWindow(false, toast);
 
     // Kick off non-blocking async scan of recent captures AFTER the editor is already visible and interactive!
@@ -214,8 +323,16 @@ void EditorWindow::openReviewSession(CaptureDocument doc, ReviewSessionConfig cf
     if (!hwnd_ || doc.empty()) return;
 
     applyOutcome(tools_.commitTextEdit(doc_));
-    finishActiveReview(ReviewVerdict::Cancel, false);
-    flushPendingEditsIfNeeded();
+    if (review_.isActive()) {
+        finishActiveReview(ReviewVerdict::Cancel, false);
+    } else if (auto oldRev = docHistory_.takeSuspendedReview()) {
+        flushOrCancelSnapshot(std::move(*oldRev));
+    }
+    if (!doc_.empty()) {
+        for (auto& evicted : docHistory_.pushPrevious(captureCurrentSnapshot())) {
+            flushOrCancelSnapshot(std::move(evicted));
+        }
+    }
 
     showRecentsPanel_ = false;
     doc_ = std::move(doc);
@@ -305,12 +422,23 @@ void EditorWindow::handleReviewBannerAction(const ReviewBannerAction& action) {
         case ReviewBannerActionKind::Cancel:
             finishActiveReview(ReviewVerdict::Cancel, true);
             return;
+        case ReviewBannerActionKind::ResumePausedReview:
+            tryResumePausedReview();
+            return;
+        case ReviewBannerActionKind::CancelPausedReview:
+            if (auto rev = docHistory_.takeSuspendedReview()) {
+                flushOrCancelSnapshot(std::move(*rev));
+                showToast(L"Cancelled paused review");
+                render();
+            }
+            return;
         default:
             return;
     }
 }
 
 void EditorWindow::clearBackedFileIfMatches(const std::wstring& deletedPath) {
+    docHistory_.clearBackedFileIfMatches(deletedPath);
     if (backedFilePath_.empty() || deletedPath.empty()) return;
     if (_wcsicmp(backedFilePath_.c_str(), deletedPath.c_str()) == 0) {
         backedFilePath_.clear();
@@ -390,18 +518,18 @@ void EditorWindow::ensureCachedBitmaps() {
 
 D2D1_RECT_F EditorWindow::reviewBannerRect() const noexcept {
     const float top = EditorToolbar::kTotalH;
-    return D2D1::RectF(0.0f, top, static_cast<float>(clientW_), top + review_.bannerHeight());
+    return D2D1::RectF(0.0f, top, static_cast<float>(clientW_), top + review_.bannerHeight(activePausedReview()));
 }
 
 D2D1_RECT_F EditorWindow::recentsPanelRect() const noexcept {
-    const float top = EditorToolbar::kTotalH + review_.bannerHeight();
+    const float top = EditorToolbar::kTotalH + review_.bannerHeight(activePausedReview());
     const float bottom = static_cast<float>(clientH_) - kStatusBarH;
     return D2D1::RectF(0.0f, top, showRecentsPanel_ ? RecentCapturesPanel::kWidth : 0.0f, std::max(top + 20.0f, bottom));
 }
 
 D2D1_RECT_F EditorWindow::canvasViewport() const noexcept {
     const float left = showRecentsPanel_ ? RecentCapturesPanel::kWidth : 0.0f;
-    const float top = EditorToolbar::kTotalH + review_.bannerHeight();
+    const float top = EditorToolbar::kTotalH + review_.bannerHeight(activePausedReview());
     const float bottom = static_cast<float>(clientH_) - kStatusBarH - (doc_.frameCount() > 1 ? FilmstripBar::kHeight : 0.0f);
     return D2D1::RectF(left, top, std::max(left + 20.0f, static_cast<float>(clientW_)), std::max(top + 20.0f, bottom));
 }
@@ -445,8 +573,8 @@ ToolbarState EditorWindow::buildToolbarState() const noexcept {
     s.eraserMode = tools_.eraserMode();
     s.applyAllFrames = tools_.applyAllFrames();
     if (!doc_.empty()) s.tearBorder = doc_.activeFrame().tearBorder();
-    s.canUndo = doc_.canUndo();
-    s.canRedo = doc_.canRedo();
+    s.canUndo = doc_.canUndo() || docHistory_.canUndoSwap();
+    s.canRedo = doc_.canRedo() || docHistory_.canRedoSwap();
     s.isMultiFrame = doc_.frameCount() > 1;
     s.hasPendingCrop = tools_.hasCropBox() && !tools_.pendingCrop().isEmpty();
     s.recentsOpen = showRecentsPanel_;
@@ -617,10 +745,11 @@ void EditorWindow::render() {
         recentsPanel_.render(rt_.Get(), recentsPanelRect());
     }
     toolbar_.render(rt_.Get(), tbState);
-    if (review_.isActive()) {
+    const ReviewSessionSnapshot* pausedRev = activePausedReview();
+    if (review_.isActive() || pausedRev != nullptr) {
         const auto br = reviewBannerRect();
-        review_.layoutBanner(br, doc_.frameCount());
-        review_.renderBanner(rt_.Get(), br, doc_.frameCount());
+        review_.layoutBanner(br, doc_.frameCount(), pausedRev);
+        review_.renderBanner(rt_.Get(), br, doc_.frameCount(), pausedRev);
     }
     if (doc_.frameCount() > 1) filmstrip_.render(rt_.Get(), doc_, filmstripRect(), isPlaying_, onionSkin_);
     const EditorChromeState chromeState = buildChromeState();
@@ -910,7 +1039,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
                 return 0;
             }
-            if (review_.isActive() && my <= reviewBannerRect().bottom) {
+            if ((review_.isActive() || activePausedReview() != nullptr) && my <= reviewBannerRect().bottom) {
                 if (auto act = review_.onBannerMouseDown(mx, my)) {
                     handleReviewBannerAction(*act);
                 }
@@ -1002,7 +1131,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 return 0;
             }
 
-            const bool revBannerChanged = review_.isActive() && review_.onBannerMouseMove(mx, my);
+            const bool revBannerChanged = (review_.isActive() || activePausedReview() != nullptr) && review_.onBannerMouseMove(mx, my);
             const bool recChanged = showRecentsPanel_ && recentsPanel_.onMouseMove(mx, my, recentsPanelRect());
             const auto vp = canvasViewport();
             cursorInCanvas_ = (!doc_.empty() && mx >= vp.left && mx <= vp.right && my >= vp.top && my <= vp.bottom);

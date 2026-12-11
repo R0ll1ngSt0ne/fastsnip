@@ -17,13 +17,18 @@ public:
     static std::optional<std::wstring> pickOutputFolder(HWND owner, const wchar_t* title);
     static std::optional<ColorRGBA> pickCustomColor(HWND owner, ColorRGBA initial);
 
-    // Lightweight native modal note prompt with optional clickable preset tag chips (zero external deps).
+    // Lightweight native modal multiline note prompt with optional clickable preset tag chips (zero external deps).
+    // Supports Enter for newlines, Ctrl+Enter to save, Ctrl+A to select all, Esc to cancel, and window resizing.
     static std::optional<std::wstring> promptReviewNote(
         HWND owner,
         const std::wstring& title,
         const std::wstring& prompt,
         const std::wstring& initialText,
         const std::vector<std::wstring>& presetTags = {});
+
+    // Pure line-ending helpers between LF (\n) domain strings and Win32 EDIT CRLF (\r\n).
+    static std::wstring toEditCrLf(const std::wstring& lfText);
+    static std::wstring toDomainLf(const std::wstring& editText);
 };
 
 } // namespace fastsnip

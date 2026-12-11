@@ -451,47 +451,53 @@ void RecentCapturesService::workerLoop() {
                     entries.push_back(std::move(item));
                 }
 
-                // Publish cached items immediately so UI displays in milliseconds!
-                if (req.onUpdated && !isSuperseded()) {
-                    req.onUpdated(entries, !misses.empty());
-                }
+                // Pass 1: Publish immediately if all thumbnails hit local cache, or publish skeleton while loading misses
+                if (misses.empty()) {
+                    if (req.onUpdated && !isSuperseded()) {
+                        req.onUpdated(entries, false);
+                    }
+                } else {
+                    if (req.onUpdated && !isSuperseded()) {
+                        req.onUpdated(entries, true);
+                    }
 
-                // Pass 2: Decode only cache misses lazily in the background and save to local SSD cache
-                bool wroteAny = false;
-                for (size_t idx : misses) {
-                    if (isSuperseded()) break;
-                    const auto& c = candidates[idx];
-                    bool gotThumb = false;
-                    if (!c.isDir && lowerExt(c.path) == L".fsnip") {
-                        int frameCnt = 0;
-                        if (LayeredDocumentIO::readEmbeddedThumbnail(c.path.wstring(), entries[idx].thumbnail, &frameCnt)) {
-                            gotThumb = true;
-                            if (frameCnt > 1 && entries[idx].badge == L"LAYER") {
-                                entries[idx].badge = std::to_wstring(frameCnt) + L"f";
+                    // Pass 2: Decode only cache misses lazily in the background and save to local SSD cache
+                    bool wroteAny = false;
+                    for (size_t idx : misses) {
+                        if (isSuperseded()) break;
+                        const auto& c = candidates[idx];
+                        bool gotThumb = false;
+                        if (!c.isDir && lowerExt(c.path) == L".fsnip") {
+                            int frameCnt = 0;
+                            if (LayeredDocumentIO::readEmbeddedThumbnail(c.path.wstring(), entries[idx].thumbnail, &frameCnt)) {
+                                gotThumb = true;
+                                if (frameCnt > 1 && entries[idx].badge == L"LAYER") {
+                                    entries[idx].badge = std::to_wstring(frameCnt) + L"f";
+                                }
+                            }
+                        } else {
+                            const fs::path repImg = resolveRepresentativeImage(c.path, c.isDir);
+                            std::vector<FrameBuffer> decoded;
+                            if (decodeImageToFrames(wic, repImg, decoded, kMaxThumbW, kMaxThumbH, true) && !decoded.empty()) {
+                                entries[idx].thumbnail = std::move(decoded[0]);
+                                gotThumb = true;
                             }
                         }
-                    } else {
-                        const fs::path repImg = resolveRepresentativeImage(c.path, c.isDir);
-                        std::vector<FrameBuffer> decoded;
-                        if (decodeImageToFrames(wic, repImg, decoded, kMaxThumbW, kMaxThumbH, true) && !decoded.empty()) {
-                            entries[idx].thumbnail = std::move(decoded[0]);
-                            gotThumb = true;
+                        if (gotThumb) {
+                            const uint64_t key = computeCacheHash(entries[idx].path, c.sizeBytes, c.mtimeTicks);
+                            writeThumbToLocalCache(cacheDir_ + L"\\" + std::to_wstring(key) + L".bgra", entries[idx].thumbnail);
+                            wroteAny = true;
+                            if (req.onUpdated && !isSuperseded()) {
+                                req.onUpdated(entries, true);
+                            }
                         }
                     }
-                    if (gotThumb) {
-                        const uint64_t key = computeCacheHash(entries[idx].path, c.sizeBytes, c.mtimeTicks);
-                        writeThumbToLocalCache(cacheDir_ + L"\\" + std::to_wstring(key) + L".bgra", entries[idx].thumbnail);
-                        wroteAny = true;
-                        if (req.onUpdated && !isSuperseded()) {
-                            req.onUpdated(entries, true);
-                        }
+                    if (wroteAny) {
+                        pruneLocalCache(cacheDir_, 120);
                     }
-                }
-                if (wroteAny) {
-                    pruneLocalCache(cacheDir_, 120);
-                }
-                if (req.onUpdated && !isSuperseded()) {
-                    req.onUpdated(entries, false);
+                    if (req.onUpdated && !isSuperseded()) {
+                        req.onUpdated(entries, false);
+                    }
                 }
             }
         }

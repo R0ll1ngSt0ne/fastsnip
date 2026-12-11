@@ -83,7 +83,7 @@ bool FrameDocument::eraseAnnotationsAt(Vec2 pt, float radius) {
 
 namespace {
 
-std::vector<Vec2> densifyPolyline(const std::vector<Vec2>& pts, float maxStep) {
+std::vector<Vec2> densifyLinearPolyline(const std::vector<Vec2>& pts, float maxStep) {
     std::vector<Vec2> out;
     if (pts.empty()) return out;
     out.push_back(pts[0]);
@@ -99,6 +99,63 @@ std::vector<Vec2> densifyPolyline(const std::vector<Vec2>& pts, float maxStep) {
         }
     }
     return out;
+}
+
+// Samples the exact midpoint quadratic Bezier spline rendered by AnnotationPainter::draw
+// for Pen and Highlighter strokes so erasing never flattens smooth curves into straight chords.
+std::vector<Vec2> densifyQuadraticSpline(const std::vector<Vec2>& pts, float maxStep) {
+    if (pts.size() <= 2) return densifyLinearPolyline(pts, maxStep);
+    std::vector<Vec2> out;
+    out.reserve(pts.size() * 4);
+    const float step = std::max(1.5f, maxStep);
+
+    Vec2 cur = pts[0];
+    out.push_back(cur);
+
+    for (size_t i = 1; i + 1 < pts.size(); ++i) {
+        const Vec2 ctrl = pts[i];
+        const Vec2 next{(pts[i].x + pts[i + 1].x) * 0.5f, (pts[i].y + pts[i + 1].y) * 0.5f};
+        const float approxLen = (ctrl - cur).length() + (next - ctrl).length();
+        const int segs = std::max(1, static_cast<int>(std::ceil(approxLen / step)));
+        for (int s = 1; s <= segs; ++s) {
+            const float t = static_cast<float>(s) / static_cast<float>(segs);
+            const float u = 1.0f - t;
+            out.push_back({
+                u * u * cur.x + 2.0f * u * t * ctrl.x + t * t * next.x,
+                u * u * cur.y + 2.0f * u * t * ctrl.y + t * t * next.y,
+            });
+        }
+        cur = next;
+    }
+
+    const Vec2 last = pts.back();
+    const float tailLen = (last - cur).length();
+    const int tailSegs = std::max(1, static_cast<int>(std::ceil(tailLen / step)));
+    for (int s = 1; s <= tailSegs; ++s) {
+        const float t = static_cast<float>(s) / static_cast<float>(tailSegs);
+        out.push_back({cur.x + (last.x - cur.x) * t, cur.y + (last.y - cur.y) * t});
+    }
+    return out;
+}
+
+Vec2 intersectSegmentCircle(Vec2 insidePt, Vec2 outsidePt, Vec2 center, float radius) noexcept {
+    // Returns point on [insidePt..outsidePt] lying right on the circle boundary for crisp cut edges.
+    const Vec2 d = outsidePt - insidePt;
+    const Vec2 f = insidePt - center;
+    const float a = d.lengthSq();
+    if (a < 1e-6f) return outsidePt;
+    const float b = 2.0f * (f.x * d.x + f.y * d.y);
+    const float c = f.lengthSq() - radius * radius;
+    const float disc = b * b - 4.0f * a * c;
+    if (disc < 0.0f) return outsidePt;
+    const float sqrtDisc = std::sqrt(disc);
+    const float t1 = (-b + sqrtDisc) / (2.0f * a);
+    const float t2 = (-b - sqrtDisc) / (2.0f * a);
+    float t = -1.0f;
+    if (t1 >= 0.0f && t1 <= 1.0f) t = t1;
+    else if (t2 >= 0.0f && t2 <= 1.0f) t = t2;
+    if (t < 0.0f) return outsidePt;
+    return insidePt + d * t;
 }
 
 std::vector<Vec2> convertOutlineShapeToPolyline(const Annotation& ann) {
@@ -125,23 +182,32 @@ std::vector<Vec2> convertOutlineShapeToPolyline(const Annotation& ann) {
     return pts;
 }
 
-std::vector<std::vector<Vec2>> splitPolylineOutsideCircle(const std::vector<Vec2>& rawPts, Vec2 center, float radius) {
-    const float maxStep = std::clamp(radius * 0.28f, 1.5f, 4.0f);
-    const auto dense = densifyPolyline(rawPts, maxStep);
+std::vector<std::vector<Vec2>> splitPolylineOutsideCircle(const std::vector<Vec2>& rawPts, Vec2 center, float radius, bool isQuadraticSpline) {
+    const float maxStep = std::clamp(radius * 0.22f, 1.5f, 3.0f);
+    const auto dense = isQuadraticSpline ? densifyQuadraticSpline(rawPts, maxStep) : densifyLinearPolyline(rawPts, maxStep);
     const float rSq = radius * radius;
 
     std::vector<std::vector<Vec2>> pieces;
     std::vector<Vec2> current;
-    for (const auto& pt : dense) {
-        const float dSq = (pt - center).lengthSq();
-        if (dSq > rSq) {
+    bool prevInside = false;
+    for (size_t i = 0; i < dense.size(); ++i) {
+        const Vec2& pt = dense[i];
+        const bool inside = (pt - center).lengthSq() <= rSq;
+        if (!inside) {
+            if (i > 0 && prevInside && current.empty()) {
+                current.push_back(intersectSegmentCircle(dense[i - 1], pt, center, radius));
+            }
             current.push_back(pt);
         } else {
+            if (i > 0 && !prevInside && !current.empty()) {
+                current.push_back(intersectSegmentCircle(pt, dense[i - 1], center, radius));
+            }
             if (current.size() >= 2) {
                 pieces.push_back(std::move(current));
             }
             current.clear();
         }
+        prevInside = inside;
     }
     if (current.size() >= 2) {
         pieces.push_back(std::move(current));
@@ -191,11 +257,13 @@ bool FrameDocument::eraseDrawingSegment(Vec2 prevPt, Vec2 currPt, float radius, 
 
         std::vector<Vec2> polyPts;
         bool splittable = false;
+        bool useQuadraticSpline = false;
         AnnotationKind targetKind = ann.kind;
 
         if (ann.kind == AnnotationKind::Pen || ann.kind == AnnotationKind::Highlighter) {
             polyPts = ann.points;
             splittable = true;
+            useQuadraticSpline = true;
         } else if (ann.kind == AnnotationKind::Line ||
                    ((ann.kind == AnnotationKind::Rect || ann.kind == AnnotationKind::Ellipse) && !ann.filled)) {
             if (hitsSweptSegment(ann)) {
@@ -206,15 +274,17 @@ bool FrameDocument::eraseDrawingSegment(Vec2 prevPt, Vec2 currPt, float radius, 
         }
 
         if (splittable) {
+            // For Pen/Highlighter splines, evaluate the actual rendered quadratic curve once before hit-test & split
+            const std::vector<Vec2> curvePts = useQuadraticSpline ? densifyQuadraticSpline(polyPts, 2.0f) : polyPts;
             bool hitsCircle = false;
-            if (polyPts.size() == 1) {
-                hitsCircle = distancePointToSegment(polyPts[0], prevPt, currPt) <= r;
+            if (curvePts.size() == 1) {
+                hitsCircle = distancePointToSegment(curvePts[0], prevPt, currPt) <= r;
             } else {
                 for (int s = 0; s <= sweepSteps && !hitsCircle; ++s) {
                     const float t = (sweepSteps == 0) ? 1.0f : static_cast<float>(s) / static_cast<float>(sweepSteps);
                     const Vec2 c{prevPt.x + (currPt.x - prevPt.x) * t, prevPt.y + (currPt.y - prevPt.y) * t};
-                    for (size_t i = 1; i < polyPts.size(); ++i) {
-                        if (distancePointToSegment(c, polyPts[i - 1], polyPts[i]) <= r) {
+                    for (size_t i = 1; i < curvePts.size(); ++i) {
+                        if (distancePointToSegment(c, curvePts[i - 1], curvePts[i]) <= r) {
                             hitsCircle = true;
                             break;
                         }
@@ -228,14 +298,14 @@ bool FrameDocument::eraseDrawingSegment(Vec2 prevPt, Vec2 currPt, float radius, 
             }
 
             modified = true;
-            // Carve smoothly along the swept segment so fast drags leave no gaps
-            std::vector<std::vector<Vec2>> surviving = {std::move(polyPts)};
+            // Carve smoothly along the swept segment using the already-sampled Bezier curve so smoothing is 100% preserved
+            std::vector<std::vector<Vec2>> surviving = {std::move(curvePts)};
             for (int s = 0; s <= sweepSteps; ++s) {
                 const float t = (sweepSteps == 0) ? 1.0f : static_cast<float>(s) / static_cast<float>(sweepSteps);
                 const Vec2 c{prevPt.x + (currPt.x - prevPt.x) * t, prevPt.y + (currPt.y - prevPt.y) * t};
                 std::vector<std::vector<Vec2>> nextSurviving;
                 for (const auto& piece : surviving) {
-                    auto split = splitPolylineOutsideCircle(piece, c, r);
+                    auto split = splitPolylineOutsideCircle(piece, c, r, false);
                     for (auto& sp : split) nextSurviving.push_back(std::move(sp));
                 }
                 surviving = std::move(nextSurviving);

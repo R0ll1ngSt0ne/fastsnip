@@ -27,6 +27,7 @@ add_library(fastsnip_core STATIC
     src/model/TearEffect.cpp
     src/model/FrameDocument.cpp
     src/model/CaptureDocument.cpp
+    src/review/ReviewSession.cpp
 )
 target_include_directories(fastsnip_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
@@ -43,6 +44,7 @@ add_library(fastsnip_engine STATIC
     src/storage/AutoSaveCleaner.cpp
     src/storage/AutoSaveQueue.cpp
     src/storage/RecentCapturesService.cpp
+    src/review/ReviewBridge.cpp
 )
 target_include_directories(fastsnip_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(fastsnip_engine PUBLIC
@@ -55,6 +57,7 @@ target_link_libraries(fastsnip_engine PUBLIC
     gdi32
     user32
     ole32
+    winhttp
 )
 
 # Configure Windows version info & application icon resource
@@ -88,6 +91,7 @@ add_executable(FastSnip WIN32
     src/ui/SettingsWidgets.cpp
     src/ui/SettingsPageRenderer.cpp
     src/ui/SettingsWindow.cpp
+    src/ui/ReviewOverlayController.cpp
     src/ui/EditorWindow.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/FastSnip.rc
     src/FastSnip.manifest
@@ -133,6 +137,7 @@ add_executable(fastsnip_tests
     tests/test_layered_and_recents.cpp
     tests/test_settings_ui.cpp
     tests/test_exporter_and_capture.cpp
+    tests/test_review_session.cpp
 )
 target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine dwmapi shell32 comdlg32 advapi32 shlwapi)
 add_test(NAME FastSnipUnitTests COMMAND fastsnip_tests)

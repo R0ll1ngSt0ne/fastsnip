@@ -1,4 +1,5 @@
 #include "app/AppController.h"
+#include "review/ReviewSession.h"
 
 #include <windows.h>
 #include <objbase.h>
@@ -9,33 +10,65 @@
 
 namespace {
 
-void parseCommandLine(bool& outCapture, std::wstring& outFilePath) {
+struct ParsedLaunchArgs {
+    bool immediateCapture = false;
+    std::wstring filePath;
+    std::wstring urlTarget;
+    std::wstring reviewManifest;
+};
+
+ParsedLaunchArgs parseCommandLine() {
+    ParsedLaunchArgs out;
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (!argv) return;
+    if (!argv) return out;
     for (int i = 1; i < argc; ++i) {
         const std::wstring arg(argv[i]);
         if (arg == L"--capture") {
-            outCapture = true;
+            out.immediateCapture = true;
+        } else if ((arg == L"--review" || arg == L"--review-manifest") && i + 1 < argc) {
+            out.reviewManifest = argv[++i];
+        } else if (arg == L"--url" && i + 1 < argc) {
+            out.urlTarget = argv[++i];
         } else if (!arg.empty() && arg[0] != L'-') {
-            std::error_code ec;
-            if (std::filesystem::exists(arg, ec)) {
-                outFilePath = arg;
+            if (fastsnip::isHttpUrl(arg) || fastsnip::isFileUrl(arg)) {
+                out.urlTarget = arg;
+            } else {
+                std::error_code ec;
+                if (std::filesystem::exists(arg, ec)) {
+                    out.filePath = arg;
+                }
             }
         }
     }
     LocalFree(argv);
+    return out;
 }
 
-void forwardFileToRunningInstance(const std::wstring& filePath) {
-    if (filePath.empty()) return;
+bool sendCopyDataToRunningInstance(ULONG_PTR code, const std::wstring& payload) {
+    if (payload.empty()) return true;
     HWND host = FindWindowW(fastsnip::kFastSnipMsgClassName, fastsnip::kFastSnipMsgWindowTitle);
-    if (!host) return;
+    if (!host) return false;
     COPYDATASTRUCT cds{};
-    cds.dwData = fastsnip::kFastSnipCopyDataOpenFile;
-    cds.cbData = static_cast<DWORD>((filePath.size() + 1) * sizeof(wchar_t));
-    cds.lpData = const_cast<wchar_t*>(filePath.c_str());
-    SendMessageTimeoutW(host, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds), SMTO_ABORTIFHUNG, 3000, nullptr);
+    cds.dwData = code;
+    cds.cbData = static_cast<DWORD>((payload.size() + 1) * sizeof(wchar_t));
+    cds.lpData = const_cast<wchar_t*>(payload.c_str());
+    DWORD_PTR result = 0;
+    const LRESULT sent = SendMessageTimeoutW(host, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds), SMTO_ABORTIFHUNG, 5000, &result);
+    return sent != 0 && result != 0;
+}
+
+bool forwardArgsToRunningInstance(const ParsedLaunchArgs& args) {
+    if (!args.reviewManifest.empty()) {
+        return sendCopyDataToRunningInstance(fastsnip::kFastSnipCopyDataOpenReview, args.reviewManifest);
+    }
+    if (!args.urlTarget.empty()) {
+        return sendCopyDataToRunningInstance(fastsnip::kFastSnipCopyDataOpenUrl, args.urlTarget);
+    }
+    if (!args.filePath.empty()) {
+        return sendCopyDataToRunningInstance(fastsnip::kFastSnipCopyDataOpenFile, args.filePath);
+    }
+    return true;
 }
 
 } // namespace
@@ -43,16 +76,14 @@ void forwardFileToRunningInstance(const std::wstring& filePath) {
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
-    bool immediateCapture = false;
-    std::wstring fileToOpen;
-    parseCommandLine(immediateCapture, fileToOpen);
+    const ParsedLaunchArgs args = parseCommandLine();
 
-    // Single-instance guard: if FastSnip is already resident in tray, forward any double-clicked .fsnip file via WM_COPYDATA!
+    // Single-instance guard: if FastSnip is already resident in tray, forward files/URLs/review sessions instantaneously via WM_COPYDATA!
     HANDLE hMutex = CreateMutexW(nullptr, TRUE, L"Local\\FastSnipSingleInstanceMutex");
     if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
-        forwardFileToRunningInstance(fileToOpen);
+        const bool accepted = forwardArgsToRunningInstance(args);
         CloseHandle(hMutex);
-        return 0;
+        return accepted ? 0 : 2;
     }
 
     const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -61,7 +92,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     int exitCode = 0;
     {
         fastsnip::AppController app(hInstance);
-        if (app.initialize(immediateCapture, fileToOpen)) {
+        if (app.initialize(args.immediateCapture, args.filePath, args.urlTarget, args.reviewManifest)) {
             exitCode = app.runMessageLoop();
         }
         app.shutdown();

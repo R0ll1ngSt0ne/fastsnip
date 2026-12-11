@@ -1,4 +1,5 @@
 #include "ui/EditorWindow.h"
+#include "ui/EditorDialogs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -29,7 +30,8 @@ EditorWindow::EditorWindow(HINSTANCE hInstance, D2DContext& d2d)
       commands_(d2d),
       toolbar_(d2d),
       filmstrip_(d2d),
-      recentsPanel_(d2d) {}
+      recentsPanel_(d2d),
+      review_(d2d) {}
 
 EditorWindow::~EditorWindow() {
     destroy();
@@ -107,7 +109,9 @@ void EditorWindow::hideAndReleaseMemory() {
     KillTimer(hwnd_, kTimerBrushBadge);
     ShowWindow(hwnd_, SW_HIDE);
 
+    finishActiveReview(ReviewVerdict::Cancel, false);
     flushPendingEditsIfNeeded();
+    review_.resetForNonReviewDoc();
     doc_.clear();
     backedFilePath_.clear();
     viewport_.resetTransient();
@@ -139,14 +143,7 @@ void EditorWindow::openBrowserOnly() {
     if (onRequestRecentsRefresh_) onRequestRecentsRefresh_();
 }
 
-void EditorWindow::openDocument(CaptureDocument doc, bool autoCopiedToast, std::wstring backedPath) {
-    if (!hwnd_ || doc.empty()) return;
-
-    applyOutcome(tools_.commitTextEdit(doc_));
-    flushPendingEditsIfNeeded();
-
-    doc_ = std::move(doc);
-    backedFilePath_ = std::move(backedPath);
+void EditorWindow::presentDocumentWindow(bool allowResizeIfVisible, const std::wstring& toastMsg) {
     initialRevisionSig_ = EditorCommandController::computeRevisionSignature(doc_);
     lastManualSaveSig_ = initialRevisionSig_;
     tools_.resetForNewDocument();
@@ -165,11 +162,11 @@ void EditorWindow::openDocument(CaptureDocument doc, bool autoCopiedToast, std::
     const int workH = mi.rcWork.bottom - mi.rcWork.top;
 
     const auto& img = doc_.activeFrame().image();
-    const int extraW = static_cast<int>(showRecentsPanel_ ? RecentCapturesPanel::kWidth : 0.0f) + 120;
-    const int extraH = static_cast<int>(EditorToolbar::kTotalH + kStatusBarH + (doc_.frameCount() > 1 ? FilmstripBar::kHeight : 0.0f) + 96.0f);
-    const int desiredW = std::clamp(img.width + extraW, 1020, workW - 60);
-    const int desiredH = std::clamp(img.height + extraH, 620, workH - 60);
-    if (!IsZoomed(hwnd_) && !IsWindowVisible(hwnd_)) {
+    const int extraW = static_cast<int>(showRecentsPanel_ ? RecentCapturesPanel::kWidth : 0.0f) + 110;
+    const int extraH = static_cast<int>(EditorToolbar::kTotalH + review_.bannerHeight() + kStatusBarH + (doc_.frameCount() > 1 ? FilmstripBar::kHeight : 0.0f) + 90.0f);
+    const int desiredW = std::clamp(img.width + extraW, review_.isActive() ? 1120 : 1020, workW - 44);
+    const int desiredH = std::clamp(img.height + extraH, review_.isActive() ? 680 : 620, workH - 44);
+    if (!IsZoomed(hwnd_) && (allowResizeIfVisible || !IsWindowVisible(hwnd_))) {
         SetWindowPos(hwnd_, nullptr, mi.rcWork.left + (workW - desiredW) / 2, mi.rcWork.top + (workH - desiredH) / 2, desiredW, desiredH, SWP_NOZORDER);
     }
 
@@ -182,19 +179,135 @@ void EditorWindow::openDocument(CaptureDocument doc, bool autoCopiedToast, std::
 
     viewport_.zoomToFit(canvasViewport(), img.width, img.height);
     updateWindowTitle();
-    if (autoCopiedToast) {
-        showToast(doc_.frameCount() > 1
-                      ? (L"Captured " + std::to_wstring(doc_.frameCount()) + L" frames — Frame #1 copied to clipboard!")
-                      : L"Copied to clipboard (PNG + DIB)");
-    }
+    if (!toastMsg.empty()) showToast(toastMsg);
 
     ShowWindow(hwnd_, IsIconic(hwnd_) ? SW_RESTORE : SW_SHOW);
     SetForegroundWindow(hwnd_);
     SetFocus(hwnd_);
     render();
+}
+
+void EditorWindow::openDocument(CaptureDocument doc, bool autoCopiedToast, std::wstring backedPath) {
+    if (!hwnd_ || doc.empty()) return;
+
+    applyOutcome(tools_.commitTextEdit(doc_));
+    finishActiveReview(ReviewVerdict::Cancel, false);
+    flushPendingEditsIfNeeded();
+    review_.resetForNonReviewDoc();
+
+    doc_ = std::move(doc);
+    backedFilePath_ = std::move(backedPath);
+
+    std::wstring toast;
+    if (autoCopiedToast) {
+        toast = doc_.frameCount() > 1
+            ? (L"Captured " + std::to_wstring(doc_.frameCount()) + L" frames — Frame #1 copied to clipboard!")
+            : L"Copied to clipboard (PNG + DIB)";
+    }
+    presentDocumentWindow(false, toast);
 
     // Kick off non-blocking async scan of recent captures AFTER the editor is already visible and interactive!
     if (onRequestRecentsRefresh_) onRequestRecentsRefresh_();
+}
+
+void EditorWindow::openReviewSession(CaptureDocument doc, ReviewSessionConfig cfg) {
+    if (!hwnd_ || doc.empty()) return;
+
+    applyOutcome(tools_.commitTextEdit(doc_));
+    finishActiveReview(ReviewVerdict::Cancel, false);
+    flushPendingEditsIfNeeded();
+
+    showRecentsPanel_ = false;
+    doc_ = std::move(doc);
+    backedFilePath_.clear();
+    review_.startSession(std::move(cfg));
+    if (doc_.frameCount() == 2 && review_.isSplitWipeActive()) {
+        doc_.setActiveIndex(1); // Frame 0 = Before (left), Frame 1 = After (right + annotations)
+    }
+
+    std::wstring hint = L"Annotate issues  •  Ctrl+S / Ctrl+Enter: Send to Agent  •  Ctrl+Shift+Enter: Approve";
+    if (review_.hasGrid()) {
+        hint = L"Tile Flag (K): Click=Cycle, Right-Click=Clear, Dbl-Click=Note  •  Ctrl+S / Ctrl+Enter: Send";
+    } else if (review_.isSplitWipeActive()) {
+        hint = L"Before/After Wipe (W): Drag divider  •  Space: Blink  •  Ctrl+S / Ctrl+Enter: Send";
+    }
+    presentDocumentWindow(true, hint);
+}
+
+void EditorWindow::finishActiveReview(ReviewVerdict verdict, bool hideAfter) {
+    if (!review_.isActive()) return;
+    if (hideAfter) applyOutcome(tools_.commitTextEdit(doc_));
+    ReviewSessionConfig cfg = *review_.session();
+    std::wstring comment = review_.summaryComment();
+    std::vector<TileFlag> flags = review_.tileFlags();
+    review_.clearSession();
+    if (onReviewSubmit_) {
+        onReviewSubmit_(cfg, verdict, comment, doc_, flags);
+    }
+    lastManualSaveSig_ = EditorCommandController::computeRevisionSignature(doc_);
+    if (hideAfter) hideAndReleaseMemory();
+}
+
+void EditorWindow::promptTileNoteAt(int tileIndex) {
+    if (!review_.hasGrid()) return;
+    const std::wstring label = review_.session()->grid->labelFor(tileIndex);
+    const TileFlag* existing = review_.findFlag(tileIndex);
+    const std::wstring initial = existing ? existing->note : L"";
+    if (auto note = EditorDialogs::promptReviewNote(
+            hwnd_,
+            L"Tile Note — " + label,
+            L"Describe the issue on tile " + label + L" (or pick preset tags below):",
+            initial,
+            review_.session()->presetTags)) {
+        review_.setTileNote(tileIndex, *note);
+        showToast(L"Updated note on " + label);
+        render();
+    }
+}
+
+void EditorWindow::handleReviewBannerAction(const ReviewBannerAction& action) {
+    switch (action.kind) {
+        case ReviewBannerActionKind::ToggleTileFlagMode:
+            review_.toggleTileFlagMode();
+            showToast(review_.isTileFlagMode() ? L"Tile-Flag Snap ON (K)" : L"Tile-Flag Snap OFF — drawing tools active");
+            render();
+            return;
+        case ReviewBannerActionKind::ToggleSplitWipe:
+            review_.toggleSplitWipe(doc_.frameCount());
+            invalidateBitmapCache();
+            showToast(review_.isSplitWipeActive() ? L"Before/After Split-Wipe ON (W)" : L"Split-Wipe OFF");
+            render();
+            return;
+        case ReviewBannerActionKind::ApplyPresetTag: {
+            const std::wstring target = review_.applyPresetTag(action.tagText);
+            showToast(L"Tagged [" + action.tagText + L"] -> " + target);
+            render();
+            return;
+        }
+        case ReviewBannerActionKind::EditSummaryNote:
+            if (auto note = EditorDialogs::promptReviewNote(
+                    hwnd_,
+                    L"Review Summary Note",
+                    L"Overall feedback for this review (optional):",
+                    review_.summaryComment(),
+                    review_.session() ? review_.session()->presetTags : std::vector<std::wstring>{})) {
+                review_.setSummaryComment(*note);
+                showToast(L"Updated summary note");
+                render();
+            }
+            return;
+        case ReviewBannerActionKind::Approve:
+            finishActiveReview(ReviewVerdict::Approve, true);
+            return;
+        case ReviewBannerActionKind::SendFeedback:
+            finishActiveReview(review_.hasAnyFeedback(doc_) ? ReviewVerdict::NeedsFix : ReviewVerdict::Approve, true);
+            return;
+        case ReviewBannerActionKind::Cancel:
+            finishActiveReview(ReviewVerdict::Cancel, true);
+            return;
+        default:
+            return;
+    }
 }
 
 void EditorWindow::setRecentEntries(std::vector<RecentCaptureEntry> entries, bool loading) {
@@ -221,8 +334,11 @@ void EditorWindow::ensureRenderTarget() {
 void EditorWindow::invalidateBitmapCache() {
     cachedFrameBmp_.Reset();
     cachedOnionBmp_.Reset();
+    cachedCompareBmp_.Reset();
     cachedFrameIdx_ = static_cast<size_t>(-1);
     cachedFrameRev_ = 0;
+    cachedCompareIdx_ = static_cast<size_t>(-1);
+    cachedCompareRev_ = 0;
 }
 
 void EditorWindow::ensureCachedBitmaps() {
@@ -247,17 +363,44 @@ void EditorWindow::ensureCachedBitmaps() {
     } else if (!onionSkin_ && cachedOnionBmp_) {
         cachedOnionBmp_.Reset();
     }
+
+    if (review_.isSplitWipeActive() && doc_.frameCount() >= 2) {
+        const size_t cmpIdx = review_.compareBeforeFrameIndex(doc_);
+        const auto& cmpFd = doc_.frameAt(cmpIdx);
+        if (!cachedCompareBmp_ || cachedCompareIdx_ != cmpIdx || cachedCompareRev_ != cmpFd.revision()) {
+            cachedCompareBmp_ = CanvasRenderer::createBitmapFromBuffer(rt_.Get(), CanvasRenderer::buildEffectiveImage(cmpFd));
+            cachedCompareIdx_ = cmpIdx;
+            cachedCompareRev_ = cmpFd.revision();
+        }
+    } else if (cachedCompareBmp_) {
+        cachedCompareBmp_.Reset();
+        cachedCompareIdx_ = static_cast<size_t>(-1);
+        cachedCompareRev_ = 0;
+    }
+}
+
+D2D1_RECT_F EditorWindow::reviewBannerRect() const noexcept {
+    const float top = EditorToolbar::kTotalH;
+    return D2D1::RectF(0.0f, top, static_cast<float>(clientW_), top + review_.bannerHeight());
 }
 
 D2D1_RECT_F EditorWindow::recentsPanelRect() const noexcept {
+    const float top = EditorToolbar::kTotalH + review_.bannerHeight();
     const float bottom = static_cast<float>(clientH_) - kStatusBarH;
-    return D2D1::RectF(0.0f, EditorToolbar::kTotalH, showRecentsPanel_ ? RecentCapturesPanel::kWidth : 0.0f, std::max(EditorToolbar::kTotalH + 20.0f, bottom));
+    return D2D1::RectF(0.0f, top, showRecentsPanel_ ? RecentCapturesPanel::kWidth : 0.0f, std::max(top + 20.0f, bottom));
 }
 
 D2D1_RECT_F EditorWindow::canvasViewport() const noexcept {
     const float left = showRecentsPanel_ ? RecentCapturesPanel::kWidth : 0.0f;
+    const float top = EditorToolbar::kTotalH + review_.bannerHeight();
     const float bottom = static_cast<float>(clientH_) - kStatusBarH - (doc_.frameCount() > 1 ? FilmstripBar::kHeight : 0.0f);
-    return D2D1::RectF(left, EditorToolbar::kTotalH, std::max(left + 20.0f, static_cast<float>(clientW_)), std::max(EditorToolbar::kTotalH + 20.0f, bottom));
+    return D2D1::RectF(left, top, std::max(left + 20.0f, static_cast<float>(clientW_)), std::max(top + 20.0f, bottom));
+}
+
+float EditorWindow::currentSplitScreenX() const noexcept {
+    if (doc_.empty()) return canvasViewport().left;
+    const float imgX = static_cast<float>(doc_.activeFrame().image().width) * review_.splitWipeRatio();
+    return imageToScreen({imgX, 0.0f}).x;
 }
 
 D2D1_RECT_F EditorWindow::filmstripRect() const noexcept {
@@ -336,7 +479,11 @@ void EditorWindow::updateWindowTitle() {
     }
     const auto& img = doc_.activeFrame().image();
     std::wostringstream oss;
-    oss << L"FastSnip Editor — " << img.width << L"×" << img.height;
+    if (review_.isActive() && review_.session()) {
+        oss << L"FastSnip Review — " << review_.session()->title << L"  (" << img.width << L"×" << img.height << L")";
+    } else {
+        oss << L"FastSnip Editor — " << img.width << L"×" << img.height;
+    }
     if (doc_.frameCount() > 1) {
         oss << L"  [Frame " << (doc_.activeIndex() + 1) << L" / " << doc_.frameCount() << L"]";
     }
@@ -394,12 +541,50 @@ void EditorWindow::render() {
         ro.editingTextId = tools_.editingTextId();
         ro.showTextCaret = tools_.caretVisible();
         ro.onionSkinOpacity = onionSkin_ ? 0.35f : 0.0f;
-        renderer_.renderDocument(rt_.Get(), fd, cachedFrameBmp_.Get(), cachedOnionBmp_.Get(), ro);
+
+        if (review_.isSplitWipeActive() && doc_.frameCount() >= 2 && cachedCompareBmp_) {
+            const float imgW = static_cast<float>(fd.image().width);
+            const float imgH = static_cast<float>(fd.image().height);
+            const float splitImgX = imgW * review_.splitWipeRatio();
+            const size_t cmpIdx = review_.compareBeforeFrameIndex(doc_);
+            RenderOptions roLeft = ro;
+            roLeft.selectedAnnotationId.reset();
+            roLeft.activeDraftAnnotation = nullptr;
+            roLeft.editingTextId.reset();
+            roLeft.onionSkinOpacity = 0.0f;
+
+            rt_->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, splitImgX, imgH), D2D1_ANTIALIAS_MODE_ALIASED);
+            renderer_.renderDocument(rt_.Get(), doc_.frameAt(cmpIdx), cachedCompareBmp_.Get(), nullptr, roLeft);
+            rt_->PopAxisAlignedClip();
+
+            rt_->PushAxisAlignedClip(D2D1::RectF(splitImgX, 0.0f, imgW, imgH), D2D1_ANTIALIAS_MODE_ALIASED);
+            renderer_.renderDocument(rt_.Get(), fd, cachedFrameBmp_.Get(), nullptr, ro);
+            rt_->PopAxisAlignedClip();
+        } else {
+            renderer_.renderDocument(rt_.Get(), fd, cachedFrameBmp_.Get(), cachedOnionBmp_.Get(), ro);
+        }
+
+        if (review_.hasGrid()) {
+            review_.renderCanvasOverlays(rt_.Get());
+        }
         chrome_.renderCanvasToolOverlays(rt_.Get(), fd, tools_, z);
         rt_->SetTransform(prevXform);
 
+        if (review_.isSplitWipeActive() && doc_.frameCount() >= 2) {
+            const size_t cmpIdx = review_.compareBeforeFrameIndex(doc_);
+            const std::wstring leftLbl = review_.session()
+                ? review_.session()->frameLabelFor(cmpIdx)
+                : (L"Frame " + std::to_wstring(cmpIdx + 1));
+            const std::wstring rightLbl = review_.session()
+                ? review_.session()->frameLabelFor(doc_.activeIndex())
+                : (L"Frame " + std::to_wstring(doc_.activeIndex() + 1));
+            review_.renderSplitWipeOverlay(rt_.Get(), vp, currentSplitScreenX(), leftLbl, rightLbl);
+        }
+
         const EditorChromeState chromeState = buildChromeState();
-        chrome_.renderBrushCursorOverlay(rt_.Get(), tools_, chromeState);
+        if (!review_.isTileFlagMode() && !review_.isDraggingWipe()) {
+            chrome_.renderBrushCursorOverlay(rt_.Get(), tools_, chromeState);
+        }
     } else if (auto emptyFmt = d2d_.createTextFormat(14.0f, false)) {
         ComPtr<ID2D1SolidColorBrush> muted;
         rt_->CreateSolidColorBrush(EditorPalette::kMutedText, &muted);
@@ -414,6 +599,11 @@ void EditorWindow::render() {
         recentsPanel_.render(rt_.Get(), recentsPanelRect());
     }
     toolbar_.render(rt_.Get(), tbState);
+    if (review_.isActive()) {
+        const auto br = reviewBannerRect();
+        review_.layoutBanner(br, doc_.frameCount());
+        review_.renderBanner(rt_.Get(), br, doc_.frameCount());
+    }
     if (doc_.frameCount() > 1) filmstrip_.render(rt_.Get(), doc_, filmstripRect(), isPlaying_, onionSkin_);
     const EditorChromeState chromeState = buildChromeState();
     chrome_.renderStatusBar(rt_.Get(), doc_, tools_, chromeState);
@@ -628,6 +818,32 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 render();
                 return 0;
             }
+            if (review_.isTileFlagMode() && !doc_.empty()) {
+                const auto vp = canvasViewport();
+                if (mx >= vp.left && mx <= vp.right && my >= vp.top && my <= vp.bottom) {
+                    if (auto tileIdx = review_.session()->grid->hitTestTile(screenToImage(mx, my))) {
+                        if (review_.clearTileFlag(*tileIdx)) {
+                            showToast(review_.session()->grid->labelFor(*tileIdx) + L": Cleared");
+                            render();
+                        }
+                    }
+                    return 0;
+                }
+            }
+            return 0;
+        }
+        case WM_LBUTTONDBLCLK: {
+            const float mx = static_cast<float>(GET_X_LPARAM(lParam));
+            const float my = static_cast<float>(GET_Y_LPARAM(lParam));
+            if (review_.isTileFlagMode() && !doc_.empty()) {
+                const auto vp = canvasViewport();
+                if (mx >= vp.left && mx <= vp.right && my >= vp.top && my <= vp.bottom) {
+                    if (auto tileIdx = review_.session()->grid->hitTestTile(screenToImage(mx, my))) {
+                        promptTileNoteAt(*tileIdx);
+                        return 0;
+                    }
+                }
+            }
             return 0;
         }
         case WM_RBUTTONUP:
@@ -652,11 +868,24 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             const float my = static_cast<float>(GET_Y_LPARAM(lParam));
             if (my <= EditorToolbar::kTotalH) {
                 if (auto act = toolbar_.onMouseDown(mx, my)) {
+                    if (act->kind == ToolbarActionKind::Save && review_.isActive()) {
+                        finishActiveReview(review_.hasAnyFeedback(doc_) ? ReviewVerdict::NeedsFix : ReviewVerdict::Approve, true);
+                        return 0;
+                    }
+                    if (act->kind == ToolbarActionKind::SelectTool && review_.isTileFlagMode()) {
+                        review_.setTileFlagMode(false);
+                    }
                     if (toolbar_.isDraggingSlider()) {
                         tools_.beginContinuousStrokeEdit(doc_);
                         SetCapture(hwnd_);
                     }
                     commands_.handleToolbarAction(*this, *act);
+                }
+                return 0;
+            }
+            if (review_.isActive() && my <= reviewBannerRect().bottom) {
+                if (auto act = review_.onBannerMouseDown(mx, my)) {
+                    handleReviewBannerAction(*act);
                 }
                 return 0;
             }
@@ -679,6 +908,29 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 SetCapture(hwnd_);
                 return 0;
             }
+            if (review_.isSplitWipeActive() && doc_.frameCount() >= 2 && review_.hitTestWipeDivider(mx, currentSplitScreenX())) {
+                review_.beginWipeDrag();
+                SetCapture(hwnd_);
+                render();
+                return 0;
+            }
+            if (review_.isTileFlagMode() && review_.session() && review_.session()->grid) {
+                if (auto tileIdx = review_.session()->grid->hitTestTile(screenToImage(mx, my))) {
+                    if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) {
+                        promptTileNoteAt(*tileIdx);
+                    } else {
+                        const TileFlagStatus next = review_.cycleTileFlag(*tileIdx);
+                        const std::wstring lbl = review_.session()->grid->labelFor(*tileIdx);
+                        const wchar_t* stName =
+                            (next == TileFlagStatus::Fix) ? L"FIX" :
+                            (next == TileFlagStatus::Minor) ? L"MINOR" :
+                            (next == TileFlagStatus::Pass) ? L"OK" : L"Cleared";
+                        showToast(lbl + L": " + stName);
+                        render();
+                    }
+                    return 0;
+                }
+            }
             applyOutcome(tools_.onPointerDown(doc_, screenToImage(mx, my), viewport_.zoom()));
             return 0;
         }
@@ -688,6 +940,13 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             cursorScreenX_ = mx;
             cursorScreenY_ = my;
 
+            if (review_.isDraggingWipe() && !doc_.empty()) {
+                const Vec2 imgLeft = imageToScreen({0.0f, 0.0f});
+                const float imgScreenW = static_cast<float>(doc_.activeFrame().image().width) * viewport_.zoom();
+                review_.updateWipeDrag(mx, imgLeft.x, imgScreenW);
+                render();
+                return 0;
+            }
             if (isBrushSizingDrag_) {
                 const float dx = mx - brushDragAnchorX_;
                 tools_.setStrokeWidth(doc_, brushDragStartWidth_ + dx * 0.16f, false);
@@ -709,6 +968,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 return 0;
             }
 
+            const bool revBannerChanged = review_.isActive() && review_.onBannerMouseMove(mx, my);
             const bool recChanged = showRecentsPanel_ && recentsPanel_.onMouseMove(mx, my, recentsPanelRect());
             const auto vp = canvasViewport();
             cursorInCanvas_ = (!doc_.empty() && mx >= vp.left && mx <= vp.right && my >= vp.top && my <= vp.bottom);
@@ -717,8 +977,11 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 cursorImgX_ = static_cast<int>(std::floor(imgPt.x));
                 cursorImgY_ = static_cast<int>(std::floor(imgPt.y));
             }
-            const auto out = tools_.onPointerMove(doc_, imgPt, (GetKeyState(VK_SHIFT) & 0x8000) != 0);
-            if (out.needsRepaint || tbChanged || recChanged || cursorInCanvas_) render();
+            const bool tileHoverChanged = review_.isTileFlagMode() && cursorInCanvas_ && review_.updateHoveredTile(imgPt);
+            const auto out = review_.isTileFlagMode()
+                ? ToolEventOutcome{}
+                : tools_.onPointerMove(doc_, imgPt, (GetKeyState(VK_SHIFT) & 0x8000) != 0);
+            if (out.needsRepaint || tbChanged || revBannerChanged || recChanged || tileHoverChanged || cursorInCanvas_) render();
             TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd_, 0};
             TrackMouseEvent(&tme);
             return 0;
@@ -726,10 +989,17 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_MOUSELEAVE:
             toolbar_.onMouseLeave();
             recentsPanel_.onMouseLeave();
+            review_.onMouseLeave();
             cursorInCanvas_ = false;
             render();
             return 0;
         case WM_LBUTTONUP:
+            if (review_.isDraggingWipe()) {
+                review_.endWipeDrag();
+                ReleaseCapture();
+                render();
+                return 0;
+            }
             if (toolbar_.isDraggingSlider()) {
                 toolbar_.onMouseUp();
                 tools_.endContinuousStrokeEdit();
@@ -753,12 +1023,22 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 const auto vp = canvasViewport();
                 const bool inCanvas = (!doc_.empty() && mx >= vp.left && mx <= vp.right && my >= vp.top && my <= vp.bottom);
 
+                if (review_.isDraggingWipe() ||
+                    (inCanvas && review_.isSplitWipeActive() && doc_.frameCount() >= 2 &&
+                     review_.hitTestWipeDivider(mx, currentSplitScreenX()))) {
+                    SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+                    return TRUE;
+                }
                 if (isBrushSizingDrag_) {
                     SetCursor(nullptr); // Live circular brush overlay is the cursor
                     return TRUE;
                 }
                 if (viewport_.isPanning() || viewport_.isSpaceDown()) {
                     SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
+                    return TRUE;
+                }
+                if (inCanvas && review_.isTileFlagMode()) {
+                    SetCursor(LoadCursorW(nullptr, IDC_HAND));
                     return TRUE;
                 }
                 if (inCanvas && tools_.usesCircularCursor()) {
@@ -781,17 +1061,43 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_KEYUP:
             if (wParam == VK_SPACE) {
                 if (viewport_.releaseSpace() && doc_.frameCount() > 1 && !tools_.editingTextId().has_value()) {
-                    commands_.handleFilmstripAction(*this, {FilmstripActionKind::TogglePlay});
+                    if (doc_.frameCount() == 2 && !review_.isSplitWipeActive()) {
+                        commands_.handleFilmstripAction(*this, {FilmstripActionKind::NextFrame});
+                    } else if (doc_.frameCount() > 2) {
+                        commands_.handleFilmstripAction(*this, {FilmstripActionKind::TogglePlay});
+                    }
                 }
             }
             return 0;
-        case WM_KEYDOWN:
-            commands_.handleKeyDown(
-                *this,
-                wParam,
-                (GetKeyState(VK_CONTROL) & 0x8000) != 0,
-                (GetKeyState(VK_SHIFT) & 0x8000) != 0);
+        case WM_KEYDOWN: {
+            const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            if (!tools_.editingTextId().has_value()) {
+                if (review_.isActive() && ctrl && (wParam == VK_RETURN || (wParam == 'S' && !shift))) {
+                    if (wParam == VK_RETURN && shift) {
+                        finishActiveReview(ReviewVerdict::Approve, true);
+                    } else {
+                        finishActiveReview(review_.hasAnyFeedback(doc_) ? ReviewVerdict::NeedsFix : ReviewVerdict::Approve, true);
+                    }
+                    return 0;
+                }
+                if (!ctrl && wParam == 'K' && review_.hasGrid()) {
+                    handleReviewBannerAction({ReviewBannerActionKind::ToggleTileFlagMode});
+                    return 0;
+                }
+                if (!ctrl && wParam == 'W' && doc_.frameCount() >= 2) {
+                    handleReviewBannerAction({ReviewBannerActionKind::ToggleSplitWipe});
+                    return 0;
+                }
+            }
+            const ToolKind prevTool = tools_.activeTool();
+            commands_.handleKeyDown(*this, wParam, ctrl, shift);
+            if (review_.isTileFlagMode() && tools_.activeTool() != prevTool) {
+                review_.setTileFlagMode(false);
+                render();
+            }
             return 0;
+        }
         default:
             return DefWindowProcW(hwnd_, msg, wParam, lParam);
     }

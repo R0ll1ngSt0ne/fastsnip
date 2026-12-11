@@ -11,6 +11,7 @@
 #include "ui/EditorViewport.h"
 #include "ui/FilmstripBar.h"
 #include "ui/RecentCapturesPanel.h"
+#include "ui/ReviewOverlayController.h"
 
 #include <d2d1.h>
 #include <wrl/client.h>
@@ -37,6 +38,7 @@ public:
     void destroy();
 
     void openDocument(CaptureDocument doc, bool autoCopiedToast = false, std::wstring backedPath = L"");
+    void openReviewSession(CaptureDocument doc, ReviewSessionConfig cfg);
     void openBrowserOnly();
     void setBackedFilePath(std::wstring path) { backedFilePath_ = std::move(path); }
     void setRecentEntries(std::vector<RecentCaptureEntry> entries, bool loading);
@@ -46,6 +48,15 @@ public:
     void setOnOpenSettings(std::function<void()> cb) { onOpenSettings_ = std::move(cb); }
     void setOnSelectRecent(std::function<void(std::wstring, bool)> cb) { onSelectRecent_ = std::move(cb); }
     void setOnRequestRecentsRefresh(std::function<void()> cb) { onRequestRecentsRefresh_ = std::move(cb); }
+    void setOnReviewSubmit(
+        std::function<void(
+            const ReviewSessionConfig&,
+            ReviewVerdict,
+            const std::wstring&,
+            const CaptureDocument&,
+            const std::vector<TileFlag>&)> cb) {
+        onReviewSubmit_ = std::move(cb);
+    }
 
     void hideAndReleaseMemory();
     void bringToFront();
@@ -94,11 +105,18 @@ private:
     EditorChromeState buildChromeState() const noexcept;
     ToolbarState buildToolbarState() const noexcept;
 
+    D2D1_RECT_F reviewBannerRect() const noexcept;
     D2D1_RECT_F recentsPanelRect() const noexcept;
     D2D1_RECT_F canvasViewport() const noexcept;
     D2D1_RECT_F filmstripRect() const noexcept;
     Vec2 screenToImage(float sx, float sy) const noexcept;
     Vec2 imageToScreen(Vec2 img) const noexcept;
+    float currentSplitScreenX() const noexcept;
+
+    void handleReviewBannerAction(const ReviewBannerAction& action);
+    void promptTileNoteAt(int tileIndex);
+    void finishActiveReview(ReviewVerdict verdict, bool hideAfter);
+    void presentDocumentWindow(bool allowResizeIfVisible, const std::wstring& toastMsg);
 
     void applyOutcome(const ToolEventOutcome& outcome);
     void flushPendingEditsIfNeeded();
@@ -116,6 +134,7 @@ private:
     EditorViewport viewport_;
     FilmstripBar filmstrip_;
     RecentCapturesPanel recentsPanel_;
+    ReviewOverlayController review_;
     CanvasToolController tools_;
 
     HWND hwnd_ = nullptr;
@@ -127,8 +146,11 @@ private:
     std::wstring backedFilePath_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> cachedFrameBmp_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> cachedOnionBmp_;
+    Microsoft::WRL::ComPtr<ID2D1Bitmap> cachedCompareBmp_;
     size_t cachedFrameIdx_ = static_cast<size_t>(-1);
     uint64_t cachedFrameRev_ = 0;
+    size_t cachedCompareIdx_ = static_cast<size_t>(-1);
+    uint64_t cachedCompareRev_ = 0;
 
     bool showPixelGrid_ = true;
     bool showRecentsPanel_ = true;
@@ -156,6 +178,12 @@ private:
     std::function<void()> onOpenSettings_;
     std::function<void(std::wstring, bool)> onSelectRecent_;
     std::function<void()> onRequestRecentsRefresh_;
+    std::function<void(
+        const ReviewSessionConfig&,
+        ReviewVerdict,
+        const std::wstring&,
+        const CaptureDocument&,
+        const std::vector<TileFlag>&)> onReviewSubmit_;
 };
 
 } // namespace fastsnip

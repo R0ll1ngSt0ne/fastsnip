@@ -2,6 +2,14 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [1.3.1] - 2026-12-11
+
+### Fixed
+- **Selective Circular Eraser on Pen & Highlighter Strokes**: Fixed a move-semantics bug in `FrameDocument::eraseDrawingSegment` where moving unmodified annotations out of `state_.annotations` during an off-stroke drag pass (`modified == false`) wiped out surviving Pen/Highlighter points and existing Arrow masks.
+- **Live Eraser Preview Over Arrows & Shapes**: Fixed stale `CanvasToolController::activeDraft()` painting the last drawn unmasked Arrow on top of the canvas during eraser drags (previously hiding mask changes until mouse release). Eraser edits now preview live on every pointer-move frame.
+- **Multi-Stroke Dynamic Mask Accumulation**: Rebuilt Direct2D mask exclusion in `CanvasRenderer` to construct a fresh per-stroke geometry (splitting 180° hairpin scrubs into monotone widened runs and handling 1-point click dots as ellipses) and apply iterative `D2D1_COMBINE_MODE_EXCLUDE` so multiple eraser strokes, scrubs, and click-dots accumulate reliably without resetting earlier masks.
+- **Fast Eraser Swipe Hit-Testing**: Added swept-segment hit-testing in `CanvasToolController` and `FrameDocument` so rapid mouse flicks across thin strokes or arrows never skip.
+
 ## [1.3.0] - 2026-12-11
 
 ### Added

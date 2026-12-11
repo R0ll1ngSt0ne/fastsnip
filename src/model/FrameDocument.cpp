@@ -158,11 +158,26 @@ bool FrameDocument::eraseDrawingPortionsAt(Vec2 center, float radius) {
 bool FrameDocument::eraseDrawingSegment(Vec2 prevPt, Vec2 currPt, float radius, bool continueActiveStroke) {
     const float r = std::max(2.0f, radius);
     const RectF sweepBox = RectF{prevPt.x, prevPt.y, currPt.x, currPt.y}.normalized().expanded(r + 2.0f);
-    bool modified = false;
-    std::vector<Annotation> nextList;
-    nextList.reserve(state_.annotations.size() + 4);
+    const float sweepLen = (currPt - prevPt).length();
+    const int sweepSteps = std::max(1, static_cast<int>(std::ceil(sweepLen / std::max(2.0f, r * 0.45f))));
 
-    for (auto& ann : state_.annotations) {
+    auto hitsSweptSegment = [&](const Annotation& a) -> bool {
+        for (int s = 0; s <= sweepSteps; ++s) {
+            const float t = (sweepSteps == 0) ? 1.0f : static_cast<float>(s) / static_cast<float>(sweepSteps);
+            const Vec2 c{prevPt.x + (currPt.x - prevPt.x) * t, prevPt.y + (currPt.y - prevPt.y) * t};
+            if (a.hitTest(c, r)) return true;
+        }
+        return false;
+    };
+
+    bool modified = false;
+    // Move ownership of current annotations into `prev` and ALWAYS assign `nextList` back to
+    // `state_.annotations` at the end so an unmodified pass can NEVER leave moved-from objects behind.
+    std::vector<Annotation> prev = std::move(state_.annotations);
+    std::vector<Annotation> nextList;
+    nextList.reserve(prev.size() + 4);
+
+    for (auto& ann : prev) {
         if (ann.kind == AnnotationKind::PixelErase) {
             nextList.push_back(std::move(ann));
             continue;
@@ -183,7 +198,7 @@ bool FrameDocument::eraseDrawingSegment(Vec2 prevPt, Vec2 currPt, float radius, 
             splittable = true;
         } else if (ann.kind == AnnotationKind::Line ||
                    ((ann.kind == AnnotationKind::Rect || ann.kind == AnnotationKind::Ellipse) && !ann.filled)) {
-            if (ann.hitTest(currPt, r) || ann.hitTest(prevPt, r)) {
+            if (hitsSweptSegment(ann)) {
                 polyPts = convertOutlineShapeToPolyline(ann);
                 targetKind = AnnotationKind::Pen;
                 splittable = !polyPts.empty();
@@ -195,11 +210,14 @@ bool FrameDocument::eraseDrawingSegment(Vec2 prevPt, Vec2 currPt, float radius, 
             if (polyPts.size() == 1) {
                 hitsCircle = distancePointToSegment(polyPts[0], prevPt, currPt) <= r;
             } else {
-                for (size_t i = 1; i < polyPts.size(); ++i) {
-                    if (distancePointToSegment(currPt, polyPts[i - 1], polyPts[i]) <= r ||
-                        distancePointToSegment(prevPt, polyPts[i - 1], polyPts[i]) <= r) {
-                        hitsCircle = true;
-                        break;
+                for (int s = 0; s <= sweepSteps && !hitsCircle; ++s) {
+                    const float t = (sweepSteps == 0) ? 1.0f : static_cast<float>(s) / static_cast<float>(sweepSteps);
+                    const Vec2 c{prevPt.x + (currPt.x - prevPt.x) * t, prevPt.y + (currPt.y - prevPt.y) * t};
+                    for (size_t i = 1; i < polyPts.size(); ++i) {
+                        if (distancePointToSegment(c, polyPts[i - 1], polyPts[i]) <= r) {
+                            hitsCircle = true;
+                            break;
+                        }
                     }
                 }
             }
@@ -211,11 +229,9 @@ bool FrameDocument::eraseDrawingSegment(Vec2 prevPt, Vec2 currPt, float radius, 
 
             modified = true;
             // Carve smoothly along the swept segment so fast drags leave no gaps
-            const float sweepLen = (currPt - prevPt).length();
-            const int steps = std::max(1, static_cast<int>(std::ceil(sweepLen / std::max(2.0f, r * 0.45f))));
             std::vector<std::vector<Vec2>> surviving = {std::move(polyPts)};
-            for (int s = 0; s <= steps; ++s) {
-                const float t = (steps == 0) ? 1.0f : static_cast<float>(s) / static_cast<float>(steps);
+            for (int s = 0; s <= sweepSteps; ++s) {
+                const float t = (sweepSteps == 0) ? 1.0f : static_cast<float>(s) / static_cast<float>(sweepSteps);
                 const Vec2 c{prevPt.x + (currPt.x - prevPt.x) * t, prevPt.y + (currPt.y - prevPt.y) * t};
                 std::vector<std::vector<Vec2>> nextSurviving;
                 for (const auto& piece : surviving) {
@@ -235,12 +251,17 @@ bool FrameDocument::eraseDrawingSegment(Vec2 prevPt, Vec2 currPt, float radius, 
         } else {
             // Structured vector object (Arrow, Text, StepBadge, filled Rect/Ellipse, Pixelate):
             // Attach a non-destructive dynamic circular mask stroke right onto this object!
-            if (ann.hitTest(currPt, r) || ann.hitTest(prevPt, r)) {
+            if (hitsSweptSegment(ann)) {
                 modified = true;
-                if (continueActiveStroke && !ann.maskStrokes.empty() &&
-                    std::abs(ann.maskStrokes.back().radius - r) < 0.5f) {
+                const bool canContinue =
+                    continueActiveStroke &&
+                    !ann.maskStrokes.empty() &&
+                    std::abs(ann.maskStrokes.back().radius - r) < 0.5f &&
+                    !ann.maskStrokes.back().points.empty() &&
+                    (prevPt - ann.maskStrokes.back().points.back()).length() <= 2.5f;
+                if (canContinue) {
                     auto& pts = ann.maskStrokes.back().points;
-                    if (pts.empty() || (currPt - pts.back()).length() >= 1.0f) {
+                    if ((currPt - pts.back()).length() >= 1.0f) {
                         pts.push_back(currPt);
                     }
                 } else {
@@ -255,8 +276,8 @@ bool FrameDocument::eraseDrawingSegment(Vec2 prevPt, Vec2 currPt, float radius, 
         }
     }
 
+    state_.annotations = std::move(nextList);
     if (modified) {
-        state_.annotations = std::move(nextList);
         ++revision_;
     }
     return modified;

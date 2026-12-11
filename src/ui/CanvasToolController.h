@@ -63,7 +63,7 @@ public:
     void toggleApplyAllFrames() noexcept { applyAllFrames_ = !applyAllFrames_; }
 
     bool isDrawing() const noexcept { return isDrawing_; }
-    const Annotation* activeDraft() const noexcept { return isDrawing_ ? &draftAnn_ : nullptr; }
+    const Annotation* activeDraft() const noexcept { return (isDrawing_ && hasDraftAnn_) ? &draftAnn_ : nullptr; }
     std::optional<uint64_t> selectedAnnotationId() const noexcept { return selectedAnnId_; }
     std::optional<uint64_t> editingTextId() const noexcept { return editingTextId_; }
     bool caretVisible() const noexcept { return caretVisible_; }
@@ -99,6 +99,7 @@ private:
     bool applyAllFrames_ = true;
 
     bool isDrawing_ = false;
+    bool hasDraftAnn_ = false;
     bool eraseUndoPushed_ = false;
     bool eraseStrokeActive_ = false;
     Vec2 lastEraseImgPt_{};

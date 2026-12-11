@@ -230,66 +230,107 @@ void CanvasRenderer::renderDocument(
         const bool isEditing = opts.editingTextId.has_value() && *opts.editingTextId == ann.id;
 
         // If this structured vector (e.g. Arrow, Text, Shape) has non-destructive circular eraser masks,
-        // dynamically exclude ONLY those mask circles via a Direct2D per-primitive geometric layer!
-        // Because the mask is evaluated live at render time, future moves/resizes/width edits adapt automatically.
+        // dynamically exclude ALL mask strokes cleanly via per-stroke geometries + iterative Direct2D EXCLUDE.
+        // Using a dedicated geometry per stroke (never mixing multiple Widen/Simplify calls into one sink)
+        // guarantees arbitrary multi-stroke accumulation, self-overlapping scrubs, and click-dots work cleanly,
+        // and future moves/resizes/rotations/width edits adapt automatically at render time.
         ComPtr<ID2D1Layer> maskLayer;
         if (!ann.maskStrokes.empty() && ctx_.d2dFactory()) {
             const RectF clipBox = ann.boundingBox().expanded(std::max(64.0f, ann.strokeWidth * 4.0f));
             ComPtr<ID2D1RectangleGeometry> fullBoxGeo;
             if (SUCCEEDED(ctx_.d2dFactory()->CreateRectangleGeometry(
                     D2D1::RectF(clipBox.left, clipBox.top, clipBox.right, clipBox.bottom), &fullBoxGeo))) {
-                ComPtr<ID2D1PathGeometry> erasedUnion;
-                if (SUCCEEDED(ctx_.d2dFactory()->CreatePathGeometry(&erasedUnion))) {
-                    ComPtr<ID2D1GeometrySink> unionSink;
-                    if (SUCCEEDED(erasedUnion->Open(&unionSink))) {
-                        unionSink->SetFillMode(D2D1_FILL_MODE_WINDING);
-                        ComPtr<ID2D1StrokeStyle> roundStyle;
-                        ctx_.d2dFactory()->CreateStrokeStyle(
-                            D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
-                            nullptr, 0, &roundStyle);
+                ComPtr<ID2D1StrokeStyle> roundStyle;
+                ctx_.d2dFactory()->CreateStrokeStyle(
+                    D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
+                    nullptr, 0, &roundStyle);
 
-                        for (const auto& ms : ann.maskStrokes) {
-                            if (ms.points.empty()) continue;
-                            if (ms.points.size() == 1) {
-                                ComPtr<ID2D1EllipseGeometry> dot;
-                                if (SUCCEEDED(ctx_.d2dFactory()->CreateEllipseGeometry(
-                                        D2D1::Ellipse(D2D1::Point2F(ms.points[0].x, ms.points[0].y), ms.radius, ms.radius), &dot))) {
-                                    dot->Simplify(D2D1_GEOMETRY_SIMPLIFICATION_OPTION_CUBICS_AND_LINES, nullptr, unionSink.Get());
-                                }
-                            } else {
-                                ComPtr<ID2D1PathGeometry> rawStroke;
-                                if (SUCCEEDED(ctx_.d2dFactory()->CreatePathGeometry(&rawStroke))) {
-                                    ComPtr<ID2D1GeometrySink> s;
-                                    if (SUCCEEDED(rawStroke->Open(&s))) {
-                                        s->BeginFigure(D2D1::Point2F(ms.points[0].x, ms.points[0].y), D2D1_FIGURE_BEGIN_HOLLOW);
-                                        for (size_t k = 1; k < ms.points.size(); ++k) {
-                                            s->AddLine(D2D1::Point2F(ms.points[k].x, ms.points[k].y));
+                ComPtr<ID2D1Geometry> keepGeo = fullBoxGeo;
+                auto excludeGeometry = [&](ID2D1Geometry* holeGeo) {
+                    if (!holeGeo || !keepGeo) return;
+                    ComPtr<ID2D1PathGeometry> nextKeep;
+                    if (SUCCEEDED(ctx_.d2dFactory()->CreatePathGeometry(&nextKeep))) {
+                        ComPtr<ID2D1GeometrySink> keepSink;
+                        if (SUCCEEDED(nextKeep->Open(&keepSink))) {
+                            const HRESULT hr = keepGeo->CombineWithGeometry(
+                                holeGeo, D2D1_COMBINE_MODE_EXCLUDE, nullptr, keepSink.Get());
+                            if (SUCCEEDED(hr) && SUCCEEDED(keepSink->Close())) {
+                                keepGeo = nextKeep;
+                            }
+                        }
+                    }
+                };
+
+                for (const auto& ms : ann.maskStrokes) {
+                    if (ms.points.empty()) continue;
+                    const float rad = std::max(1.0f, ms.radius);
+
+                    // Collect deduplicated points so zero-length strokes fall back cleanly to an ellipse dot
+                    std::vector<Vec2> cleanPts;
+                    cleanPts.reserve(ms.points.size());
+                    cleanPts.push_back(ms.points[0]);
+                    for (size_t k = 1; k < ms.points.size(); ++k) {
+                        if ((ms.points[k] - cleanPts.back()).length() >= 0.25f) {
+                            cleanPts.push_back(ms.points[k]);
+                        }
+                    }
+
+                    if (cleanPts.size() == 1) {
+                        ComPtr<ID2D1EllipseGeometry> dot;
+                        if (SUCCEEDED(ctx_.d2dFactory()->CreateEllipseGeometry(
+                                D2D1::Ellipse(D2D1::Point2F(cleanPts[0].x, cleanPts[0].y), rad, rad), &dot))) {
+                            excludeGeometry(dot.Get());
+                        }
+                    } else {
+                        // Exclude each stroke via a fresh widened PathGeometry; if a user scrubs directly back
+                        // and forth in a sharp hairpin, split into monotone runs so Widen never self-cancels.
+                        size_t runStart = 0;
+                        while (runStart + 1 < cleanPts.size()) {
+                            size_t runEnd = runStart + 1;
+                            while (runEnd + 1 < cleanPts.size()) {
+                                const Vec2 prevDir = cleanPts[runEnd] - cleanPts[runEnd - 1];
+                                const Vec2 nextDir = cleanPts[runEnd + 1] - cleanPts[runEnd];
+                                const float dotProd = prevDir.x * nextDir.x + prevDir.y * nextDir.y;
+                                // Break run on acute/hairpin reversal so widened polygon stays cleanly simple
+                                if (dotProd < 0.0f) break;
+                                ++runEnd;
+                            }
+
+                            ComPtr<ID2D1PathGeometry> rawStroke;
+                            if (SUCCEEDED(ctx_.d2dFactory()->CreatePathGeometry(&rawStroke))) {
+                                ComPtr<ID2D1GeometrySink> s;
+                                if (SUCCEEDED(rawStroke->Open(&s))) {
+                                    s->BeginFigure(D2D1::Point2F(cleanPts[runStart].x, cleanPts[runStart].y), D2D1_FIGURE_BEGIN_HOLLOW);
+                                    for (size_t k = runStart + 1; k <= runEnd; ++k) {
+                                        s->AddLine(D2D1::Point2F(cleanPts[k].x, cleanPts[k].y));
+                                    }
+                                    s->EndFigure(D2D1_FIGURE_END_OPEN);
+                                    if (SUCCEEDED(s->Close())) {
+                                        ComPtr<ID2D1PathGeometry> widened;
+                                        if (SUCCEEDED(ctx_.d2dFactory()->CreatePathGeometry(&widened))) {
+                                            ComPtr<ID2D1GeometrySink> ws;
+                                            if (SUCCEEDED(widened->Open(&ws))) {
+                                                ws->SetFillMode(D2D1_FILL_MODE_WINDING);
+                                                if (SUCCEEDED(rawStroke->Widen(rad * 2.0f, roundStyle.Get(), nullptr, ws.Get())) &&
+                                                    SUCCEEDED(ws->Close())) {
+                                                    excludeGeometry(widened.Get());
+                                                }
+                                            }
                                         }
-                                        s->EndFigure(D2D1_FIGURE_END_OPEN);
-                                        s->Close();
-                                        rawStroke->Widen(ms.radius * 2.0f, roundStyle.Get(), nullptr, unionSink.Get());
                                     }
                                 }
                             }
+                            runStart = runEnd;
                         }
-                        unionSink->Close();
                     }
+                }
 
-                    ComPtr<ID2D1PathGeometry> keepGeo;
-                    if (SUCCEEDED(ctx_.d2dFactory()->CreatePathGeometry(&keepGeo))) {
-                        ComPtr<ID2D1GeometrySink> keepSink;
-                        if (SUCCEEDED(keepGeo->Open(&keepSink))) {
-                            fullBoxGeo->CombineWithGeometry(erasedUnion.Get(), D2D1_COMBINE_MODE_EXCLUDE, nullptr, keepSink.Get());
-                            keepSink->Close();
-                            if (SUCCEEDED(rt->CreateLayer(nullptr, &maskLayer)) && maskLayer) {
-                                D2D1_LAYER_PARAMETERS lp = D2D1::LayerParameters(
-                                    D2D1::RectF(clipBox.left, clipBox.top, clipBox.right, clipBox.bottom),
-                                    keepGeo.Get(),
-                                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                                rt->PushLayer(&lp, maskLayer.Get());
-                            }
-                        }
-                    }
+                if (keepGeo && SUCCEEDED(rt->CreateLayer(nullptr, &maskLayer)) && maskLayer) {
+                    D2D1_LAYER_PARAMETERS lp = D2D1::LayerParameters(
+                        D2D1::RectF(clipBox.left, clipBox.top, clipBox.right, clipBox.bottom),
+                        keepGeo.Get(),
+                        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    rt->PushLayer(&lp, maskLayer.Get());
                 }
             }
         }

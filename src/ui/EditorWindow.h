@@ -7,6 +7,7 @@
 #include "ui/CanvasToolController.h"
 #include "ui/EditorChromeRenderer.h"
 #include "ui/EditorCommandController.h"
+#include "ui/EditorDocumentHistory.h"
 #include "ui/EditorToolbar.h"
 #include "ui/EditorViewport.h"
 #include "ui/FilmstripBar.h"
@@ -97,6 +98,9 @@ private:
     void togglePlayback() override;
     void syncPlaybackTimer() override { updatePlaybackTimer(); }
     void setSpacePanHeld(bool down) override;
+    bool tryUndoDocumentSwap() override;
+    bool tryRedoDocumentSwap() override;
+    bool tryResumePausedReview() override;
 
     static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT handleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
@@ -119,6 +123,10 @@ private:
     void handleReviewBannerAction(const ReviewBannerAction& action);
     void promptTileNoteAt(int tileIndex);
     void finishActiveReview(ReviewVerdict verdict, bool hideAfter);
+    const ReviewSessionSnapshot* activePausedReview() const noexcept;
+    EditorDocumentSnapshot captureCurrentSnapshot();
+    void restoreDocumentSnapshot(EditorDocumentSnapshot snap, const std::wstring& toastMsg);
+    void flushOrCancelSnapshot(EditorDocumentSnapshot snap);
     void presentDocumentWindow(bool allowResizeIfVisible, const std::wstring& toastMsg);
 
     void applyOutcome(const ToolEventOutcome& outcome);
@@ -147,6 +155,7 @@ private:
 
     CaptureDocument doc_;
     std::wstring backedFilePath_;
+    EditorDocumentHistory docHistory_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> cachedFrameBmp_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> cachedOnionBmp_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> cachedCompareBmp_;

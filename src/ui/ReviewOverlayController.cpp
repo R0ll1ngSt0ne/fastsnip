@@ -43,6 +43,31 @@ void ReviewOverlayController::resetForNonReviewDoc() {
     clearSession();
 }
 
+std::optional<ReviewSessionSnapshot> ReviewOverlayController::captureSnapshot() const {
+    if (!session_.has_value()) return std::nullopt;
+    ReviewSessionSnapshot snap;
+    snap.session = *session_;
+    snap.tileFlags = tileFlags_;
+    snap.summaryComment = summaryComment_;
+    snap.tileFlagMode = tileFlagMode_;
+    snap.splitWipeActive = splitWipeActive_;
+    snap.splitWipeRatio = splitWipeRatio_;
+    return snap;
+}
+
+void ReviewOverlayController::restoreSnapshot(const ReviewSessionSnapshot& snap) {
+    session_ = snap.session;
+    tileFlags_ = snap.tileFlags;
+    summaryComment_ = snap.summaryComment;
+    tileFlagMode_ = snap.tileFlagMode;
+    splitWipeActive_ = snap.splitWipeActive;
+    splitWipeRatio_ = snap.splitWipeRatio;
+    hoveredTile_.reset();
+    lastTouchedTile_.reset();
+    draggingWipe_ = false;
+    hoverBannerIdx_ = -1;
+}
+
 void ReviewOverlayController::setSplitWipeActive(bool on, size_t frameCount) noexcept {
     splitWipeActive_ = (on && frameCount >= 2);
     if (!splitWipeActive_) draggingWipe_ = false;
@@ -159,12 +184,31 @@ bool ReviewOverlayController::hasAnyFeedback(const CaptureDocument& doc) const n
     return false;
 }
 
-void ReviewOverlayController::layoutBanner(D2D1_RECT_F r, size_t frameCount) {
+void ReviewOverlayController::layoutBanner(D2D1_RECT_F r, size_t frameCount, const ReviewSessionSnapshot* pausedReview) {
     bannerItems_.clear();
-    if (!session_) return;
-
     const float btnH = 26.0f;
     const float btnY = r.top + (r.bottom - r.top - btnH) * 0.5f;
+
+    // Paused review return strip (shown only when a live --review session was suspended by a snapshot/doc swap)
+    if (!session_) {
+        if (!pausedReview) return;
+        float rx = r.right - 10.0f;
+        auto addPausedBtn = [&](float w, const wchar_t* lbl, ReviewBannerActionKind kind, D2D1_COLOR_F bg, D2D1_COLOR_F hover) {
+            BannerItem it;
+            it.rect = D2D1::RectF(rx - w, btnY, rx, btnY + btnH);
+            it.action = {kind};
+            it.label = lbl;
+            it.bg = bg;
+            it.bgHover = hover;
+            bannerItems_.push_back(std::move(it));
+            rx -= (w + 6.0f);
+        };
+        addPausedBtn(106.0f, L"Cancel Review", ReviewBannerActionKind::CancelPausedReview,
+                     D2D1::ColorF(0.22f, 0.18f, 0.20f, 1.0f), D2D1::ColorF(0.36f, 0.22f, 0.24f, 1.0f));
+        addPausedBtn(176.0f, L"Resume Review (Ctrl+Z)", ReviewBannerActionKind::ResumePausedReview,
+                     D2D1::ColorF(0.14f, 0.54f, 0.90f, 1.0f), D2D1::ColorF(0.20f, 0.62f, 0.98f, 1.0f));
+        return;
+    }
 
     // Right-anchored primary actions: [Cancel] [Send to Agent] [Approve] [Note]
     float rx = r.right - 10.0f;
@@ -232,11 +276,13 @@ void ReviewOverlayController::layoutBanner(D2D1_RECT_F r, size_t frameCount) {
     }
 }
 
-void ReviewOverlayController::renderBanner(ID2D1RenderTarget* rt, D2D1_RECT_F r, size_t) const {
-    if (!rt || !session_) return;
+void ReviewOverlayController::renderBanner(ID2D1RenderTarget* rt, D2D1_RECT_F r, size_t, const ReviewSessionSnapshot* pausedReview) const {
+    if (!rt || (!session_ && !pausedReview)) return;
 
     ComPtr<ID2D1SolidColorBrush> bgBr, borderBr, accentBr, textBr, mutedBr;
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.11f, 0.14f, 0.20f, 1.0f), &bgBr);
+    rt->CreateSolidColorBrush(
+        session_ ? D2D1::ColorF(0.11f, 0.14f, 0.20f, 1.0f) : D2D1::ColorF(0.18f, 0.14f, 0.08f, 1.0f),
+        &bgBr);
     rt->CreateSolidColorBrush(EditorPalette::kBorder, &borderBr);
     rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.56f, 0.12f, 1.0f), &accentBr);
     rt->CreateSolidColorBrush(EditorPalette::kText, &textBr);
@@ -244,6 +290,45 @@ void ReviewOverlayController::renderBanner(ID2D1RenderTarget* rt, D2D1_RECT_F r,
 
     if (bgBr) rt->FillRectangle(r, bgBr.Get());
     if (borderBr) rt->DrawLine(D2D1::Point2F(r.left, r.bottom - 0.5f), D2D1::Point2F(r.right, r.bottom - 0.5f), borderBr.Get(), 1.0f);
+
+    if (!session_ && pausedReview) {
+        const D2D1_RECT_F badgeR = D2D1::RectF(r.left + 10.0f, r.top + 8.0f, r.left + 116.0f, r.bottom - 8.0f);
+        if (accentBr) rt->FillRoundedRectangle(D2D1::RoundedRect(badgeR, 4.0f, 4.0f), accentBr.Get());
+        if (auto bFmt = d2d_.createTextFormat(10.5f, true)) {
+            bFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            bFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            ComPtr<ID2D1SolidColorBrush> darkTxt;
+            rt->CreateSolidColorBrush(D2D1::ColorF(0.06f, 0.08f, 0.12f, 1.0f), &darkTxt);
+            if (darkTxt) rt->DrawTextW(L"PAUSED REVIEW", 13, bFmt.Get(), badgeR, darkTxt.Get());
+        }
+        const std::wstring msg = pausedReview->session.title + L"  —  Saved in memory (Ctrl+Z or Esc to return)";
+        if (auto tFmt = d2d_.createTextFormat(12.0f, false); tFmt && textBr) {
+            tFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+            tFmt->SetTrimming(&trim, nullptr);
+            tFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            rt->DrawTextW(msg.c_str(), static_cast<UINT32>(msg.size()), tFmt.Get(),
+                          D2D1::RectF(r.left + 124.0f, r.top, std::max(r.left + 160.0f, r.right - 306.0f), r.bottom),
+                          textBr.Get());
+        }
+        auto btnFmt = d2d_.createTextFormat(11.5f, true);
+        if (btnFmt) {
+            btnFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            btnFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        }
+        for (size_t i = 0; i < bannerItems_.size(); ++i) {
+            const auto& it = bannerItems_[i];
+            const bool hov = (static_cast<int>(i) == hoverBannerIdx_);
+            ComPtr<ID2D1SolidColorBrush> fillBr, fgBr;
+            rt->CreateSolidColorBrush(hov ? it.bgHover : it.bg, &fillBr);
+            rt->CreateSolidColorBrush(it.fg, &fgBr);
+            if (fillBr) rt->FillRoundedRectangle(D2D1::RoundedRect(it.rect, 5.0f, 5.0f), fillBr.Get());
+            if (btnFmt && fgBr) {
+                rt->DrawTextW(it.label.c_str(), static_cast<UINT32>(it.label.size()), btnFmt.Get(), it.rect, fgBr.Get());
+            }
+        }
+        return;
+    }
 
     // Left REVIEW pill + title + counts
     const D2D1_RECT_F badgeR = D2D1::RectF(r.left + 10.0f, r.top + 8.0f, r.left + 68.0f, r.bottom - 8.0f);

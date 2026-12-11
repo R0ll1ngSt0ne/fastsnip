@@ -3,6 +3,7 @@
 #include "model/CaptureDocument.h"
 #include "render/D2DContext.h"
 #include "review/ReviewSession.h"
+#include "ui/EditorDocumentHistory.h"
 #include "ui/EditorTheme.h"
 
 #include <d2d1.h>
@@ -21,6 +22,8 @@ enum class ReviewBannerActionKind {
     Approve,
     SendFeedback,
     Cancel,
+    ResumePausedReview,
+    CancelPausedReview,
 };
 
 struct ReviewBannerAction {
@@ -41,9 +44,14 @@ public:
     void clearSession();
     void resetForNonReviewDoc();
 
+    std::optional<ReviewSessionSnapshot> captureSnapshot() const;
+    void restoreSnapshot(const ReviewSessionSnapshot& snap);
+
     bool isActive() const noexcept { return session_.has_value(); }
     const ReviewSessionConfig* session() const noexcept { return session_ ? &(*session_) : nullptr; }
-    float bannerHeight() const noexcept { return session_.has_value() ? kBannerH : 0.0f; }
+    float bannerHeight(const ReviewSessionSnapshot* pausedReview = nullptr) const noexcept {
+        return (session_.has_value() || pausedReview != nullptr) ? kBannerH : 0.0f;
+    }
 
     bool hasGrid() const noexcept { return session_.has_value() && session_->hasGrid(); }
     bool isTileFlagMode() const noexcept { return hasGrid() && tileFlagMode_; }
@@ -74,8 +82,8 @@ public:
     bool hasAnyFeedback(const CaptureDocument& doc) const noexcept;
 
     // Layout & rendering
-    void layoutBanner(D2D1_RECT_F bannerRect, size_t frameCount);
-    void renderBanner(ID2D1RenderTarget* rt, D2D1_RECT_F bannerRect, size_t frameCount) const;
+    void layoutBanner(D2D1_RECT_F bannerRect, size_t frameCount, const ReviewSessionSnapshot* pausedReview = nullptr);
+    void renderBanner(ID2D1RenderTarget* rt, D2D1_RECT_F bannerRect, size_t frameCount, const ReviewSessionSnapshot* pausedReview = nullptr) const;
     void renderCanvasOverlays(ID2D1RenderTarget* rt) const;
     void renderSplitWipeOverlay(
         ID2D1RenderTarget* rt,

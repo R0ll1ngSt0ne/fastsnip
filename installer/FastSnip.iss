@@ -2,7 +2,7 @@
 ; Build via: ISCC.exe /DAppVersion=1.3.0 /DBuildDir=..\build /DOutputDir=..\dist installer\FastSnip.iss
 
 #ifndef AppVersion
-  #define AppVersion "1.5.1"
+  #define AppVersion "1.6.0"
 #endif
 #ifndef BuildDir
   #define BuildDir "..\build"

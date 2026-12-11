@@ -2,6 +2,16 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [1.6.0] - 2026-12-11
+
+### Added
+- **Multiline Resizable Review Note Dialog**:
+  - Upgraded the native **Review Summary Note** and **Tile Note** dialog (`EditorDialogs::promptReviewNote`) to a comfortable, resizable multiline editor with word wrap, vertical scrollbar, `Enter` for newlines, `Ctrl+Enter` to save, `Ctrl+A` to select all, `Esc` to cancel, and clean `\r\n` ↔ `\n` normalization for structured JSON output.
+- **Reversible Document-Swap History (`Ctrl+Z` / `Ctrl+Y`) & Paused Review Protection (`EditorDocumentHistory`)**:
+  - Taking a `PrintScreen` snapshot, opening a recent capture, or opening another file while editing or reviewing no longer cancels an active `--review` session or discards your previous document.
+  - Pressing **`Ctrl+Z`** (when no in-document undo steps remain) cleanly restores the previous document or paused Review session with all annotations, tile flags, and multiline notes intact (**`Ctrl+Y`** toggles back).
+  - Displays a compact amber **`PAUSED REVIEW`** banner whenever a review is paused in memory—with 1-click **`Resume Review (Ctrl+Z)`** and **`Cancel Review`** buttons—and pressing **`Esc`** on a temporary snip returns straight to the paused review instead of closing and cancelling it.
+
 ## [1.5.1] - 2026-12-11
 
 ### Fixed

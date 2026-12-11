@@ -47,6 +47,11 @@ struct IEditorCommandHost {
     virtual void togglePlayback() = 0;
     virtual void syncPlaybackTimer() = 0;
     virtual void setSpacePanHeld(bool down) = 0;
+
+    // Document-swap history & suspended Visual Review recovery (Ctrl+Z / Ctrl+Y / Esc)
+    virtual bool tryUndoDocumentSwap() = 0;
+    virtual bool tryRedoDocumentSwap() = 0;
+    virtual bool tryResumePausedReview() = 0;
 };
 
 // Handles Editor toolbar commands, filmstrip playback/frame actions, keyboard shortcuts,

@@ -40,7 +40,11 @@ void EditorCommandController::handleToolbarAction(IEditorCommandHost& host, cons
 
     auto& doc = host.document();
     auto& tools = host.tools();
-    if (doc.empty()) return;
+    if (doc.empty()) {
+        if (action.kind == ToolbarActionKind::Undo) host.tryUndoDocumentSwap();
+        else if (action.kind == ToolbarActionKind::Redo) host.tryRedoDocumentSwap();
+        return;
+    }
 
     ToolEventOutcome out;
     switch (action.kind) {
@@ -55,6 +59,8 @@ void EditorCommandController::handleToolbarAction(IEditorCommandHost& host, cons
                 host.invalidateCanvasCache();
                 host.refreshWindowTitle();
                 host.triggerRepaint();
+            } else {
+                host.tryUndoDocumentSwap();
             }
             return;
         case ToolbarActionKind::Redo:
@@ -64,6 +70,8 @@ void EditorCommandController::handleToolbarAction(IEditorCommandHost& host, cons
                 host.invalidateCanvasCache();
                 host.refreshWindowTitle();
                 host.triggerRepaint();
+            } else {
+                host.tryRedoDocumentSwap();
             }
             return;
         case ToolbarActionKind::Copy: copyCurrentFrame(host); return;
@@ -231,6 +239,7 @@ void EditorCommandController::handleKeyDown(IEditorCommandHost& host, WPARAM key
         case VK_SPACE: host.setSpacePanHeld(true); return;
         case VK_ESCAPE:
             if (tools.handleEscape(doc, out)) host.applyToolOutcome(out);
+            else if (host.tryResumePausedReview()) return;
             else host.hideEditorWindow();
             return;
         case VK_RETURN:

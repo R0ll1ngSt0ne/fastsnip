@@ -310,6 +310,15 @@ void EditorWindow::handleReviewBannerAction(const ReviewBannerAction& action) {
     }
 }
 
+void EditorWindow::clearBackedFileIfMatches(const std::wstring& deletedPath) {
+    if (backedFilePath_.empty() || deletedPath.empty()) return;
+    if (_wcsicmp(backedFilePath_.c_str(), deletedPath.c_str()) == 0) {
+        backedFilePath_.clear();
+        lastManualSaveSig_ = EditorCommandController::computeRevisionSignature(doc_);
+        updateWindowTitle();
+    }
+}
+
 void EditorWindow::setRecentEntries(std::vector<RecentCaptureEntry> entries, bool loading) {
     recentsPanel_.setEntries(std::move(entries), loading);
     if (isVisible()) render();
@@ -424,9 +433,11 @@ Vec2 EditorWindow::imageToScreen(Vec2 img) const noexcept {
 ToolbarState EditorWindow::buildToolbarState() const noexcept {
     ToolbarState s;
     s.activeTool = tools_.activeTool();
+    s.selectedAnnotationKind = tools_.selectedAnnotationKind(doc_);
     s.activeColor = tools_.activeColor();
     s.strokeWidth = tools_.strokeWidth();
     s.effectiveDiameter = tools_.effectiveBrushDiameter();
+    s.pixelateBlockSize = tools_.pixelateBlockSize();
     s.shapeFilled = tools_.shapeFilled();
     s.textFontSize = tools_.textFontSize();
     s.textBold = tools_.textBold();
@@ -449,6 +460,13 @@ void EditorWindow::applyOutcome(const ToolEventOutcome& outcome) {
     if (outcome.releasePointer) ReleaseCapture();
     if (outcome.startCaretTimer) SetTimer(hwnd_, kTimerCaret, 520, nullptr);
     if (outcome.stopCaretTimer) KillTimer(hwnd_, kTimerCaret);
+    if (outcome.canvasExpansion.expanded()) {
+        viewport_.compensateCanvasExpansion(
+            outcome.canvasExpansion.padLeft,
+            outcome.canvasExpansion.padTop,
+            outcome.canvasExpansion.padRight,
+            outcome.canvasExpansion.padBottom);
+    }
     if (outcome.invalidateBitmap) invalidateBitmapCache();
     if (outcome.zoomFitRequested && !doc_.empty()) {
         const auto& img = doc_.activeFrame().image();
@@ -610,6 +628,9 @@ void EditorWindow::render() {
     chrome_.renderResizeGrip(rt_.Get(), chromeState);
     chrome_.renderToast(rt_.Get(), chromeState);
     toolbar_.renderTooltip(rt_.Get(), static_cast<float>(clientW_));
+    if (showRecentsPanel_) {
+        recentsPanel_.renderTooltip(rt_.Get(), recentsPanelRect(), static_cast<float>(clientW_));
+    }
 
     if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
         invalidateBitmapCache();
@@ -777,12 +798,18 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             const float my = static_cast<float>(pt.y);
             const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
 
-            // Adobe-style Alt + Mouse Wheel resizes brush/stroke right on the picture!
+            // Adobe-style Alt + Mouse Wheel resizes brush/stroke/block/font right on the picture!
             if ((GetKeyState(VK_MENU) & 0x8000) != 0) {
-                const float step = (tools_.strokeWidth() >= 16.0f) ? 3.0f : (tools_.strokeWidth() >= 8.0f ? 2.0f : 1.0f);
-                tools_.setStrokeWidth(doc_, tools_.strokeWidth() + (delta > 0 ? step : -step));
-                showBrushHudBriefly();
-                render();
+                if (tools_.usesPixelateSlider(doc_)) {
+                    tools_.setPixelateBlockSize(doc_, tools_.pixelateBlockSize() + (delta > 0 ? 2 : -2));
+                    render();
+                } else if (tools_.usesTextSizing(doc_)) {
+                    applyOutcome(tools_.adjustTextSize(doc_, delta > 0 ? 3.0f : -3.0f));
+                } else {
+                    const float step = (tools_.strokeWidth() >= 16.0f) ? 3.0f : (tools_.strokeWidth() >= 8.0f ? 2.0f : 1.0f);
+                    applyOutcome(tools_.setStrokeWidth(doc_, tools_.strokeWidth() + (delta > 0 ? step : -step)));
+                    showBrushHudBriefly();
+                }
                 return 0;
             }
             if (showRecentsPanel_ && recentsPanel_.onMouseWheel(delta, mx, my, recentsPanelRect())) {
@@ -891,7 +918,11 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             if (showRecentsPanel_ && mx <= RecentCapturesPanel::kWidth && my <= recentsPanelRect().bottom) {
                 if (auto click = recentsPanel_.onClick(mx, my, recentsPanelRect())) {
-                    if (onSelectRecent_) {
+                    if (click->kind == RecentActionKind::OpenFolder) {
+                        if (onOpenAutoSaveFolder_) onOpenAutoSaveFolder_();
+                    } else if (click->kind == RecentActionKind::DeleteCapture) {
+                        if (onDeleteRecent_) onDeleteRecent_(click->path, click->isDirectory);
+                    } else if (onSelectRecent_) {
                         showToast(L"Loading screenshot...");
                         onSelectRecent_(click->path, click->isDirectory);
                     }
@@ -949,8 +980,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             if (isBrushSizingDrag_) {
                 const float dx = mx - brushDragAnchorX_;
-                tools_.setStrokeWidth(doc_, brushDragStartWidth_ + dx * 0.16f, false);
-                render();
+                applyOutcome(tools_.setStrokeWidth(doc_, brushDragStartWidth_ + dx * 0.16f, false));
                 return 0;
             }
             if (viewport_.isPanning()) {
@@ -959,12 +989,16 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 return 0;
             }
 
-            std::optional<float> draggedStroke;
-            const bool tbChanged = toolbar_.onMouseMove(mx, my, draggedStroke);
-            if (draggedStroke.has_value()) {
-                tools_.setStrokeWidth(doc_, *draggedStroke, false);
-                showBrushHudBriefly();
-                render();
+            std::optional<ToolbarAction> draggedAction;
+            const bool tbChanged = toolbar_.onMouseMove(mx, my, draggedAction);
+            if (draggedAction.has_value()) {
+                if (draggedAction->kind == ToolbarActionKind::SelectPixelateBlockSize) {
+                    tools_.setPixelateBlockSize(doc_, draggedAction->pixelateBlockSize, false);
+                    render();
+                } else {
+                    applyOutcome(tools_.setStrokeWidth(doc_, draggedAction->strokeWidth, false));
+                    showBrushHudBriefly();
+                }
                 return 0;
             }
 

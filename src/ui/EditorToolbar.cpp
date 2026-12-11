@@ -10,7 +10,7 @@ using Microsoft::WRL::ComPtr;
 
 EditorToolbar::EditorToolbar(D2DContext& d2d) : d2d_(d2d) {}
 
-float EditorToolbar::sliderValueFromX(float x) const noexcept {
+float EditorToolbar::strokeWidthFromSliderX(float x) const noexcept {
     const float trackL = sliderRect_.left + 8.0f;
     const float trackR = sliderRect_.right - 44.0f;
     const float t = std::clamp((x - trackL) / std::max(1.0f, trackR - trackL), 0.0f, 1.0f);
@@ -19,10 +19,45 @@ float EditorToolbar::sliderValueFromX(float x) const noexcept {
     return std::round(val);
 }
 
+int EditorToolbar::pixelateBlockFromSliderX(float x) const noexcept {
+    const float trackL = sliderRect_.left + 8.0f;
+    const float trackR = sliderRect_.right - 44.0f;
+    const float t = std::clamp((x - trackL) / std::max(1.0f, trackR - trackL), 0.0f, 1.0f);
+    return std::clamp(static_cast<int>(std::round(4.0f + t * 44.0f)), 4, 48);
+}
+
+ToolbarAction EditorToolbar::makeSliderAction(float x) const noexcept {
+    if (sliderMode_ == SliderMode::PixelateBlock) {
+        ToolbarAction act{ToolbarActionKind::SelectPixelateBlockSize};
+        act.pixelateBlockSize = pixelateBlockFromSliderX(x);
+        return act;
+    }
+    ToolbarAction act{ToolbarActionKind::SelectStrokeWidth};
+    act.strokeWidth = strokeWidthFromSliderX(x);
+    return act;
+}
+
+bool EditorToolbar::hasColorSwatches() const noexcept {
+    for (const auto& item : items_) {
+        if (item.isSwatch || item.action.kind == ToolbarActionKind::PickCustomColor) return true;
+    }
+    return false;
+}
+
+bool EditorToolbar::hasButtonAction(ToolbarActionKind kind) const noexcept {
+    for (const auto& item : items_) {
+        if (item.action.kind == kind) return true;
+    }
+    return false;
+}
+
 void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
     width_ = windowWidth;
     items_.clear();
-    hasSlider_ = false;
+    sliderMode_ = SliderMode::None;
+    sliderTooltip_.clear();
+    inlineReadoutText_.clear();
+    inlineReadoutMuted_ = false;
 
     // --- Row 1: Recents + Primary Tools (Left) + Export & Settings (Right) ---
     float x = 10.0f;
@@ -147,6 +182,47 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
         sx += w + 4.0f;
     };
 
+    auto addColorSwatches = [&]() {
+        for (const auto& col : EditorPalette::kSwatches) {
+            ButtonItem b;
+            b.rect = D2D1::RectF(sx, subTop + 2.0f, sx + 22.0f, subTop + subH - 2.0f);
+            b.action = {ToolbarActionKind::SelectColor, ToolKind::Select, col};
+            b.isSwatch = true;
+            b.swatchColor = col;
+            b.active = (state.activeColor == col);
+            b.tooltip = L"Select Color";
+            items_.push_back(std::move(b));
+            sx += 25.0f;
+        }
+        addSubPill(ToolbarActionKind::PickCustomColor, L"...", L"Custom Color Picker", 28.0f, false);
+        sx += 10.0f;
+    };
+
+    auto addStrokeSlider = [&](const wchar_t* tip) {
+        sliderMode_ = SliderMode::StrokeWidth;
+        sliderRect_ = D2D1::RectF(sx, subTop, sx + 158.0f, subTop + subH);
+        sliderTooltip_ = tip;
+        sx += 166.0f;
+    };
+
+    auto addPixelateSlider = [&]() {
+        sliderMode_ = SliderMode::PixelateBlock;
+        sliderRect_ = D2D1::RectF(sx, subTop, sx + 168.0f, subTop + subH);
+        sliderTooltip_ = L"Pixelate Block Size (4-48 px) — Drag slider, [ / ], or Alt+Wheel";
+        sx += 176.0f;
+    };
+
+    auto addTextControls = [&]() {
+        addSubPill(ToolbarActionKind::TextSizeDown, L"A-", L"Decrease Font Size ([)", 32.0f);
+        inlineReadoutText_ = std::to_wstring(static_cast<int>(std::round(state.textFontSize))) + L"pt";
+        inlineReadoutRect_ = D2D1::RectF(sx, subTop, sx + 38.0f, subTop + subH);
+        inlineReadoutMuted_ = false;
+        sx += 42.0f;
+        addSubPill(ToolbarActionKind::TextSizeUp, L"A+", L"Increase Font Size (])", 32.0f);
+        addSubPill(ToolbarActionKind::ToggleTextBold, L"Bold", L"Toggle Bold Text", 44.0f, state.textBold);
+        addSubPill(ToolbarActionKind::ToggleTextBackdrop, L"Pill BG", L"Toggle Dark Text Backdrop Pill", 54.0f, state.textBackdrop);
+    };
+
     if (state.activeTool == ToolKind::Tear) {
         addSubPill(ToolbarActionKind::TearToggleTop, L"Top", L"Toggle Jagged Top Edge", 40.0f, state.tearBorder.top);
         addSubPill(ToolbarActionKind::TearToggleBottom, L"Bot", L"Toggle Jagged Bottom Edge", 40.0f, state.tearBorder.bottom);
@@ -179,48 +255,76 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
                        136.0f,
                        state.applyAllFrames);
         }
-    } else {
-        // Color swatches
-        for (const auto& col : EditorPalette::kSwatches) {
-            ButtonItem b;
-            b.rect = D2D1::RectF(sx, subTop + 2.0f, sx + 22.0f, subTop + subH - 2.0f);
-            b.action = {ToolbarActionKind::SelectColor, ToolKind::Select, col};
-            b.isSwatch = true;
-            b.swatchColor = col;
-            b.active = (state.activeColor == col);
-            b.tooltip = L"Select Color";
-            items_.push_back(std::move(b));
-            sx += 25.0f;
+    } else if (state.activeTool == ToolKind::EraseAnnotation ||
+               state.activeTool == ToolKind::ErasePixel ||
+               state.activeTool == ToolKind::EraseWholeObject) {
+        // Eraser modes: ONLY Eraser Mode selector + Eraser Size slider (zero irrelevant color swatches!)
+        const wchar_t* modeLbl = L"Mode: Selective Mask";
+        const wchar_t* modeTip = L"Non-destructively masks touched circular regions on any annotation layer — click to switch";
+        if (state.eraserMode == EraserMode::ImagePixels) {
+            modeLbl = L"Mode: Erase Image Pixels";
+            modeTip = L"Paints circular transparent holes into the base screenshot — click to switch";
+        } else if (state.eraserMode == EraserMode::WholeObject) {
+            modeLbl = L"Mode: Whole Object";
+            modeTip = L"Deletes entire annotation object on touch — click to switch";
         }
-        addSubPill(ToolbarActionKind::PickCustomColor, L"...", L"Custom Color Picker", 28.0f, false);
-        sx += 10.0f;
-
-        // Interactive continuous Adobe-style Brush/Stroke Size Slider (1..64 px)
-        hasSlider_ = true;
-        sliderRect_ = D2D1::RectF(sx, subTop, sx + 158.0f, subTop + subH);
-        sx += 166.0f;
-
-        // Tool-specific toggles
+        addSubPill(ToolbarActionKind::CycleEraseMode, modeLbl, modeTip, 166.0f, true);
+        sx += 8.0f;
+        addStrokeSlider(L"Eraser Diameter — Drag slider, [ / ], Alt+Wheel, or Alt+Right-Drag on canvas");
+    } else if (state.activeTool == ToolKind::Pixelate) {
+        // Pixelate tool: ONLY Block Size slider (zero irrelevant color swatches!)
+        addPixelateSlider();
+    } else if (state.activeTool == ToolKind::Text) {
+        // Text tool: Color swatches + font size / Bold / Pill BG (NO irrelevant stroke width slider!)
+        addColorSwatches();
+        addTextControls();
+    } else if (state.activeTool == ToolKind::Select) {
+        // Select mode: dynamically reveal ONLY controls relevant to the selected annotation!
+        if (!state.selectedAnnotationKind.has_value()) {
+            inlineReadoutText_ = L"Click an annotation to select, move, resize, or edit  (Del removes)";
+            inlineReadoutRect_ = D2D1::RectF(sx + 2.0f, subTop, sx + 430.0f, subTop + subH);
+            inlineReadoutMuted_ = true;
+            sx += 434.0f;
+        } else {
+            switch (*state.selectedAnnotationKind) {
+                case AnnotationKind::Pixelate:
+                    addPixelateSlider();
+                    break;
+                case AnnotationKind::Text:
+                    addColorSwatches();
+                    addTextControls();
+                    break;
+                case AnnotationKind::Rect:
+                case AnnotationKind::Ellipse:
+                    addColorSwatches();
+                    addStrokeSlider(L"Shape Stroke Width — Drag slider, [ / ], or Alt+Wheel");
+                    addSubPill(ToolbarActionKind::ToggleFilled, state.shapeFilled ? L"Filled: ON" : L"Filled: OFF", L"Toggle Translucent Fill", 76.0f, state.shapeFilled);
+                    break;
+                case AnnotationKind::StepBadge:
+                    addColorSwatches();
+                    addStrokeSlider(L"Step Badge Size — Drag slider, [ / ], or Alt+Wheel");
+                    break;
+                case AnnotationKind::Pen:
+                case AnnotationKind::Highlighter:
+                case AnnotationKind::Arrow:
+                case AnnotationKind::Line:
+                    addColorSwatches();
+                    addStrokeSlider(L"Stroke Width — Drag slider, [ / ], or Alt+Wheel");
+                    break;
+                case AnnotationKind::PixelErase:
+                    break;
+            }
+        }
+    } else {
+        // Drawing tools: Pen, Highlighter, Arrow, Line, Rect, Ellipse, StepBadge
+        addColorSwatches();
+        const wchar_t* tip = L"Brush / Stroke Size — Drag slider, [ / ], Alt+Wheel, or Alt+Right-Drag on canvas";
+        if (state.activeTool == ToolKind::StepBadge) {
+            tip = L"Step Badge Size — Drag slider, [ / ], or Alt+Wheel";
+        }
+        addStrokeSlider(tip);
         if (state.activeTool == ToolKind::Rect || state.activeTool == ToolKind::Ellipse) {
             addSubPill(ToolbarActionKind::ToggleFilled, state.shapeFilled ? L"Filled: ON" : L"Filled: OFF", L"Toggle Translucent Fill", 76.0f, state.shapeFilled);
-        } else if (state.activeTool == ToolKind::Text) {
-            addSubPill(ToolbarActionKind::TextSizeDown, L"A-", L"Decrease Font Size", 32.0f);
-            addSubPill(ToolbarActionKind::TextSizeUp, L"A+", L"Increase Font Size", 32.0f);
-            addSubPill(ToolbarActionKind::ToggleTextBold, L"Bold", L"Toggle Bold Text", 44.0f, state.textBold);
-            addSubPill(ToolbarActionKind::ToggleTextBackdrop, L"Pill BG", L"Toggle Dark Text Backdrop Pill", 54.0f, state.textBackdrop);
-        } else if (state.activeTool == ToolKind::EraseAnnotation ||
-                   state.activeTool == ToolKind::ErasePixel ||
-                   state.activeTool == ToolKind::EraseWholeObject) {
-            const wchar_t* modeLbl = L"Mode: Selective Drawing";
-            const wchar_t* modeTip = L"Carves only touched circle from drawings & dynamically masks Arrows/Shapes — click to switch";
-            if (state.eraserMode == EraserMode::ImagePixels) {
-                modeLbl = L"Mode: Erase Image Pixels";
-                modeTip = L"Paints circular transparent holes into the base screenshot — click to switch";
-            } else if (state.eraserMode == EraserMode::WholeObject) {
-                modeLbl = L"Mode: Whole Object";
-                modeTip = L"Deletes entire annotation object on touch — click to switch";
-            }
-            addSubPill(ToolbarActionKind::CycleEraseMode, modeLbl, modeTip, 166.0f, true);
         }
     }
 
@@ -322,12 +426,26 @@ void EditorToolbar::render(ID2D1RenderTarget* rt, const ToolbarState& state) con
         }
     }
 
-    // Render interactive Brush/Stroke Size Slider
-    if (hasSlider_) {
+    // Render inline readout (Text font pt or Select-mode hint)
+    if (!inlineReadoutText_.empty()) {
+        auto rFmt = d2d_.createTextFormat(inlineReadoutMuted_ ? 11.5f : 11.0f, !inlineReadoutMuted_,
+                                          inlineReadoutMuted_ ? L"Segoe UI" : L"Consolas");
+        if (rFmt) {
+            rFmt->SetTextAlignment(inlineReadoutMuted_ ? DWRITE_TEXT_ALIGNMENT_LEADING : DWRITE_TEXT_ALIGNMENT_CENTER);
+            rFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            rt->DrawTextW(inlineReadoutText_.c_str(), static_cast<UINT32>(inlineReadoutText_.size()),
+                          rFmt.Get(), inlineReadoutRect_, inlineReadoutMuted_ ? muted.Get() : text.Get());
+        }
+    }
+
+    // Render interactive contextual size slider (Stroke/Brush/Eraser OR Pixelate Block Size)
+    if (sliderMode_ != SliderMode::None) {
         const float midY = (sliderRect_.top + sliderRect_.bottom) * 0.5f;
         const float trackL = sliderRect_.left + 8.0f;
         const float trackR = sliderRect_.right - 44.0f;
-        const float norm = std::pow(std::clamp((state.strokeWidth - 1.0f) / 63.0f, 0.0f, 1.0f), 1.0f / 1.55f);
+        const float norm = (sliderMode_ == SliderMode::PixelateBlock)
+            ? std::clamp((static_cast<float>(state.pixelateBlockSize) - 4.0f) / 44.0f, 0.0f, 1.0f)
+            : std::pow(std::clamp((state.strokeWidth - 1.0f) / 63.0f, 0.0f, 1.0f), 1.0f / 1.55f);
         const float knobX = trackL + norm * (trackR - trackL);
 
         // Track background + filled active segment
@@ -339,8 +457,11 @@ void EditorToolbar::render(ID2D1RenderTarget* rt, const ToolbarState& state) con
         rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midY), kr, kr), white.Get());
         rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midY), kr, kr), active.Get(), 1.5f);
 
-        // Live effective pixel diameter readout
-        const std::wstring pxLbl = std::to_wstring(static_cast<int>(std::round(state.effectiveDiameter))) + L"px";
+        // Live effective pixel readout
+        const int readoutPx = (sliderMode_ == SliderMode::PixelateBlock)
+            ? state.pixelateBlockSize
+            : static_cast<int>(std::round(state.effectiveDiameter));
+        const std::wstring pxLbl = std::to_wstring(readoutPx) + L"px";
         if (auto mono = d2d_.createTextFormat(11.0f, true, L"Consolas")) {
             mono->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             mono->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -355,8 +476,10 @@ void EditorToolbar::renderTooltip(ID2D1RenderTarget* rt, float windowWidth) cons
     std::wstring tipText;
     D2D1_RECT_F anchorRect{};
 
-    if (sliderHovered_ && hasSlider_ && !draggingSlider_) {
-        tipText = L"Brush / Stroke Size — Drag slider, [ / ], Alt+Wheel, or Alt+Right-Drag on canvas";
+    if (sliderHovered_ && sliderMode_ != SliderMode::None && !draggingSlider_) {
+        tipText = sliderTooltip_.empty()
+            ? L"Brush / Stroke Size — Drag slider, [ / ], Alt+Wheel, or Alt+Right-Drag on canvas"
+            : sliderTooltip_;
         anchorRect = sliderRect_;
     } else if (hoverIndex_ >= 0 && static_cast<size_t>(hoverIndex_) < items_.size()) {
         tipText = items_[static_cast<size_t>(hoverIndex_)].tooltip;
@@ -391,14 +514,14 @@ void EditorToolbar::renderTooltip(ID2D1RenderTarget* rt, float windowWidth) cons
     rt->DrawTextLayout(D2D1::Point2F(tx + 9.0f, ty + 4.0f), layout.Get(), fg.Get());
 }
 
-bool EditorToolbar::onMouseMove(float x, float y, std::optional<float>& outDraggedStrokeWidth) {
-    outDraggedStrokeWidth.reset();
-    if (draggingSlider_ && hasSlider_) {
-        outDraggedStrokeWidth = sliderValueFromX(x);
+bool EditorToolbar::onMouseMove(float x, float y, std::optional<ToolbarAction>& outDraggedAction) {
+    outDraggedAction.reset();
+    if (draggingSlider_ && sliderMode_ != SliderMode::None) {
+        outDraggedAction = makeSliderAction(x);
         return true;
     }
 
-    const bool overSlider = hasSlider_ && x >= sliderRect_.left && x <= sliderRect_.right &&
+    const bool overSlider = (sliderMode_ != SliderMode::None) && x >= sliderRect_.left && x <= sliderRect_.right &&
                             y >= sliderRect_.top && y <= sliderRect_.bottom;
     int hit = -1;
     if (!overSlider) {
@@ -422,10 +545,10 @@ void EditorToolbar::onMouseLeave() {
 }
 
 std::optional<ToolbarAction> EditorToolbar::onMouseDown(float x, float y) {
-    if (hasSlider_ && x >= sliderRect_.left && x <= sliderRect_.right &&
+    if (sliderMode_ != SliderMode::None && x >= sliderRect_.left && x <= sliderRect_.right &&
         y >= sliderRect_.top && y <= sliderRect_.bottom) {
         draggingSlider_ = true;
-        return ToolbarAction{ToolbarActionKind::SelectStrokeWidth, ToolKind::Select, {}, sliderValueFromX(x)};
+        return makeSliderAction(x);
     }
     for (const auto& item : items_) {
         const auto& r = item.rect;

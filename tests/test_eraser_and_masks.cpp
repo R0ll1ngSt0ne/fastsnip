@@ -74,7 +74,7 @@ void testSelectivePartialEraserAndDynamicArrowMask() {
     pen.kind = AnnotationKind::Pen;
     pen.strokeWidth = 4.0f;
     pen.points = {{20.0f, 50.0f}, {120.0f, 50.0f}, {220.0f, 50.0f}};
-    doc.addAnnotation(pen);
+    const uint64_t penId = doc.addAnnotation(pen);
 
     Annotation arrow;
     arrow.kind = AnnotationKind::Arrow;
@@ -83,12 +83,13 @@ void testSelectivePartialEraserAndDynamicArrowMask() {
     arrow.end = {220.0f, 130.0f};
     const uint64_t arrowId = doc.addAnnotation(arrow);
 
+    // Erasing a Pen stroke attaches a non-destructive mask WITHOUT splitting or altering spline points!
     CHECK(doc.eraseDrawingPortionsAt({120.0f, 50.0f}, 20.0f));
-    int penPieces = 0;
-    for (const auto& a : doc.annotations()) {
-        if (a.kind == AnnotationKind::Pen) ++penPieces;
-    }
-    CHECK(penPieces == 2);
+    const Annotation* maskedPen = doc.findAnnotation(penId);
+    CHECK(maskedPen != nullptr);
+    CHECK(maskedPen->points.size() == 3);
+    CHECK(std::abs(maskedPen->points[1].x - 120.0f) < 1e-4f);
+    CHECK(maskedPen->maskStrokes.size() == 1);
     const Annotation* intactArrow = doc.findAnnotation(arrowId);
     CHECK(intactArrow != nullptr && intactArrow->maskStrokes.empty());
 
@@ -194,12 +195,13 @@ void testInteractiveEraserControllerAndMultiMask() {
     CHECK(((afterDrag3.sampleArgb(200, 120) >> 16) & 0xFF) < 35);
     CHECK(((afterDrag3.sampleArgb(245, 120) >> 16) & 0xFF) < 35);
 
-    // Pen partial erase + off-stroke drift preserves both surviving pieces
+    // Pen non-destructive masking + off-stroke drift preserves exact original spline points
     tools.setActiveTool(doc, ToolKind::Pen, out);
     tools.setStrokeWidth(doc, 6.0f);
     tools.onPointerDown(doc, {40.0f, 50.0f}, 1.0f);
     for (int x = 44; x <= 260; x += 4) tools.onPointerMove(doc, {static_cast<float>(x), 50.0f}, false);
     tools.onPointerUp(doc, 5);
+    const size_t origPenPts = doc.activeFrame().annotations().back().points.size();
 
     tools.setActiveTool(doc, ToolKind::EraseAnnotation, out);
     tools.onPointerDown(doc, {150.0f, 20.0f}, 1.0f);
@@ -209,28 +211,43 @@ void testInteractiveEraserControllerAndMultiMask() {
     tools.onPointerUp(doc, 6);
 
     int penCount = 0;
+    size_t penMasks1 = 0;
     for (const auto& a : doc.activeFrame().annotations()) {
         if (a.kind == AnnotationKind::Pen) {
             ++penCount;
-            CHECK(a.points.size() >= 10);
+            CHECK(a.points.size() == origPenPts);
+            penMasks1 = a.maskStrokes.size();
         }
     }
-    CHECK(penCount == 2);
+    CHECK(penCount == 1);
+    CHECK(penMasks1 == 1);
     const FrameBuffer afterPen = renderWithDraft(d2d, renderer, doc.activeFrame(), tools.activeDraft());
     CHECK(((afterPen.sampleArgb(80, 50) >> 16) & 0xFF) > 180);
     CHECK(((afterPen.sampleArgb(150, 50) >> 16) & 0xFF) < 35);
     CHECK(((afterPen.sampleArgb(220, 50) >> 16) & 0xFF) > 180);
 
-    // Fast single-jump swipe splits Pen again without affecting Arrow masks
+    // Fast single-jump swipe adds a 2nd accumulated mask stroke on Pen without affecting Arrow masks
     tools.onPointerDown(doc, {85.0f, 25.0f}, 1.0f);
     tools.onPointerMove(doc, {85.0f, 75.0f}, false);
     tools.onPointerUp(doc, 7);
     int penCount2 = 0;
+    size_t penMasks2 = 0;
     for (const auto& a : doc.activeFrame().annotations()) {
-        if (a.kind == AnnotationKind::Pen) ++penCount2;
+        if (a.kind == AnnotationKind::Pen) {
+            ++penCount2;
+            CHECK(a.points.size() == origPenPts);
+            penMasks2 = a.maskStrokes.size();
+        }
     }
-    CHECK(penCount2 == 3);
+    CHECK(penCount2 == 1);
+    CHECK(penMasks2 == 2);
     CHECK(doc.activeFrame().annotations()[0].maskStrokes.size() == 3);
+    const FrameBuffer afterPen2 = renderWithDraft(d2d, renderer, doc.activeFrame(), tools.activeDraft());
+    CHECK(((afterPen2.sampleArgb(55, 50) >> 16) & 0xFF) > 180);
+    CHECK(((afterPen2.sampleArgb(85, 50) >> 16) & 0xFF) < 35);
+    CHECK(((afterPen2.sampleArgb(118, 50) >> 16) & 0xFF) > 180);
+    CHECK(((afterPen2.sampleArgb(150, 50) >> 16) & 0xFF) < 35);
+    CHECK(((afterPen2.sampleArgb(220, 50) >> 16) & 0xFF) > 180);
 
     // 180-deg back-and-forth hairpin scrub + separate click-dot on Arrow both render cleanly
     CaptureDocument doc2;
@@ -272,22 +289,32 @@ void testInteractiveEraserControllerAndMultiMask() {
     CHECK(((beforeCurve.sampleArgb(150, 25) >> 16) & 0xFF) < 35);  // Sharp triangle vertex is empty
     CHECK(((beforeCurve.sampleArgb(164, 67) >> 16) & 0xFF) > 180); // Exact smooth Bezier crest is red!
 
-    // Erase a small bite strictly at the left start tail (25, 155)
+    // Erase a small bite right on the smooth Bezier crest (164, 67) AND verify untouched spline points
     CHECK(curveDoc.eraseDrawingPortionsAt({25.0f, 155.0f}, 12.0f));
+    CHECK(curveDoc.annotations().size() == 1);
+    CHECK(curveDoc.annotations()[0].points.size() == 3);
+    CHECK(curveDoc.annotations()[0].maskStrokes.size() == 1);
     const FrameBuffer afterCurve = renderWithDraft(d2d, renderer, curveDoc, nullptr);
     CHECK(((afterCurve.sampleArgb(25, 155) >> 16) & 0xFF) < 35);   // Left tail erased cleanly
     CHECK(((afterCurve.sampleArgb(150, 25) >> 16) & 0xFF) < 35);   // STILL NOT flattened into spiky triangle!
     CHECK(((afterCurve.sampleArgb(164, 67) >> 16) & 0xFF) > 180);  // Exact smooth Bezier crest 100% preserved!
-    // Verify untouched right side (x >= 70) stayed virtually pixel-identical (no smoothing loss anywhere!)
+    // Verify untouched right side (x >= 70) stayed 100.0% pixel-identical (0.00px distortion!)
     int diffPixels = 0;
     for (int y = 0; y < 200; ++y) {
         for (int x = 70; x < 320; ++x) {
             const int r0 = (beforeCurve.sampleArgb(x, y) >> 16) & 0xFF;
             const int r1 = (afterCurve.sampleArgb(x, y) >> 16) & 0xFF;
-            if (std::abs(r0 - r1) > 40) ++diffPixels;
+            if (std::abs(r0 - r1) > 2) ++diffPixels;
         }
     }
     CHECK(diffPixels == 0);
+
+    // Also verify erasing directly on the curved Bezier crest hits & masks cleanly
+    CHECK(curveDoc.eraseDrawingPortionsAt({164.0f, 67.0f}, 12.0f));
+    CHECK(curveDoc.annotations()[0].maskStrokes.size() == 2);
+    const FrameBuffer afterCrestBite = renderWithDraft(d2d, renderer, curveDoc, nullptr);
+    CHECK(((afterCrestBite.sampleArgb(164, 67) >> 16) & 0xFF) < 35);
+    CHECK(((afterCrestBite.sampleArgb(240, 120) >> 16) & 0xFF) > 180);
 }
 
 struct Registrar {

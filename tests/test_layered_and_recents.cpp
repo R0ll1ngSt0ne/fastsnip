@@ -5,6 +5,7 @@
 #include "storage/AutoSaveQueue.h"
 #include "storage/LayeredDocumentIO.h"
 #include "storage/RecentCapturesService.h"
+#include "ui/RecentCapturesPanel.h"
 
 #include <filesystem>
 #include <functional>
@@ -88,7 +89,7 @@ void testLayeredFsnipRoundTripAndEmbeddedThumb() {
     FrameBuffer thumb;
     int frameCountHint = 0;
     CHECK(LayeredDocumentIO::readEmbeddedThumbnail(fsnipFile.wstring(), thumb, &frameCountHint));
-    CHECK(thumb.isValid() && thumb.width <= 144 && thumb.height <= 90);
+    CHECK(thumb.isValid() && thumb.width <= 256 && thumb.height <= 256);
     CHECK(frameCountHint == 2);
 
     CaptureDocument loaded;
@@ -167,9 +168,34 @@ void testAsyncRecentCapturesAndLocalThumbCache() {
         loadedDoc = std::move(d);
     });
     recents.waitForIdle();
-    recents.shutdown();
-
     CHECK(!loadedDoc.empty() && loadedDoc.frameAt(0).image().width == 180);
+
+    // Verify RecentCapturesPanel header Open-Folder button, card Open, and card Delete hit-testing
+    D2DContext d2d;
+    CHECK(d2d.initialize());
+    RecentCapturesPanel panel(d2d);
+    panel.setEntries(pass1Entries, false);
+    const D2D1_RECT_F bounds = D2D1::RectF(0.0f, 80.0f, RecentCapturesPanel::kWidth, 600.0f);
+    // Open Folder button sits at top-right of header (bounds.right - 30 .. bounds.right - 6, top + 4 .. top + 26)
+    auto folderAct = panel.onClick(bounds.right - 16.0f, bounds.top + 15.0f, bounds);
+    CHECK(folderAct.has_value() && folderAct->kind == RecentActionKind::OpenFolder);
+    // Card #0 sits at y = 80 + 31 + 10 = 121..207, x = 11..155; Delete button sits at bottom-right of card (131..151, 185..203)
+    auto openAct = panel.onClick(50.0f, 150.0f, bounds);
+    CHECK(openAct.has_value() && openAct->kind == RecentActionKind::OpenCapture && openAct->path == pass1Entries[0].path);
+    auto delAct = panel.onClick(142.0f, 194.0f, bounds);
+    CHECK(delAct.has_value() && delAct->kind == RecentActionKind::DeleteCapture && delAct->path == pass1Entries[0].path);
+
+    // Verify async deleteCaptureAsync removes the file cleanly without blocking
+    bool delOk = false;
+    std::wstring delPath;
+    recents.deleteCaptureAsync(pass1Entries[0].path, [&](bool ok, std::wstring p) {
+        delOk = ok;
+        delPath = std::move(p);
+    });
+    recents.waitForIdle();
+    recents.shutdown();
+    CHECK(delOk && delPath == pass1Entries[0].path);
+    CHECK(!fs::exists(pass1Entries[0].path));
 }
 
 struct Registrar {

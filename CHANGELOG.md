@@ -2,6 +2,27 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [1.5.0] - 2026-12-11
+
+### Added
+- **Windows Explorer Thumbnail Preview Shell Extension (`FastSnipShellExt.dll`)**:
+  - Added a lightweight (`~131 KB`, static `/MT`, zero external runtime DLLs) native x64 COM `IThumbnailProvider` + `IInitializeWithStream` shell extension so `.fsnip` layered capture files render crisp live image previews directly inside Windows Explorer (safely isolated inside `dllhost.exe`).
+  - Registered strictly under per-user **`HKCU\Software\Classes`** (zero Administrator privileges required) by both the Inno Setup installer (`Tasks: associate`) and **Settings → General → Associate `.fsnip`**.
+  - Upgraded `.fsnip` v2 embedded rendered preview thumbnails to `256×256` (fully backwards-compatible with existing `.fsnip` files; unannotated legacy files seamlessly decode Frame 0 PNG at full requested thumbnail size).
+- **Auto-Expanding Canvas for Out-of-Bounds Annotations**:
+  - Placing, dragging, reshaping, resizing, or typing any annotation outside the captured image boundaries automatically expands the canvas with transparent padding, shifts existing coordinates and masks cleanly when expanding top/left, and compensates viewport pan (`EditorViewport::compensateCanvasExpansion`) so the screenshot never jumps on screen. Fully atomic with `Ctrl+Z` Undo.
+- **Recent Captures Sidebar: Direct Delete & Open Auto-Save Folder**:
+  - Added a header **Open Folder** icon button right in the Recent Captures sidebar so you can open your auto-save folder in Explorer without opening Settings.
+  - Added a per-card **Delete (Trash)** icon button that safely moves single captures or burst folders to the Windows **Recycle Bin** asynchronously on `RecentCapturesService`'s worker thread (zero UI stall even on SMB network shares), clears `backedFilePath_` if the currently open capture was deleted, and refreshes the sidebar automatically.
+- **Automatic Sequential Step Marker (`StepBadge`) Renumbering**:
+  - Deleting any step marker (via `Select + Delete` or `Whole Object` eraser) now automatically renumbers remaining markers sequentially (`1, 2, 3, 4...`) and updates `nextStepNumber` so the next placed badge continues cleanly (`Undo` restores exact original numbering).
+
+### Changed
+- **Non-Destructive Mask-Based Freehand Erasing**:
+  - Replaced polyline/spline splitting on `Pen`, `Highlighter`, `Line`, and outline shapes with the same non-destructive dynamic geometric mask (`Annotation::maskStrokes`, rendered via Direct2D `D2D1_COMBINE_MODE_EXCLUDE`) used for Arrows, plus exact midpoint quadratic Bézier spline hit-testing — preserving 100% original curve smoothness with 0.00 px distortion.
+- **Tool-Specific Contextual Sub-Toolbar Controls**:
+  - Audited every `ToolKind` and `Select` annotation kind in `EditorToolbar` so only controls relevant to the active tool appear: hides color swatches in Eraser, Pixelate, Crop, Tear, and unselected Select modes; hides the stroke-width slider in Text mode (adding a live `pt` readout); exposes an interactive **Pixelate Block Size (`4–48 px`)** slider wired to `CanvasToolController`, `[`/`]`, and `Alt+Wheel`; and lets Select mode edit `Filled`, `Bold`, `Pill BG`, font size, and pixelate block size live on selected annotations.
+
 ## [1.4.0] - 2026-12-11
 
 ### Added

@@ -184,6 +184,7 @@ void CaptureDocument::copyAnnotationsFromActiveToAll() {
         for (const auto& ann : srcAnns) {
             frames_[i].addAnnotation(ann);
         }
+        frames_[i].expandCanvasToFitAnnotations();
     }
 }
 

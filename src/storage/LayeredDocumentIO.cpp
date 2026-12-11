@@ -22,8 +22,8 @@ namespace {
 
 constexpr uint32_t kFsnipMagic = 0x504E5346u; // 'FSNP'
 constexpr uint32_t kFsnipVersion = 2u;        // v2 adds per-annotation dynamic eraser masks
-constexpr int kMaxEmbeddedThumbW = 144;
-constexpr int kMaxEmbeddedThumbH = 90;
+constexpr int kMaxEmbeddedThumbW = 256;
+constexpr int kMaxEmbeddedThumbH = 256;
 
 template <typename T>
 bool writePod(std::ofstream& ofs, const T& v) {

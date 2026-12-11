@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace fastsnip {
 
@@ -31,14 +32,41 @@ uint64_t FrameDocument::addAnnotation(Annotation ann) {
 }
 
 bool FrameDocument::removeAnnotation(uint64_t id) {
+    bool removedStepBadge = false;
     const auto it = std::remove_if(
         state_.annotations.begin(),
         state_.annotations.end(),
-        [id](const Annotation& a) { return a.id == id; });
+        [id, &removedStepBadge](const Annotation& a) {
+            if (a.id == id) {
+                if (a.kind == AnnotationKind::StepBadge) removedStepBadge = true;
+                return true;
+            }
+            return false;
+        });
     if (it == state_.annotations.end()) return false;
     state_.annotations.erase(it, state_.annotations.end());
+    if (removedStepBadge) {
+        renumberStepBadges();
+    }
     ++revision_;
     return true;
+}
+
+void FrameDocument::renumberStepBadges() noexcept {
+    std::vector<size_t> badgeIndices;
+    for (size_t i = 0; i < state_.annotations.size(); ++i) {
+        if (state_.annotations[i].kind == AnnotationKind::StepBadge) {
+            badgeIndices.push_back(i);
+        }
+    }
+    std::stable_sort(badgeIndices.begin(), badgeIndices.end(), [&](size_t a, size_t b) {
+        return state_.annotations[a].stepNumber < state_.annotations[b].stepNumber;
+    });
+    int nextNum = 1;
+    for (size_t idx : badgeIndices) {
+        state_.annotations[idx].stepNumber = nextNum++;
+    }
+    state_.nextStepNumber = nextNum;
 }
 
 Annotation* FrameDocument::findAnnotation(uint64_t id) noexcept {
@@ -66,156 +94,28 @@ std::optional<uint64_t> FrameDocument::hitTestTopAnnotation(Vec2 pt, float toler
 
 bool FrameDocument::eraseAnnotationsAt(Vec2 pt, float radius) {
     const size_t before = state_.annotations.size();
+    bool removedStepBadge = false;
     state_.annotations.erase(
         std::remove_if(
             state_.annotations.begin(),
             state_.annotations.end(),
             [&](const Annotation& a) {
-                return a.kind != AnnotationKind::PixelErase && a.hitTest(pt, radius);
+                if (a.kind != AnnotationKind::PixelErase && a.hitTest(pt, radius)) {
+                    if (a.kind == AnnotationKind::StepBadge) removedStepBadge = true;
+                    return true;
+                }
+                return false;
             }),
         state_.annotations.end());
     if (state_.annotations.size() != before) {
+        if (removedStepBadge) {
+            renumberStepBadges();
+        }
         ++revision_;
         return true;
     }
     return false;
 }
-
-namespace {
-
-std::vector<Vec2> densifyLinearPolyline(const std::vector<Vec2>& pts, float maxStep) {
-    std::vector<Vec2> out;
-    if (pts.empty()) return out;
-    out.push_back(pts[0]);
-    const float step = std::max(1.5f, maxStep);
-    for (size_t i = 1; i < pts.size(); ++i) {
-        const Vec2 a = pts[i - 1];
-        const Vec2 b = pts[i];
-        const float dist = (b - a).length();
-        const int segs = std::max(1, static_cast<int>(std::ceil(dist / step)));
-        for (int s = 1; s <= segs; ++s) {
-            const float t = static_cast<float>(s) / static_cast<float>(segs);
-            out.push_back({a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t});
-        }
-    }
-    return out;
-}
-
-// Samples the exact midpoint quadratic Bezier spline rendered by AnnotationPainter::draw
-// for Pen and Highlighter strokes so erasing never flattens smooth curves into straight chords.
-std::vector<Vec2> densifyQuadraticSpline(const std::vector<Vec2>& pts, float maxStep) {
-    if (pts.size() <= 2) return densifyLinearPolyline(pts, maxStep);
-    std::vector<Vec2> out;
-    out.reserve(pts.size() * 4);
-    const float step = std::max(1.5f, maxStep);
-
-    Vec2 cur = pts[0];
-    out.push_back(cur);
-
-    for (size_t i = 1; i + 1 < pts.size(); ++i) {
-        const Vec2 ctrl = pts[i];
-        const Vec2 next{(pts[i].x + pts[i + 1].x) * 0.5f, (pts[i].y + pts[i + 1].y) * 0.5f};
-        const float approxLen = (ctrl - cur).length() + (next - ctrl).length();
-        const int segs = std::max(1, static_cast<int>(std::ceil(approxLen / step)));
-        for (int s = 1; s <= segs; ++s) {
-            const float t = static_cast<float>(s) / static_cast<float>(segs);
-            const float u = 1.0f - t;
-            out.push_back({
-                u * u * cur.x + 2.0f * u * t * ctrl.x + t * t * next.x,
-                u * u * cur.y + 2.0f * u * t * ctrl.y + t * t * next.y,
-            });
-        }
-        cur = next;
-    }
-
-    const Vec2 last = pts.back();
-    const float tailLen = (last - cur).length();
-    const int tailSegs = std::max(1, static_cast<int>(std::ceil(tailLen / step)));
-    for (int s = 1; s <= tailSegs; ++s) {
-        const float t = static_cast<float>(s) / static_cast<float>(tailSegs);
-        out.push_back({cur.x + (last.x - cur.x) * t, cur.y + (last.y - cur.y) * t});
-    }
-    return out;
-}
-
-Vec2 intersectSegmentCircle(Vec2 insidePt, Vec2 outsidePt, Vec2 center, float radius) noexcept {
-    // Returns point on [insidePt..outsidePt] lying right on the circle boundary for crisp cut edges.
-    const Vec2 d = outsidePt - insidePt;
-    const Vec2 f = insidePt - center;
-    const float a = d.lengthSq();
-    if (a < 1e-6f) return outsidePt;
-    const float b = 2.0f * (f.x * d.x + f.y * d.y);
-    const float c = f.lengthSq() - radius * radius;
-    const float disc = b * b - 4.0f * a * c;
-    if (disc < 0.0f) return outsidePt;
-    const float sqrtDisc = std::sqrt(disc);
-    const float t1 = (-b + sqrtDisc) / (2.0f * a);
-    const float t2 = (-b - sqrtDisc) / (2.0f * a);
-    float t = -1.0f;
-    if (t1 >= 0.0f && t1 <= 1.0f) t = t1;
-    else if (t2 >= 0.0f && t2 <= 1.0f) t = t2;
-    if (t < 0.0f) return outsidePt;
-    return insidePt + d * t;
-}
-
-std::vector<Vec2> convertOutlineShapeToPolyline(const Annotation& ann) {
-    std::vector<Vec2> pts;
-    if (ann.kind == AnnotationKind::Line) {
-        pts = {ann.start, ann.end};
-    } else if (ann.kind == AnnotationKind::Rect && !ann.filled) {
-        const RectF r = RectF{ann.start.x, ann.start.y, ann.end.x, ann.end.y}.normalized();
-        pts = {{r.left, r.top}, {r.right, r.top}, {r.right, r.bottom}, {r.left, r.bottom}, {r.left, r.top}};
-    } else if (ann.kind == AnnotationKind::Ellipse && !ann.filled) {
-        const RectF r = RectF{ann.start.x, ann.start.y, ann.end.x, ann.end.y}.normalized();
-        const float cx = (r.left + r.right) * 0.5f;
-        const float cy = (r.top + r.bottom) * 0.5f;
-        const float rx = std::max(1.0f, r.width() * 0.5f);
-        const float ry = std::max(1.0f, r.height() * 0.5f);
-        constexpr int kSteps = 64;
-        constexpr float kTwoPi = 6.2831853071795864769f;
-        pts.reserve(kSteps + 1);
-        for (int i = 0; i <= kSteps; ++i) {
-            const float a = kTwoPi * static_cast<float>(i) / static_cast<float>(kSteps);
-            pts.push_back({cx + std::cos(a) * rx, cy + std::sin(a) * ry});
-        }
-    }
-    return pts;
-}
-
-std::vector<std::vector<Vec2>> splitPolylineOutsideCircle(const std::vector<Vec2>& rawPts, Vec2 center, float radius, bool isQuadraticSpline) {
-    const float maxStep = std::clamp(radius * 0.22f, 1.5f, 3.0f);
-    const auto dense = isQuadraticSpline ? densifyQuadraticSpline(rawPts, maxStep) : densifyLinearPolyline(rawPts, maxStep);
-    const float rSq = radius * radius;
-
-    std::vector<std::vector<Vec2>> pieces;
-    std::vector<Vec2> current;
-    bool prevInside = false;
-    for (size_t i = 0; i < dense.size(); ++i) {
-        const Vec2& pt = dense[i];
-        const bool inside = (pt - center).lengthSq() <= rSq;
-        if (!inside) {
-            if (i > 0 && prevInside && current.empty()) {
-                current.push_back(intersectSegmentCircle(dense[i - 1], pt, center, radius));
-            }
-            current.push_back(pt);
-        } else {
-            if (i > 0 && !prevInside && !current.empty()) {
-                current.push_back(intersectSegmentCircle(pt, dense[i - 1], center, radius));
-            }
-            if (current.size() >= 2) {
-                pieces.push_back(std::move(current));
-            }
-            current.clear();
-        }
-        prevInside = inside;
-    }
-    if (current.size() >= 2) {
-        pieces.push_back(std::move(current));
-    }
-    return pieces;
-}
-
-} // namespace
 
 bool FrameDocument::eraseDrawingPortionsAt(Vec2 center, float radius) {
     return eraseDrawingSegment(center, center, radius, false);
@@ -237,116 +137,42 @@ bool FrameDocument::eraseDrawingSegment(Vec2 prevPt, Vec2 currPt, float radius, 
     };
 
     bool modified = false;
-    // Move ownership of current annotations into `prev` and ALWAYS assign `nextList` back to
-    // `state_.annotations` at the end so an unmodified pass can NEVER leave moved-from objects behind.
-    std::vector<Annotation> prev = std::move(state_.annotations);
-    std::vector<Annotation> nextList;
-    nextList.reserve(prev.size() + 4);
-
-    for (auto& ann : prev) {
+    for (auto& ann : state_.annotations) {
         if (ann.kind == AnnotationKind::PixelErase) {
-            nextList.push_back(std::move(ann));
             continue;
         }
 
         const RectF bb = ann.boundingBox();
         if (bb.right < sweepBox.left || bb.left > sweepBox.right || bb.bottom < sweepBox.top || bb.top > sweepBox.bottom) {
-            nextList.push_back(std::move(ann));
             continue;
         }
 
-        std::vector<Vec2> polyPts;
-        bool splittable = false;
-        bool useQuadraticSpline = false;
-        AnnotationKind targetKind = ann.kind;
-
-        if (ann.kind == AnnotationKind::Pen || ann.kind == AnnotationKind::Highlighter) {
-            polyPts = ann.points;
-            splittable = true;
-            useQuadraticSpline = true;
-        } else if (ann.kind == AnnotationKind::Line ||
-                   ((ann.kind == AnnotationKind::Rect || ann.kind == AnnotationKind::Ellipse) && !ann.filled)) {
-            if (hitsSweptSegment(ann)) {
-                polyPts = convertOutlineShapeToPolyline(ann);
-                targetKind = AnnotationKind::Pen;
-                splittable = !polyPts.empty();
-            }
-        }
-
-        if (splittable) {
-            // For Pen/Highlighter splines, evaluate the actual rendered quadratic curve once before hit-test & split
-            const std::vector<Vec2> curvePts = useQuadraticSpline ? densifyQuadraticSpline(polyPts, 2.0f) : polyPts;
-            bool hitsCircle = false;
-            if (curvePts.size() == 1) {
-                hitsCircle = distancePointToSegment(curvePts[0], prevPt, currPt) <= r;
-            } else {
-                for (int s = 0; s <= sweepSteps && !hitsCircle; ++s) {
-                    const float t = (sweepSteps == 0) ? 1.0f : static_cast<float>(s) / static_cast<float>(sweepSteps);
-                    const Vec2 c{prevPt.x + (currPt.x - prevPt.x) * t, prevPt.y + (currPt.y - prevPt.y) * t};
-                    for (size_t i = 1; i < curvePts.size(); ++i) {
-                        if (distancePointToSegment(c, curvePts[i - 1], curvePts[i]) <= r) {
-                            hitsCircle = true;
-                            break;
-                        }
-                    }
-                }
-            }
-
-            if (!hitsCircle) {
-                nextList.push_back(std::move(ann));
-                continue;
-            }
-
+        // Attach a non-destructive dynamic circular mask stroke directly onto ANY touched layer
+        // (including Pen, Highlighter, Line, Shapes, Arrow, Text, StepBadge, and Pixelate)
+        // so freehand Bezier splines and vector shapes keep 100% of their original geometry.
+        if (hitsSweptSegment(ann)) {
             modified = true;
-            // Carve smoothly along the swept segment using the already-sampled Bezier curve so smoothing is 100% preserved
-            std::vector<std::vector<Vec2>> surviving = {std::move(curvePts)};
-            for (int s = 0; s <= sweepSteps; ++s) {
-                const float t = (sweepSteps == 0) ? 1.0f : static_cast<float>(s) / static_cast<float>(sweepSteps);
-                const Vec2 c{prevPt.x + (currPt.x - prevPt.x) * t, prevPt.y + (currPt.y - prevPt.y) * t};
-                std::vector<std::vector<Vec2>> nextSurviving;
-                for (const auto& piece : surviving) {
-                    auto split = splitPolylineOutsideCircle(piece, c, r, false);
-                    for (auto& sp : split) nextSurviving.push_back(std::move(sp));
+            const bool canContinue =
+                continueActiveStroke &&
+                !ann.maskStrokes.empty() &&
+                std::abs(ann.maskStrokes.back().radius - r) < 0.5f &&
+                !ann.maskStrokes.back().points.empty() &&
+                (prevPt - ann.maskStrokes.back().points.back()).length() <= 2.5f;
+            if (canContinue) {
+                auto& pts = ann.maskStrokes.back().points;
+                if ((currPt - pts.back()).length() >= 0.5f) {
+                    pts.push_back(currPt);
                 }
-                surviving = std::move(nextSurviving);
-                if (surviving.empty()) break;
+            } else {
+                MaskStroke ms;
+                ms.radius = r;
+                ms.points.push_back(prevPt);
+                if ((currPt - prevPt).length() >= 0.5f) ms.points.push_back(currPt);
+                ann.maskStrokes.push_back(std::move(ms));
             }
-            for (auto& piece : surviving) {
-                Annotation sub = ann;
-                sub.id = nextAnnotationId_++;
-                sub.kind = targetKind;
-                sub.points = std::move(piece);
-                nextList.push_back(std::move(sub));
-            }
-        } else {
-            // Structured vector object (Arrow, Text, StepBadge, filled Rect/Ellipse, Pixelate):
-            // Attach a non-destructive dynamic circular mask stroke right onto this object!
-            if (hitsSweptSegment(ann)) {
-                modified = true;
-                const bool canContinue =
-                    continueActiveStroke &&
-                    !ann.maskStrokes.empty() &&
-                    std::abs(ann.maskStrokes.back().radius - r) < 0.5f &&
-                    !ann.maskStrokes.back().points.empty() &&
-                    (prevPt - ann.maskStrokes.back().points.back()).length() <= 2.5f;
-                if (canContinue) {
-                    auto& pts = ann.maskStrokes.back().points;
-                    if ((currPt - pts.back()).length() >= 1.0f) {
-                        pts.push_back(currPt);
-                    }
-                } else {
-                    MaskStroke ms;
-                    ms.radius = r;
-                    ms.points.push_back(prevPt);
-                    if ((currPt - prevPt).length() >= 0.5f) ms.points.push_back(currPt);
-                    ann.maskStrokes.push_back(std::move(ms));
-                }
-            }
-            nextList.push_back(std::move(ann));
         }
     }
 
-    state_.annotations = std::move(nextList);
     if (modified) {
         ++revision_;
     }
@@ -414,6 +240,81 @@ bool FrameDocument::applySplitTear(const SplitTearCut& cut) {
     state_.image = std::move(next);
     ++revision_;
     return true;
+}
+
+CanvasExpansion FrameDocument::expandCanvasToFitAnnotations(int paddingPx) {
+    CanvasExpansion exp;
+    if (!state_.image.isValid() || state_.annotations.empty()) return exp;
+
+    const float curW = static_cast<float>(state_.image.width);
+    const float curH = static_cast<float>(state_.image.height);
+    float minX = 0.0f;
+    float minY = 0.0f;
+    float maxX = curW;
+    float maxY = curH;
+
+    for (const auto& ann : state_.annotations) {
+        if (ann.kind == AnnotationKind::PixelErase) continue;
+        const RectF bb = ann.boundingBox();
+        if (bb.isEmpty() && ann.kind != AnnotationKind::Text) continue;
+        minX = std::min(minX, bb.left);
+        minY = std::min(minY, bb.top);
+        maxX = std::max(maxX, bb.right);
+        maxY = std::max(maxY, bb.bottom);
+    }
+
+    const int pad = std::max(0, paddingPx);
+    if (minX < 0.0f) exp.padLeft = static_cast<int>(std::ceil(-minX)) + pad;
+    if (minY < 0.0f) exp.padTop = static_cast<int>(std::ceil(-minY)) + pad;
+    if (maxX > curW) exp.padRight = static_cast<int>(std::ceil(maxX - curW)) + pad;
+    if (maxY > curH) exp.padBottom = static_cast<int>(std::ceil(maxY - curH)) + pad;
+
+    if (!exp.expanded()) return exp;
+
+    // Respect Direct2D maximum texture dimension (16384px) to protect against extreme drags
+    constexpr int kMaxDim = 16384;
+    if (state_.image.width + exp.padLeft + exp.padRight > kMaxDim) {
+        const int avail = std::max(0, kMaxDim - state_.image.width);
+        exp.padLeft = std::min(exp.padLeft, avail);
+        exp.padRight = std::min(exp.padRight, std::max(0, avail - exp.padLeft));
+    }
+    if (state_.image.height + exp.padTop + exp.padBottom > kMaxDim) {
+        const int avail = std::max(0, kMaxDim - state_.image.height);
+        exp.padTop = std::min(exp.padTop, avail);
+        exp.padBottom = std::min(exp.padBottom, std::max(0, avail - exp.padTop));
+    }
+    if (!exp.expanded()) return exp;
+
+    const int newW = state_.image.width + exp.padLeft + exp.padRight;
+    const int newH = state_.image.height + exp.padTop + exp.padBottom;
+
+    FrameBuffer next;
+    next.allocate(newW, newH);
+    next.clear(0, 0, 0, 0);
+    next.timestampUs = state_.image.timestampUs;
+    next.virtualOrigin = {
+        state_.image.virtualOrigin.x - exp.padLeft,
+        state_.image.virtualOrigin.y - exp.padTop,
+        newW,
+        newH,
+    };
+
+    const size_t rowBytes = static_cast<size_t>(state_.image.width) * 4u;
+    for (int y = 0; y < state_.image.height; ++y) {
+        const uint8_t* srcRow = state_.image.pixels.data() + static_cast<size_t>(y) * state_.image.stride;
+        uint8_t* dstRow = next.pixels.data() + static_cast<size_t>(y + exp.padTop) * next.stride + static_cast<size_t>(exp.padLeft) * 4u;
+        std::memcpy(dstRow, srcRow, rowBytes);
+    }
+
+    state_.image = std::move(next);
+    if (exp.padLeft > 0 || exp.padTop > 0) {
+        const Vec2 shift{static_cast<float>(exp.padLeft), static_cast<float>(exp.padTop)};
+        for (auto& ann : state_.annotations) {
+            ann.translate(shift);
+        }
+    }
+    ++revision_;
+    return exp;
 }
 
 } // namespace fastsnip

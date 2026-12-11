@@ -22,13 +22,18 @@ RectF Annotation::boundingBox() const noexcept {
                 maxX = std::max(maxX, pt.x);
                 maxY = std::max(maxY, pt.y);
             }
-            const float pad = strokeWidth * 0.5f;
+            const float effectiveW = (kind == AnnotationKind::Highlighter)
+                ? std::max(16.0f, strokeWidth * 3.5f)
+                : strokeWidth;
+            const float pad = effectiveW * 0.5f;
             return {minX - pad, minY - pad, maxX + pad, maxY + pad};
         }
         case AnnotationKind::Arrow:
         case AnnotationKind::Line: {
             RectF r = RectF{start.x, start.y, end.x, end.y}.normalized();
-            const float pad = std::max(strokeWidth, kind == AnnotationKind::Arrow ? strokeWidth * 2.5f : strokeWidth);
+            const float pad = (kind == AnnotationKind::Arrow)
+                ? std::max({strokeWidth, 12.0f, strokeWidth * 2.5f})
+                : std::max(strokeWidth * 0.5f + 2.0f, strokeWidth);
             return r.expanded(pad);
         }
         case AnnotationKind::Rect:
@@ -51,12 +56,12 @@ RectF Annotation::boundingBox() const noexcept {
                 }
             }
             maxCols = std::max(maxCols, curCols);
-            const float estW = std::max(48.0f, static_cast<float>(maxCols) * fontSize * 0.62f + 16.0f);
-            const float estH = std::max(fontSize * 1.4f, static_cast<float>(lines) * fontSize * 1.32f + 12.0f);
-            return {start.x - 6.0f, start.y - 4.0f, start.x + estW, start.y + estH};
+            const float estW = std::max(48.0f, static_cast<float>(maxCols) * fontSize * 0.68f + 24.0f);
+            const float estH = std::max(fontSize * 1.45f, static_cast<float>(lines) * fontSize * 1.38f + 14.0f);
+            return {start.x - 8.0f, start.y - 4.0f, start.x - 8.0f + estW, start.y - 4.0f + estH};
         }
         case AnnotationKind::StepBadge: {
-            const float r = std::max(14.0f, strokeWidth * 2.6f);
+            const float r = std::max(14.0f, strokeWidth * 2.6f) + 4.0f;
             return {start.x - r, start.y - r, start.x + r, start.y + r};
         }
     }
@@ -64,7 +69,10 @@ RectF Annotation::boundingBox() const noexcept {
 }
 
 bool Annotation::hitTest(Vec2 point, float tolerance) const noexcept {
-    const float hitTol = std::max(tolerance, strokeWidth * 0.6f + 4.0f);
+    const float effectiveW = (kind == AnnotationKind::Highlighter)
+        ? std::max(16.0f, strokeWidth * 3.5f)
+        : strokeWidth;
+    const float hitTol = effectiveW * 0.5f + std::max(2.0f, tolerance);
     switch (kind) {
         case AnnotationKind::Pen:
         case AnnotationKind::Highlighter:
@@ -72,6 +80,31 @@ bool Annotation::hitTest(Vec2 point, float tolerance) const noexcept {
             if (points.empty()) return false;
             if (points.size() == 1) {
                 return (point - points[0]).length() <= hitTol;
+            }
+            if ((kind == AnnotationKind::Pen || kind == AnnotationKind::Highlighter) && points.size() >= 3) {
+                // Test against the exact midpoint quadratic Bezier spline rendered by AnnotationPainter
+                // so erasing or clicking anywhere along smooth curves always hits accurately.
+                Vec2 cur = points[0];
+                for (size_t i = 1; i + 1 < points.size(); ++i) {
+                    const Vec2 ctrl = points[i];
+                    const Vec2 next{(points[i].x + points[i + 1].x) * 0.5f, (points[i].y + points[i + 1].y) * 0.5f};
+                    Vec2 prevSub = cur;
+                    constexpr int kSubSteps = 4;
+                    for (int s = 1; s <= kSubSteps; ++s) {
+                        const float t = static_cast<float>(s) / static_cast<float>(kSubSteps);
+                        const float u = 1.0f - t;
+                        const Vec2 sub{
+                            u * u * cur.x + 2.0f * u * t * ctrl.x + t * t * next.x,
+                            u * u * cur.y + 2.0f * u * t * ctrl.y + t * t * next.y,
+                        };
+                        if (distancePointToSegment(point, prevSub, sub) <= hitTol) {
+                            return true;
+                        }
+                        prevSub = sub;
+                    }
+                    cur = next;
+                }
+                return distancePointToSegment(point, cur, points.back()) <= hitTol;
             }
             for (size_t i = 1; i < points.size(); ++i) {
                 if (distancePointToSegment(point, points[i - 1], points[i]) <= hitTol) {

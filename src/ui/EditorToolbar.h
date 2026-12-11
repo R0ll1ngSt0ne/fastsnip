@@ -27,6 +27,7 @@ enum class ToolbarActionKind {
     SelectColor,
     PickCustomColor,
     SelectStrokeWidth,
+    SelectPixelateBlockSize,
     ToggleFilled,
     ToggleTextBold,
     ToggleTextBackdrop,
@@ -58,13 +59,16 @@ struct ToolbarAction {
     ToolKind tool = ToolKind::Select;
     ColorRGBA color{};
     float strokeWidth = 4.0f;
+    int pixelateBlockSize = 12;
 };
 
 struct ToolbarState {
     ToolKind activeTool = ToolKind::Arrow;
+    std::optional<AnnotationKind> selectedAnnotationKind;
     ColorRGBA activeColor = EditorPalette::kSwatches[0];
     float strokeWidth = 4.0f;
     float effectiveDiameter = 4.0f;
+    int pixelateBlockSize = 12;
     bool shapeFilled = false;
     float textFontSize = 22.0f;
     bool textBold = true;
@@ -93,13 +97,21 @@ public:
     void render(ID2D1RenderTarget* rt, const ToolbarState& state) const;
     void renderTooltip(ID2D1RenderTarget* rt, float windowWidth) const;
 
-    bool onMouseMove(float x, float y, std::optional<float>& outDraggedStrokeWidth);
+    bool onMouseMove(float x, float y, std::optional<ToolbarAction>& outDraggedAction);
     void onMouseLeave();
     std::optional<ToolbarAction> onMouseDown(float x, float y);
     void onMouseUp();
     bool isDraggingSlider() const noexcept { return draggingSlider_; }
 
+    // Inspection helpers for contextual UI regression tests
+    bool hasColorSwatches() const noexcept;
+    bool hasSizeSlider() const noexcept { return sliderMode_ != SliderMode::None; }
+    bool hasPixelateSlider() const noexcept { return sliderMode_ == SliderMode::PixelateBlock; }
+    bool hasButtonAction(ToolbarActionKind kind) const noexcept;
+
 private:
+    enum class SliderMode { None, StrokeWidth, PixelateBlock };
+
     struct ButtonItem {
         D2D1_RECT_F rect{};
         ToolbarAction action{};
@@ -113,18 +125,26 @@ private:
         ColorRGBA swatchColor{};
     };
 
-    float sliderValueFromX(float x) const noexcept;
+    float strokeWidthFromSliderX(float x) const noexcept;
+    int pixelateBlockFromSliderX(float x) const noexcept;
+    ToolbarAction makeSliderAction(float x) const noexcept;
 
     D2DContext& d2d_;
     float width_ = 0.0f;
     std::vector<ButtonItem> items_;
     int hoverIndex_ = -1;
 
-    // Interactive continuous Brush/Stroke Size Slider (1..64 px)
-    bool hasSlider_ = false;
+    // Contextual continuous size slider (Stroke/Brush/Eraser 1..64 px OR Pixelate Block 4..48 px)
+    SliderMode sliderMode_ = SliderMode::None;
     D2D1_RECT_F sliderRect_{};
+    std::wstring sliderTooltip_;
     bool draggingSlider_ = false;
     bool sliderHovered_ = false;
+
+    // Optional inline readout / hint on Row 2 (e.g., Text pt readout or Select-mode hint)
+    std::wstring inlineReadoutText_;
+    D2D1_RECT_F inlineReadoutRect_{};
+    bool inlineReadoutMuted_ = false;
 };
 
 } // namespace fastsnip

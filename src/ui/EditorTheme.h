@@ -34,6 +34,7 @@ enum class IconId {
     Grid,
     Settings,
     Recents,
+    Folder,
 };
 
 struct EditorPalette {

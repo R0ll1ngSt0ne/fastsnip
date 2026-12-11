@@ -17,6 +17,17 @@ struct FrameState {
     int nextStepNumber = 1;
 };
 
+struct CanvasExpansion {
+    int padLeft = 0;
+    int padTop = 0;
+    int padRight = 0;
+    int padBottom = 0;
+
+    bool expanded() const noexcept {
+        return padLeft > 0 || padTop > 0 || padRight > 0 || padBottom > 0;
+    }
+};
+
 class FrameDocument {
 public:
     FrameDocument() = default;
@@ -34,19 +45,21 @@ public:
 
     uint64_t addAnnotation(Annotation ann);
     bool removeAnnotation(uint64_t id);
+    void renumberStepBadges() noexcept;
     Annotation* findAnnotation(uint64_t id) noexcept;
     const Annotation* findAnnotation(uint64_t id) const noexcept;
     std::optional<uint64_t> hitTestTopAnnotation(Vec2 pt, float tolerance = 6.0f) const noexcept;
     bool eraseAnnotationsAt(Vec2 pt, float radius);
-    // Selectively erases ONLY the circular region along [prevPt..currPt] (radius) from drawn strokes/outlines:
-    // splits Pen/Highlighter/Lines/unfilled outlines cleanly, and attaches non-destructive dynamic
-    // circular masks to structured objects (Arrows, filled shapes, Text, StepBadges) so future edits stay intact.
+    // Selectively erases ONLY the circular region along [prevPt..currPt] (radius) by attaching
+    // non-destructive dynamic circular mask strokes onto every touched annotation (Pen, Highlighter,
+    // Arrow, Line, Shapes, Text, StepBadge, Pixelate) without ever mutating spline geometry.
     bool eraseDrawingPortionsAt(Vec2 center, float radius);
     bool eraseDrawingSegment(Vec2 prevPt, Vec2 currPt, float radius, bool continueActiveStroke);
 
     void setTearBorder(const TearBorderConfig& cfg);
     bool crop(const PixelRect& rect);
     bool applySplitTear(const SplitTearCut& cut);
+    CanvasExpansion expandCanvasToFitAnnotations(int paddingPx = 8);
     void bumpRevision() noexcept { ++revision_; }
 
 private:

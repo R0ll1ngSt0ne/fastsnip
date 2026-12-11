@@ -7,6 +7,7 @@
 #include "capture/CaptureEngine.h"
 #include "render/D2DContext.h"
 #include "render/Exporter.h"
+#include "storage/AutoSaveQueue.h"
 #include "ui/BurstHudWindow.h"
 #include "ui/EditorWindow.h"
 #include "ui/OverlayWindow.h"
@@ -31,8 +32,10 @@ public:
 private:
     static constexpr UINT WM_BURST_PROGRESS = WM_APP + 20;
     static constexpr UINT WM_UPDATE_CHECK_DONE = WM_APP + 21;
+    static constexpr UINT WM_CLEANUP_DONE = WM_APP + 22;
     static constexpr UINT_PTR kTimerStartupUpdate = 301;
     static constexpr UINT_PTR kTimerPeriodicUpdate = 302;
+    static constexpr UINT_PTR kTimerStartupCleanup = 303;
 
     static LRESULT CALLBACK msgWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT handleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
@@ -64,6 +67,7 @@ private:
     OverlayWindow overlay_;
     EditorWindow editor_;
     Exporter exporter_;
+    AutoSaveQueue autoSaveQueue_;
     UpdateChecker updater_;
 
     std::mutex progressMutex_;
@@ -74,6 +78,9 @@ private:
     std::wstring availableUpdateVersion_;
     std::wstring availableUpdateUrl_;
     bool balloonClickOpensUpdate_ = false;
+
+    std::mutex cleanupMutex_;
+    CleanupSummary latestCleanupSummary_{};
 };
 
 } // namespace fastsnip

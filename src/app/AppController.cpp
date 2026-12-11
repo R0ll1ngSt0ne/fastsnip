@@ -1,7 +1,12 @@
 #include "app/AppController.h"
 
+#include "ui/EditorDialogs.h"
+
+#include <filesystem>
+#include <iomanip>
 #include <random>
 #include <shellapi.h>
+#include <sstream>
 #include <utility>
 
 namespace fastsnip {
@@ -61,6 +66,12 @@ bool AppController::initialize(bool startImmediateCapture) {
         });
     overlay_.create();
     editor_.create();
+    editor_.setOnClosingWithEdits([this](CaptureDocument editedDoc) {
+        if (config_.autoSave.enabled && config_.autoSave.saveEditedOnClose) {
+            autoSaveQueue_.enqueueDocument(std::move(editedDoc), config_.autoSave, true);
+        }
+    });
+    autoSaveQueue_.start();
 
     tray_.create(msgHwnd_);
     hotkeyHook_.install(msgHwnd_);
@@ -68,6 +79,11 @@ bool AppController::initialize(bool startImmediateCapture) {
     tray_.showBalloon(
         L"FastSnip Ready (Resident)",
         L"PrintScreen: Snip  •  Shift+PrintScreen: Rapid Burst  •  Ctrl+PrintScreen: Multi-Tap");
+
+    // Non-blocking initial folder retention pass 15s after startup
+    if (config_.autoSave.enabled) {
+        SetTimer(msgHwnd_, kTimerStartupCleanup, 15000u, nullptr);
+    }
 
     // Schedule lightweight background update check 35–65s after boot (with random jitter)
     // and re-check eligibility every 6h so resident sessions stay cleanly throttled to once per 24h.
@@ -97,6 +113,7 @@ void AppController::shutdown() {
     if (msgHwnd_) {
         KillTimer(msgHwnd_, kTimerStartupUpdate);
         KillTimer(msgHwnd_, kTimerPeriodicUpdate);
+        KillTimer(msgHwnd_, kTimerStartupCleanup);
     }
     updater_.shutdown();
     hotkeyHook_.uninstall();
@@ -104,6 +121,8 @@ void AppController::shutdown() {
     burstHud_.destroy();
     overlay_.destroy();
     editor_.destroy();
+    // Gracefully flush every queued auto-save capture before exiting
+    autoSaveQueue_.shutdown();
     capture_.shutdown();
     if (msgHwnd_) {
         DestroyWindow(msgHwnd_);
@@ -214,6 +233,11 @@ void AppController::onSelectionComplete(SelectionResult result) {
         }
     }
     if (croppedFrames.empty()) return;
+
+    // Enqueue immediately on background writer thread (<1ms, zero UI/editor delay!)
+    if (config_.autoSave.enabled) {
+        autoSaveQueue_.enqueueRawCapture(croppedFrames, result.session.targetFps, config_.autoSave);
+    }
 
     bool copied = false;
     if (config_.autoCopyOnSelect || !result.openEditor) {
@@ -360,6 +384,60 @@ void AppController::onTrayCommand(UINT cmd) {
         case IDM_OPEN_UPDATE_URL:
             openPendingUpdateUrl();
             break;
+        case IDM_AUTOSAVE_TOGGLE:
+            config_.autoSave.enabled = !config_.autoSave.enabled;
+            config_.save();
+            break;
+        case IDM_AUTOSAVE_TOGGLE_EDITED:
+            config_.autoSave.saveEditedOnClose = !config_.autoSave.saveEditedOnClose;
+            config_.save();
+            break;
+        case IDM_AUTOSAVE_OPEN_FOLDER: {
+            std::error_code ec;
+            std::filesystem::create_directories(config_.autoSave.folderPath, ec);
+            ShellExecuteW(nullptr, L"open", config_.autoSave.folderPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            break;
+        }
+        case IDM_AUTOSAVE_CHOOSE_FOLDER:
+            if (auto folder = EditorDialogs::pickOutputFolder(msgHwnd_, L"Choose FastSnip Auto-Save Folder")) {
+                config_.autoSave.folderPath = *folder;
+                config_.save();
+                balloonClickOpensUpdate_ = false;
+                tray_.showBalloon(L"Auto-Save Folder Updated", config_.autoSave.folderPath.c_str());
+            }
+            break;
+        case IDM_AUTOSAVE_CLEANUP_NOW:
+            autoSaveQueue_.enqueueCleanup(config_.autoSave, [this](CleanupSummary s) {
+                {
+                    std::lock_guard<std::mutex> lock(cleanupMutex_);
+                    latestCleanupSummary_ = s;
+                }
+                if (msgHwnd_) PostMessageW(msgHwnd_, WM_CLEANUP_DONE, 0, 0);
+            });
+            break;
+        case IDM_AUTOSAVE_LAYOUT_FLAT: config_.autoSave.folderLayout = FolderLayout::Flat; config_.save(); break;
+        case IDM_AUTOSAVE_LAYOUT_DAILY: config_.autoSave.folderLayout = FolderLayout::DailySubfolders; config_.save(); break;
+        case IDM_AUTOSAVE_BURST_SUBFOLDER: config_.autoSave.burstMode = BurstAutoSaveMode::SubfolderPngs; config_.save(); break;
+        case IDM_AUTOSAVE_BURST_SHEET: config_.autoSave.burstMode = BurstAutoSaveMode::ContactSheetPng; config_.save(); break;
+        case IDM_AUTOSAVE_BURST_GIF: config_.autoSave.burstMode = BurstAutoSaveMode::AnimatedGif; config_.save(); break;
+        case IDM_AUTOSAVE_BURST_SUBFOLDER_GIF: config_.autoSave.burstMode = BurstAutoSaveMode::SubfolderAndGif; config_.save(); break;
+        case IDM_AUTOSAVE_BURST_FIRST: config_.autoSave.burstMode = BurstAutoSaveMode::FirstFrameOnly; config_.save(); break;
+        case IDM_AUTOSAVE_BURST_SKIP: config_.autoSave.burstMode = BurstAutoSaveMode::SkipBursts; config_.save(); break;
+        case IDM_AUTOSAVE_AGE_0: config_.autoSave.maxAgeDays = 0; config_.save(); break;
+        case IDM_AUTOSAVE_AGE_7: config_.autoSave.maxAgeDays = 7; config_.save(); break;
+        case IDM_AUTOSAVE_AGE_14: config_.autoSave.maxAgeDays = 14; config_.save(); break;
+        case IDM_AUTOSAVE_AGE_30: config_.autoSave.maxAgeDays = 30; config_.save(); break;
+        case IDM_AUTOSAVE_AGE_90: config_.autoSave.maxAgeDays = 90; config_.save(); break;
+        case IDM_AUTOSAVE_SIZE_0: config_.autoSave.maxFolderSizeMB = 0; config_.save(); break;
+        case IDM_AUTOSAVE_SIZE_250: config_.autoSave.maxFolderSizeMB = 250; config_.save(); break;
+        case IDM_AUTOSAVE_SIZE_500: config_.autoSave.maxFolderSizeMB = 500; config_.save(); break;
+        case IDM_AUTOSAVE_SIZE_1024: config_.autoSave.maxFolderSizeMB = 1024; config_.save(); break;
+        case IDM_AUTOSAVE_SIZE_2048: config_.autoSave.maxFolderSizeMB = 2048; config_.save(); break;
+        case IDM_AUTOSAVE_COUNT_0: config_.autoSave.maxCaptures = 0; config_.save(); break;
+        case IDM_AUTOSAVE_COUNT_100: config_.autoSave.maxCaptures = 100; config_.save(); break;
+        case IDM_AUTOSAVE_COUNT_250: config_.autoSave.maxCaptures = 250; config_.save(); break;
+        case IDM_AUTOSAVE_COUNT_500: config_.autoSave.maxCaptures = 500; config_.save(); break;
+        case IDM_AUTOSAVE_COUNT_1000: config_.autoSave.maxCaptures = 1000; config_.save(); break;
         case IDM_SHOW_EDITOR:
             editor_.bringToFront();
             break;
@@ -408,8 +486,29 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 triggerUpdateCheck(false);
             } else if (wParam == kTimerPeriodicUpdate) {
                 triggerUpdateCheck(false);
+            } else if (wParam == kTimerStartupCleanup) {
+                KillTimer(msgHwnd_, kTimerStartupCleanup);
+                autoSaveQueue_.enqueueCleanup(config_.autoSave);
             }
             return 0;
+        case WM_CLEANUP_DONE: {
+            CleanupSummary s{};
+            {
+                std::lock_guard<std::mutex> lock(cleanupMutex_);
+                s = latestCleanupSummary_;
+            }
+            balloonClickOpensUpdate_ = false;
+            if (s.removedItems > 0) {
+                std::wostringstream oss;
+                oss << L"Removed " << s.removedItems << (s.removedItems == 1 ? L" old capture (" : L" old captures (")
+                    << std::fixed << std::setprecision(1) << (static_cast<double>(s.freedBytes) / (1024.0 * 1024.0))
+                    << L" MB freed).";
+                tray_.showBalloon(L"Auto-Save Cleanup Complete", oss.str().c_str());
+            } else {
+                tray_.showBalloon(L"Auto-Save Folder Clean", L"All captures are already within your retention limits.");
+            }
+            return 0;
+        }
         case WM_UPDATE_CHECK_DONE: {
             UpdateCheckResult res{};
             {

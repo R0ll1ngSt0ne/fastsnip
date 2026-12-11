@@ -12,6 +12,7 @@ When launched, FastSnip pre-warms its Direct2D factories, capture buffers, regio
 - **Right-click** the tray icon to configure:
   - **Burst Capture Speed**: `10`, `15`, `30` (default), or `60 FPS`
   - **Max Burst Frames**: `30`, `60`, `90` (default), or `150` frames
+  - **Auto-Save Queue**: toggle background auto-saving, toggle saving annotated copies on accidental close, open or pick the save folder (default `%USERPROFILE%\Pictures\FastSnip`), choose Flat vs Daily (`YYYY-MM-DD`) layout, configure burst handling, set Max Age / Max Size / Max Captures cleanup limits, or click **Run Cleanup Now**
   - **Auto-Copy Selection to Clipboard**: automatically copies Frame #1 as `PNG + CF_DIB` the moment you finish selecting a region
   - **Start FastSnip with Windows**: writes/removes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\FastSnip`
   - **Check for Updates Automatically**: checks GitHub Releases once every 24 hours in the background using a lightweight WinHTTP `HEAD` redirect (no GitHub REST API rate limits, fails silently offline)
@@ -109,4 +110,4 @@ FastSnip implements both classic torn-paper visual effects:
 
 - **Windows Snipping Tool still opens on `PrintScreen`**: Make sure `FastSnip.exe` is running (check the system tray). If you are inside an elevated (Administrator) window, Windows UIPI blocks non-elevated keyboard hooks from receiving keystrokes while that elevated window has focus — launch FastSnip as Administrator if you regularly capture inside elevated tools.
 - **HDR Displays**: DXGI Desktop Duplication uses 8-bit SDR surfaces directly and automatically falls back to DWM-tone-mapped GDI capture when an HDR `RGBA16F` desktop surface is detected so screenshots stay properly exposed instead of washed out.
-- **Does FastSnip auto-save files to disk?**: No — captures remain strictly in RAM until you explicitly Save or Export. Closing the Editor releases captured pixel buffers right away.
+- **Does FastSnip auto-save screenshots so I don't lose them if I close the Editor?**: Yes — when **Auto-Save Queue** is enabled (default ON), every cropped capture is queued immediately onto a separate low-priority background writer thread and saved to `%USERPROFILE%\Pictures\FastSnip` (or any folder you choose) with zero UI delay. If you annotate/crop/tear a capture and close the Editor without hitting Save, an `_edited` copy is queued automatically as well. Retention cleanup deletes only FastSnip-timestamped captures and empty `YYYY-MM-DD` date folders, leaving any unrelated files untouched.

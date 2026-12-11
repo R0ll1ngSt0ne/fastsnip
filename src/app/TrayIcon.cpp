@@ -156,6 +156,68 @@ void TrayIcon::showContextMenu(
     AppendMenuW(maxMenu, MF_STRING | (config.maxBurstFrames == 150 ? MF_CHECKED : 0), IDM_MAX_150, L"150 frames");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(maxMenu), L"Max Burst Frames");
 
+    HMENU autoSaveMenu = CreatePopupMenu();
+    const auto& as = config.autoSave;
+    AppendMenuW(autoSaveMenu, MF_STRING | (as.enabled ? MF_CHECKED : 0), IDM_AUTOSAVE_TOGGLE,
+                L"Enable Background Auto-Save Queue");
+    AppendMenuW(autoSaveMenu, MF_STRING | (as.saveEditedOnClose ? MF_CHECKED : 0), IDM_AUTOSAVE_TOGGLE_EDITED,
+                L"Also Auto-Save Edited Copy on Close");
+    AppendMenuW(autoSaveMenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(autoSaveMenu, MF_STRING, IDM_AUTOSAVE_OPEN_FOLDER, L"Open Auto-Save Folder");
+    AppendMenuW(autoSaveMenu, MF_STRING, IDM_AUTOSAVE_CHOOSE_FOLDER, L"Choose Auto-Save Folder...");
+    AppendMenuW(autoSaveMenu, MF_SEPARATOR, 0, nullptr);
+
+    HMENU layoutMenu = CreatePopupMenu();
+    AppendMenuW(layoutMenu, MF_STRING | (as.folderLayout == FolderLayout::Flat ? MF_CHECKED : 0),
+                IDM_AUTOSAVE_LAYOUT_FLAT, L"Flat Folder (All Captures Together)");
+    AppendMenuW(layoutMenu, MF_STRING | (as.folderLayout == FolderLayout::DailySubfolders ? MF_CHECKED : 0),
+                IDM_AUTOSAVE_LAYOUT_DAILY, L"Daily Subfolders (YYYY-MM-DD)");
+    AppendMenuW(autoSaveMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(layoutMenu), L"Folder Organization");
+
+    HMENU burstModeMenu = CreatePopupMenu();
+    AppendMenuW(burstModeMenu, MF_STRING | (as.burstMode == BurstAutoSaveMode::SubfolderPngs ? MF_CHECKED : 0),
+                IDM_AUTOSAVE_BURST_SUBFOLDER, L"Timestamped Subfolder of PNGs (Default)");
+    AppendMenuW(burstModeMenu, MF_STRING | (as.burstMode == BurstAutoSaveMode::ContactSheetPng ? MF_CHECKED : 0),
+                IDM_AUTOSAVE_BURST_SHEET, L"Single Contact Sheet PNG");
+    AppendMenuW(burstModeMenu, MF_STRING | (as.burstMode == BurstAutoSaveMode::AnimatedGif ? MF_CHECKED : 0),
+                IDM_AUTOSAVE_BURST_GIF, L"Looping Animated GIF");
+    AppendMenuW(burstModeMenu, MF_STRING | (as.burstMode == BurstAutoSaveMode::SubfolderAndGif ? MF_CHECKED : 0),
+                IDM_AUTOSAVE_BURST_SUBFOLDER_GIF, L"PNG Subfolder + Animated GIF");
+    AppendMenuW(burstModeMenu, MF_STRING | (as.burstMode == BurstAutoSaveMode::FirstFrameOnly ? MF_CHECKED : 0),
+                IDM_AUTOSAVE_BURST_FIRST, L"First Frame Only (PNG)");
+    AppendMenuW(burstModeMenu, MF_STRING | (as.burstMode == BurstAutoSaveMode::SkipBursts ? MF_CHECKED : 0),
+                IDM_AUTOSAVE_BURST_SKIP, L"Skip Bursts (Single Captures Only)");
+    AppendMenuW(autoSaveMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(burstModeMenu), L"Burst Handling");
+
+    HMENU ageMenu = CreatePopupMenu();
+    AppendMenuW(ageMenu, MF_STRING | (as.maxAgeDays == 0 ? MF_CHECKED : 0), IDM_AUTOSAVE_AGE_0, L"Keep Forever");
+    AppendMenuW(ageMenu, MF_STRING | (as.maxAgeDays == 7 ? MF_CHECKED : 0), IDM_AUTOSAVE_AGE_7, L"7 Days");
+    AppendMenuW(ageMenu, MF_STRING | (as.maxAgeDays == 14 ? MF_CHECKED : 0), IDM_AUTOSAVE_AGE_14, L"14 Days");
+    AppendMenuW(ageMenu, MF_STRING | (as.maxAgeDays == 30 ? MF_CHECKED : 0), IDM_AUTOSAVE_AGE_30, L"30 Days (Default)");
+    AppendMenuW(ageMenu, MF_STRING | (as.maxAgeDays == 90 ? MF_CHECKED : 0), IDM_AUTOSAVE_AGE_90, L"90 Days");
+    AppendMenuW(autoSaveMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(ageMenu), L"Cleanup: Max Age");
+
+    HMENU sizeMenu = CreatePopupMenu();
+    AppendMenuW(sizeMenu, MF_STRING | (as.maxFolderSizeMB == 0 ? MF_CHECKED : 0), IDM_AUTOSAVE_SIZE_0, L"Unlimited");
+    AppendMenuW(sizeMenu, MF_STRING | (as.maxFolderSizeMB == 250 ? MF_CHECKED : 0), IDM_AUTOSAVE_SIZE_250, L"250 MB");
+    AppendMenuW(sizeMenu, MF_STRING | (as.maxFolderSizeMB == 500 ? MF_CHECKED : 0), IDM_AUTOSAVE_SIZE_500, L"500 MB (Default)");
+    AppendMenuW(sizeMenu, MF_STRING | (as.maxFolderSizeMB == 1024 ? MF_CHECKED : 0), IDM_AUTOSAVE_SIZE_1024, L"1 GB");
+    AppendMenuW(sizeMenu, MF_STRING | (as.maxFolderSizeMB == 2048 ? MF_CHECKED : 0), IDM_AUTOSAVE_SIZE_2048, L"2 GB");
+    AppendMenuW(autoSaveMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(sizeMenu), L"Cleanup: Max Folder Size");
+
+    HMENU countMenu = CreatePopupMenu();
+    AppendMenuW(countMenu, MF_STRING | (as.maxCaptures == 0 ? MF_CHECKED : 0), IDM_AUTOSAVE_COUNT_0, L"Unlimited");
+    AppendMenuW(countMenu, MF_STRING | (as.maxCaptures == 100 ? MF_CHECKED : 0), IDM_AUTOSAVE_COUNT_100, L"100 Captures");
+    AppendMenuW(countMenu, MF_STRING | (as.maxCaptures == 250 ? MF_CHECKED : 0), IDM_AUTOSAVE_COUNT_250, L"250 Captures");
+    AppendMenuW(countMenu, MF_STRING | (as.maxCaptures == 500 ? MF_CHECKED : 0), IDM_AUTOSAVE_COUNT_500, L"500 Captures (Default)");
+    AppendMenuW(countMenu, MF_STRING | (as.maxCaptures == 1000 ? MF_CHECKED : 0), IDM_AUTOSAVE_COUNT_1000, L"1000 Captures");
+    AppendMenuW(autoSaveMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(countMenu), L"Cleanup: Max Captures");
+
+    AppendMenuW(autoSaveMenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(autoSaveMenu, MF_STRING, IDM_AUTOSAVE_CLEANUP_NOW, L"Run Cleanup Now");
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(autoSaveMenu),
+                as.enabled ? L"Auto-Save Queue (ON)" : L"Auto-Save Queue (OFF)");
+
     AppendMenuW(menu, MF_STRING | (config.autoCopyOnSelect ? MF_CHECKED : 0), IDM_TOGGLE_AUTOCOPY,
                 L"Auto-Copy Selection to Clipboard");
     AppendMenuW(menu, MF_STRING | (AppConfig::isAutoStartEnabled() ? MF_CHECKED : 0), IDM_TOGGLE_AUTOSTART,

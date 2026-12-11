@@ -1,21 +1,114 @@
-name: Release Windows Installer
+name: Semantic Release & Windows Installer
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*.*.*'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 1.0.0)'
-        required: true
+        description: 'Optional explicit release version (e.g. 1.2.0); leave blank for auto SemVer'
+        required: false
         type: string
 
 permissions:
   contents: write
 
 jobs:
+  semantic-version:
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.calc.outputs.should_release }}
+      version: ${{ steps.calc.outputs.version }}
+      tag: ${{ steps.calc.outputs.tag }}
+    steps:
+      - name: Checkout full history & tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute next Semantic Version from Conventional Commits
+        id: calc
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # 1. Manual workflow_dispatch with explicit version
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.version }}" ]; then
+            VER="${{ inputs.version }}"
+            VER="${VER#v}"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "version=$VER" >> "$GITHUB_OUTPUT"
+            echo "tag=v$VER" >> "$GITHUB_OUTPUT"
+            echo "Manual release requested: v$VER"
+            exit 0
+          fi
+
+          # 2. Direct tag push (v*.*.*)
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+            VER="${TAG#v}"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "version=$VER" >> "$GITHUB_OUTPUT"
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "Tag push release: $TAG"
+            exit 0
+          fi
+
+          # 3. Automatic Semantic Release on push to main
+          if git tag --points-at HEAD | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "HEAD is already tagged; skipping duplicate release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          LAST_TAG=$(git tag --list 'v*.*.*' --sort=-v:refname | head -n 1 || true)
+          if [ -z "$LAST_TAG" ]; then
+            MAJOR=0; MINOR=0; PATCH=0
+            RANGE="HEAD"
+          else
+            BASE="${LAST_TAG#v}"
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE"
+            RANGE="${LAST_TAG}..HEAD"
+          fi
+
+          echo "Last release tag: ${LAST_TAG:-none} (analyzing range: $RANGE)"
+          LOG=$(git log "$RANGE" --pretty=format:"%s%n%b---END---")
+
+          BUMP="none"
+          if echo "$LOG" | grep -Eq '(^BREAKING CHANGE:|^[a-z]+(\([^)]+\))?!:)'; then
+            BUMP="major"
+          elif echo "$LOG" | grep -Eq '^feat(\([^)]+\))?:'; then
+            BUMP="minor"
+          elif echo "$LOG" | grep -Eq '^(fix|perf|refactor)(\([^)]+\))?:'; then
+            BUMP="patch"
+          fi
+
+          echo "Computed SemVer bump: $BUMP"
+          if [ "$BUMP" = "none" ]; then
+            echo "No release-triggering Conventional Commits since ${LAST_TAG:-init}; skipping release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          case "$BUMP" in
+            major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+            minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+            patch) PATCH=$((PATCH + 1)) ;;
+          esac
+
+          NEXT_VER="${MAJOR}.${MINOR}.${PATCH}"
+          NEXT_TAG="v${NEXT_VER}"
+          echo "Next semantic release: $NEXT_TAG"
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+          echo "version=$NEXT_VER" >> "$GITHUB_OUTPUT"
+          echo "tag=$NEXT_TAG" >> "$GITHUB_OUTPUT"
+
   release-windows-x64:
+    needs: semantic-version
+    if: needs.semantic-version.outputs.should_release == 'true'
     runs-on: windows-latest
     defaults:
       run:
@@ -24,32 +117,17 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup MSVC x64 Developer Environment
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
 
-      - name: Determine release version & tag
-        id: meta
-        run: |
-          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
-            $version = "${{ inputs.version }}".TrimStart('v')
-            $tag = "v$version"
-          } else {
-            $tag = "${{ github.ref_name }}"
-            $version = $tag.TrimStart('v')
-          }
-          if ($version -notmatch '^\d+\.\d+\.\d+$') {
-            throw "Expected MAJOR.MINOR.PATCH version, got '$version'"
-          }
-          echo "version=$version" >> $env:GITHUB_OUTPUT
-          echo "tag=$tag" >> $env:GITHUB_OUTPUT
-          Write-Host "Releasing FastSnip $tag (version $version)"
-
       - name: Configure CMake (Release x64, Ninja)
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFASTSNIP_VERSION="${{ steps.meta.outputs.version }}"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFASTSNIP_VERSION="${{ needs.semantic-version.outputs.version }}"
 
       - name: Build FastSnip & unit tests
         run: |
@@ -68,27 +146,28 @@ jobs:
 
       - name: Package Windows Installer & Portable ZIP
         run: |
-          pwsh -File scripts/package_release.ps1 -Version "${{ steps.meta.outputs.version }}" -BuildDir build -OutputDir dist -RequireInstaller
+          pwsh -File scripts/package_release.ps1 -Version "${{ needs.semantic-version.outputs.version }}" -BuildDir build -OutputDir dist -RequireInstaller
 
-      - name: Publish GitHub Release
+      - name: Publish GitHub Release (${{ needs.semantic-version.outputs.tag }})
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: FastSnip ${{ steps.meta.outputs.tag }}
+          tag_name: ${{ needs.semantic-version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: FastSnip ${{ needs.semantic-version.outputs.tag }}
           generate_release_notes: true
           body: |
-            ## FastSnip ${{ steps.meta.outputs.tag }} (Windows x64)
+            ## FastSnip ${{ needs.semantic-version.outputs.tag }} (Windows x64)
 
             ### Downloads
-            - **`FastSnip-Setup-${{ steps.meta.outputs.version }}-x64.exe`** — Native Windows installer (no admin required, optional Start with Windows, Start Menu entry, clean uninstall).
-            - **`FastSnip-${{ steps.meta.outputs.version }}-win64-portable.zip`** — Standalone statically linked portable executable (zero VC++ Redistributable required).
+            - **`FastSnip-Setup-${{ needs.semantic-version.outputs.version }}-x64.exe`** — Native Windows installer (no admin required, optional Start with Windows, Start Menu entry, clean uninstall).
+            - **`FastSnip-${{ needs.semantic-version.outputs.version }}-win64-portable.zip`** — Standalone statically linked portable executable (zero VC++ Redistributable required).
             - **`SHA256SUMS.txt`** — SHA-256 verification checksums.
 
             ### Quick Hotkeys
-            - **`PrintScreen`** — Instant multi-monitor snip → copy & edit
+            - **`PrintScreen`** — Instant multi-monitor snip → auto-copy, background queue auto-save & edit
             - **`Shift + PrintScreen`** — Timed rapid burst capture (`30 FPS` default, DXGI) → scrub & crop all frames
             - **`Ctrl + PrintScreen`** — Step-by-step multi-tap capture (`Enter` to crop all frames)
           files: |
-            dist/FastSnip-Setup-${{ steps.meta.outputs.version }}-x64.exe
-            dist/FastSnip-${{ steps.meta.outputs.version }}-win64-portable.zip
+            dist/FastSnip-Setup-${{ needs.semantic-version.outputs.version }}-x64.exe
+            dist/FastSnip-${{ needs.semantic-version.outputs.version }}-win64-portable.zip
             dist/SHA256SUMS.txt

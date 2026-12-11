@@ -113,6 +113,7 @@ endif()
 enable_testing()
 
 add_executable(fastsnip_tests
+    src/ui/CanvasToolController.cpp
     tests/test_main.cpp
     tests/test_geometry_and_tear.cpp
     tests/test_document_and_undo.cpp

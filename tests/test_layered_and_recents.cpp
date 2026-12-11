@@ -1,12 +1,15 @@
 #include "model/CaptureDocument.h"
+#include "render/CanvasRenderer.h"
 #include "render/D2DContext.h"
 #include "render/Exporter.h"
 #include "storage/AutoSaveCleaner.h"
 #include "storage/AutoSaveQueue.h"
 #include "storage/LayeredDocumentIO.h"
 #include "storage/RecentCapturesService.h"
+#include "ui/CanvasToolController.h"
 
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <iostream>
@@ -279,9 +282,173 @@ void testAsyncRecentCapturesAndLocalThumbCache() {
     CHECK(!loadedDoc.empty() && loadedDoc.frameAt(0).image().width == 180);
 }
 
+void testInteractiveEraserControllerAndMultiMask() {
+    D2DContext d2d;
+    CHECK(d2d.initialize());
+    CanvasRenderer renderer(d2d);
+
+    auto renderWithOptions = [&](const FrameDocument& fd, const Annotation* draft) -> FrameBuffer {
+        const int w = fd.image().width;
+        const int h = fd.image().height;
+        Microsoft::WRL::ComPtr<IWICBitmap> wicBmp;
+        CHECK(SUCCEEDED(d2d.wicFactory()->CreateBitmap(w, h, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &wicBmp)));
+        D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+            D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            96.0f, 96.0f);
+        Microsoft::WRL::ComPtr<ID2D1RenderTarget> rt;
+        CHECK(SUCCEEDED(d2d.d2dFactory()->CreateWicBitmapRenderTarget(wicBmp.Get(), props, &rt)));
+        rt->BeginDraw();
+        rt->Clear(D2D1::ColorF(0, 0, 0, 0));
+        RenderOptions ro;
+        ro.activeDraftAnnotation = draft;
+        renderer.renderDocument(rt.Get(), fd, nullptr, nullptr, ro);
+        CHECK(SUCCEEDED(rt->EndDraw()));
+
+        FrameBuffer out;
+        out.allocate(w, h);
+        WICRect lockRect{0, 0, w, h};
+        Microsoft::WRL::ComPtr<IWICBitmapLock> lock;
+        CHECK(SUCCEEDED(wicBmp->Lock(&lockRect, WICBitmapLockRead, &lock)));
+        UINT stride = 0, bufSize = 0;
+        BYTE* ptr = nullptr;
+        lock->GetStride(&stride);
+        lock->GetDataPointer(&bufSize, &ptr);
+        for (int y = 0; y < h; ++y) {
+            std::memcpy(out.pixels.data() + static_cast<size_t>(y) * out.stride,
+                        ptr + static_cast<size_t>(y) * stride,
+                        static_cast<size_t>(w) * 4);
+        }
+        return out;
+    };
+
+    CaptureDocument doc;
+    doc.loadFrames({makeFrame(320, 220, 15, 20, 30)});
+    CanvasToolController tools;
+    ToolEventOutcome out;
+
+    // 1. Draw Arrow via CanvasToolController
+    tools.setActiveTool(doc, ToolKind::Arrow, out);
+    tools.setStrokeWidth(doc, 10.0f);
+    tools.onPointerDown(doc, {30.0f, 120.0f}, 1.0f);
+    tools.onPointerMove(doc, {290.0f, 120.0f}, false);
+    tools.onPointerUp(doc, 1);
+
+    // 2. Switch to Selective Drawing Eraser and drag #1 over Arrow at x=110 (continuing into empty space!)
+    tools.setActiveTool(doc, ToolKind::EraseAnnotation, out);
+    tools.onPointerDown(doc, {110.0f, 80.0f}, 1.0f);
+    tools.onPointerMove(doc, {110.0f, 120.0f}, false);
+    tools.onPointerMove(doc, {110.0f, 150.0f}, false);
+
+    // Live preview DURING drag (before mouse up!) must immediately show the mask (zero stale draft ghost!)
+    CHECK(tools.activeDraft() == nullptr);
+    const FrameBuffer midDragImg = renderWithOptions(doc.activeFrame(), tools.activeDraft());
+    CHECK(((midDragImg.sampleArgb(110, 120) >> 16) & 0xFF) < 35);
+
+    // Move further off the arrow into empty canvas (modified == false pass must NEVER wipe existing masks!)
+    tools.onPointerMove(doc, {110.0f, 185.0f}, false);
+    tools.onPointerUp(doc, 2);
+    CHECK(doc.activeFrame().annotations()[0].maskStrokes.size() == 1);
+    const FrameBuffer afterDrag1Img = renderWithOptions(doc.activeFrame(), tools.activeDraft());
+    CHECK(((afterDrag1Img.sampleArgb(110, 120) >> 16) & 0xFF) < 35);
+
+    // 3. Drag #2 over Arrow at x=200 (separate spot, starting and ending in empty space) + Drag #3 click-dot at x=245
+    tools.onPointerDown(doc, {200.0f, 70.0f}, 1.0f);
+    tools.onPointerMove(doc, {200.0f, 85.0f}, false);
+    tools.onPointerMove(doc, {200.0f, 120.0f}, false);
+    tools.onPointerMove(doc, {200.0f, 155.0f}, false);
+    tools.onPointerMove(doc, {200.0f, 190.0f}, false);
+    tools.onPointerUp(doc, 3);
+
+    tools.onPointerDown(doc, {245.0f, 120.0f}, 1.0f);
+    tools.onPointerUp(doc, 4);
+
+    CHECK(doc.activeFrame().annotations()[0].maskStrokes.size() == 3);
+    const FrameBuffer afterDrag3Img = renderWithOptions(doc.activeFrame(), tools.activeDraft());
+    CHECK(((afterDrag3Img.sampleArgb(110, 120) >> 16) & 0xFF) < 35); // Hole #1 still masked!
+    CHECK(((afterDrag3Img.sampleArgb(155, 120) >> 16) & 0xFF) > 180); // Middle shaft intact!
+    CHECK(((afterDrag3Img.sampleArgb(200, 120) >> 16) & 0xFF) < 35); // Hole #2 masked!
+    CHECK(((afterDrag3Img.sampleArgb(245, 120) >> 16) & 0xFF) < 35); // Hole #3 dot masked!
+
+    // 4. Draw Pen stroke via CanvasToolController and erase ONLY the middle (continuing off-stroke!)
+    tools.setActiveTool(doc, ToolKind::Pen, out);
+    tools.setStrokeWidth(doc, 6.0f);
+    tools.onPointerDown(doc, {40.0f, 50.0f}, 1.0f);
+    for (int x = 44; x <= 260; x += 4) {
+        tools.onPointerMove(doc, {static_cast<float>(x), 50.0f}, false);
+    }
+    tools.onPointerUp(doc, 5);
+
+    const FrameBuffer beforePenErase = renderWithOptions(doc.activeFrame(), tools.activeDraft());
+    CHECK(((beforePenErase.sampleArgb(80, 50) >> 16) & 0xFF) > 180);
+    CHECK(((beforePenErase.sampleArgb(150, 50) >> 16) & 0xFF) > 180);
+    CHECK(((beforePenErase.sampleArgb(220, 50) >> 16) & 0xFF) > 180);
+
+    tools.setActiveTool(doc, ToolKind::EraseAnnotation, out);
+    tools.onPointerDown(doc, {150.0f, 20.0f}, 1.0f);
+    tools.onPointerMove(doc, {150.0f, 50.0f}, false);
+    tools.onPointerMove(doc, {150.0f, 80.0f}, false);
+    tools.onPointerMove(doc, {150.0f, 100.0f}, false); // off-pen pass must NOT wipe Pen pieces!
+    tools.onPointerUp(doc, 6);
+
+    int penCount = 0;
+    for (const auto& a : doc.activeFrame().annotations()) {
+        if (a.kind == AnnotationKind::Pen) {
+            ++penCount;
+            CHECK(a.points.size() >= 10);
+        }
+    }
+    CHECK(penCount == 2);
+    const FrameBuffer afterPenErase = renderWithOptions(doc.activeFrame(), tools.activeDraft());
+    CHECK(((afterPenErase.sampleArgb(80, 50) >> 16) & 0xFF) > 180);  // Left piece intact!
+    CHECK(((afterPenErase.sampleArgb(150, 50) >> 16) & 0xFF) < 35);  // Center bitten out!
+    CHECK(((afterPenErase.sampleArgb(220, 50) >> 16) & 0xFF) > 180); // Right piece intact!
+
+    // Second partial erase in the left Pen piece + verify Arrow masks ALSO survived untouched!
+    tools.onPointerDown(doc, {85.0f, 25.0f}, 1.0f);
+    tools.onPointerMove(doc, {85.0f, 75.0f}, false); // fast single-jump swipe across y=50!
+    tools.onPointerUp(doc, 7);
+    int penCountAfter2 = 0;
+    for (const auto& a : doc.activeFrame().annotations()) {
+        if (a.kind == AnnotationKind::Pen) {
+            ++penCountAfter2;
+            CHECK(a.points.size() >= 2);
+        }
+    }
+    CHECK(penCountAfter2 == 3);
+    CHECK(doc.activeFrame().annotations()[0].maskStrokes.size() == 3);
+
+    // 5. Back-and-forth hairpin scrub + separate click-dot on Arrow must accumulate BOTH masks!
+    CaptureDocument doc2;
+    doc2.loadFrames({makeFrame(320, 220, 15, 20, 30)});
+    CanvasToolController t2;
+    t2.setActiveTool(doc2, ToolKind::Arrow, out);
+    t2.setStrokeWidth(doc2, 12.0f);
+    t2.onPointerDown(doc2, {30.0f, 110.0f}, 1.0f);
+    t2.onPointerMove(doc2, {290.0f, 110.0f}, false);
+    t2.onPointerUp(doc2, 10);
+
+    t2.setActiveTool(doc2, ToolKind::EraseAnnotation, out);
+    t2.onPointerDown(doc2, {100.0f, 110.0f}, 1.0f);
+    t2.onPointerMove(doc2, {115.0f, 110.0f}, false);
+    t2.onPointerMove(doc2, {105.0f, 110.0f}, false); // 180-deg hairpin reversal!
+    t2.onPointerUp(doc2, 11);
+
+    t2.onPointerDown(doc2, {210.0f, 110.0f}, 1.0f); // separate 1-point click-dot!
+    t2.onPointerUp(doc2, 12);
+
+    const FrameBuffer img2 = renderWithOptions(doc2.activeFrame(), t2.activeDraft());
+    CHECK(doc2.activeFrame().annotations().size() == 1);
+    CHECK(doc2.activeFrame().annotations()[0].maskStrokes.size() == 2);
+    CHECK(((img2.sampleArgb(105, 110) >> 16) & 0xFF) < 35);  // Hairpin scrub hole intact!
+    CHECK(((img2.sampleArgb(160, 110) >> 16) & 0xFF) > 180); // Untouched shaft intact!
+    CHECK(((img2.sampleArgb(210, 110) >> 16) & 0xFF) < 35);  // Click-dot hole intact!
+}
+
 struct Registrar {
     Registrar() {
         fastsnip_test::registerTest("Selective circular partial eraser & dynamic arrow mask", testSelectivePartialEraserAndDynamicArrowMask);
+        fastsnip_test::registerTest("Interactive eraser live preview & multi-mask accumulation", testInteractiveEraserControllerAndMultiMask);
         fastsnip_test::registerTest("Layered .fsnip v2 round-trip & embedded thumbnail", testLayeredFsnipRoundTripAndEmbeddedThumb);
         fastsnip_test::registerTest("Async RecentCapturesService & local SSD thumb cache", testAsyncRecentCapturesAndLocalThumbCache);
     }

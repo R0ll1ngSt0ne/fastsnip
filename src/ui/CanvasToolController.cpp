@@ -19,6 +19,8 @@ void CanvasToolController::clearSelectionAndTransientState() {
     activeHandle_ = HandleKind::None;
     continuousStrokeUndoPushed_ = false;
     isDrawing_ = false;
+    hasDraftAnn_ = false;
+    draftAnn_ = {};
     eraseUndoPushed_ = false;
     eraseStrokeActive_ = false;
 }
@@ -312,6 +314,8 @@ ToolEventOutcome CanvasToolController::onPointerDown(CaptureDocument& doc, Vec2 
 
     if (activeTool_ == ToolKind::EraseAnnotation || activeTool_ == ToolKind::EraseWholeObject) {
         isDrawing_ = true;
+        hasDraftAnn_ = false;
+        draftAnn_ = {};
         eraseUndoPushed_ = false;
         eraseStrokeActive_ = false;
         lastEraseImgPt_ = imgPt;
@@ -333,6 +337,7 @@ ToolEventOutcome CanvasToolController::onPointerDown(CaptureDocument& doc, Vec2 
 
     // Standard drawing tools + Image Pixel Eraser
     isDrawing_ = true;
+    hasDraftAnn_ = true;
     draftAnn_ = {};
     draftAnn_.color = activeColor_;
     draftAnn_.strokeWidth = (activeTool_ == ToolKind::ErasePixel) ? effectiveBrushDiameter() : strokeWidth_;
@@ -351,6 +356,7 @@ ToolEventOutcome CanvasToolController::onPointerDown(CaptureDocument& doc, Vec2 
         case ToolKind::ErasePixel: draftAnn_.kind = AnnotationKind::PixelErase; draftAnn_.points.push_back(imgPt); break;
         default:
             isDrawing_ = false;
+            hasDraftAnn_ = false;
             return out;
     }
     out.capturePointer = true;
@@ -398,8 +404,19 @@ ToolEventOutcome CanvasToolController::onPointerMove(CaptureDocument& doc, Vec2 
         if (activeTool_ == ToolKind::EraseAnnotation || activeTool_ == ToolKind::EraseWholeObject) {
             const float rad = effectiveBrushDiameter() * 0.5f;
             if (!eraseUndoPushed_) {
-                if (doc.activeFrame().hitTestTopAnnotation(imgPt, rad) ||
-                    doc.activeFrame().hitTestTopAnnotation(lastEraseImgPt_, rad)) {
+                const float sweepLen = (imgPt - lastEraseImgPt_).length();
+                const int steps = std::max(1, static_cast<int>(std::ceil(sweepLen / std::max(2.0f, rad * 0.5f))));
+                bool hitAny = false;
+                for (int s = 0; s <= steps; ++s) {
+                    const float t = static_cast<float>(s) / static_cast<float>(steps);
+                    const Vec2 c{lastEraseImgPt_.x + (imgPt.x - lastEraseImgPt_.x) * t,
+                                 lastEraseImgPt_.y + (imgPt.y - lastEraseImgPt_.y) * t};
+                    if (doc.activeFrame().hitTestTopAnnotation(c, rad)) {
+                        hitAny = true;
+                        break;
+                    }
+                }
+                if (hitAny) {
                     doc.pushUndoSingleFrame(doc.activeIndex());
                     eraseUndoPushed_ = true;
                 }
@@ -475,10 +492,12 @@ ToolEventOutcome CanvasToolController::onPointerUp(CaptureDocument& doc, uint32_
     }
     if (isDrawing_) {
         isDrawing_ = false;
+        const bool hadDraft = hasDraftAnn_;
+        hasDraftAnn_ = false;
         eraseStrokeActive_ = false;
         out.releasePointer = true;
         out.needsRepaint = true;
-        if (!doc.empty() && activeTool_ != ToolKind::EraseAnnotation && activeTool_ != ToolKind::EraseWholeObject) {
+        if (hadDraft && !doc.empty() && activeTool_ != ToolKind::EraseAnnotation && activeTool_ != ToolKind::EraseWholeObject) {
             const bool valid =
                 draftAnn_.kind == AnnotationKind::Pen ||
                 draftAnn_.kind == AnnotationKind::Highlighter ||
@@ -490,6 +509,7 @@ ToolEventOutcome CanvasToolController::onPointerUp(CaptureDocument& doc, uint32_
                 if (activeTool_ == ToolKind::ErasePixel) out.invalidateBitmap = true;
             }
         }
+        draftAnn_ = {};
     }
     return out;
 }

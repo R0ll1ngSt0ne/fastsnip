@@ -310,6 +310,32 @@ void drawVectorIcon(
             drawPath(pts, 6, true, false);
             break;
         }
+        case IconId::ColorPicker: {
+            // Crisp eyedropper / pipette silhouette (top-right bulb, collar, tapered tube, tip)
+            const D2D1_POINT_2F bulb[] = {
+                {cx + s * 0.08f, cy - s * 0.36f},
+                {cx + s * 0.34f, cy - s * 0.62f},
+                {cx + s * 0.62f, cy - s * 0.34f},
+                {cx + s * 0.36f, cy - s * 0.08f},
+            };
+            drawPath(bulb, 4, true, true);
+            // Collar bar perpendicular to shaft
+            rt->DrawLine(
+                D2D1::Point2F(cx - s * 0.04f, cy - s * 0.42f),
+                D2D1::Point2F(cx + s * 0.42f, cy + s * 0.04f),
+                brush,
+                2.2f);
+            // Tapered pipette glass barrel down to bottom-left tip
+            const D2D1_POINT_2F barrel[] = {
+                {cx + s * 0.02f, cy - s * 0.24f},
+                {cx - s * 0.50f, cy + s * 0.28f},
+                {cx - s * 0.64f, cy + s * 0.64f},
+                {cx - s * 0.28f, cy + s * 0.50f},
+                {cx + s * 0.24f, cy - s * 0.02f},
+            };
+            drawPath(barrel, 5, true, false);
+            break;
+        }
     }
 }
 

@@ -77,6 +77,11 @@ void testContextualSubToolbarControlsPerTool() {
         CHECK(!tb.hasButtonAction(ToolbarActionKind::ToggleFilled));
         CHECK(!tb.hasButtonAction(ToolbarActionKind::ToggleTextBold));
         CHECK(!tb.hasButtonAction(ToolbarActionKind::CycleEraseMode));
+        // Each color swatch tooltip must show its exact color name and Custom Color Picker must use eyedropper icon
+        for (size_t i = 0; i < EditorPalette::kSwatchNames.size(); ++i) {
+            CHECK(tb.tooltipForSwatchIndex(i) == EditorPalette::kSwatchNames[i]);
+        }
+        CHECK(tb.customColorButtonHasIcon());
     }
 
     // 6. Crop & Tear MUST NOT show colors or size slider

@@ -2,6 +2,16 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [1.5.1] - 2026-12-11
+
+### Fixed
+- **Instant Windows Explorer `.fsnip` Thumbnail Rendering**:
+  - Set `DisableProcessIsolation = 1` on `HKCU\Software\Classes\CLSID\{7A4E9C21-3B8D-4F62-9E15-2C8A6D4F1B30}` and granted `ALL APPLICATION PACKAGES` / `ALL RESTRICTED APPLICATION PACKAGES` Read & Execute ACLs on `FastSnipShellExt.dll` so Windows 11 Explorer loads the per-user `%LOCALAPPDATA%\Programs\FastSnip\FastSnipShellExt.dll` handler immediately without hitting AppContainer surrogate traversal walls.
+  - Added `PerceivedType = image` and `Content Type = image/x-fastsnip` on `HKCU\Software\Classes\.fsnip`, added first-run shell registration sync (`AppConfig::ensureFsnipShellRegistrationSynced`) so Explorer on the active desktop receives `SHChangeNotify(SHCNE_ASSOCCHANGED)` cleanly after upgrades, and added non-blocking `SHChangeNotify(SHCNE_UPDATEITEM)` right after saving `.fsnip` files in `LayeredDocumentIO::save` so brand-new and edited snips render previews immediately.
+- **Named Color Swatch Tooltips & Eyedropper Picker Icon**:
+  - Updated color swatch hover tooltips in `EditorToolbar` to show each color's actual name (`Red`, `Yellow`, `Green`, `Cyan`, `Orange`, `Magenta`, `White`, `Black`) instead of generic `"Select Color"`.
+  - Replaced the `...` custom color button with a dedicated Direct2D eyedropper vector icon (`IconId::ColorPicker`) that highlights active when a custom color is selected.
+
 ## [1.5.0] - 2026-12-11
 
 ### Added

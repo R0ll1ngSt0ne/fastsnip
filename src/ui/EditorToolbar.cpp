@@ -51,6 +51,26 @@ bool EditorToolbar::hasButtonAction(ToolbarActionKind kind) const noexcept {
     return false;
 }
 
+std::wstring EditorToolbar::tooltipForSwatchIndex(size_t idx) const {
+    size_t seen = 0;
+    for (const auto& item : items_) {
+        if (item.isSwatch) {
+            if (seen == idx) return item.tooltip;
+            ++seen;
+        }
+    }
+    return {};
+}
+
+bool EditorToolbar::customColorButtonHasIcon() const noexcept {
+    for (const auto& item : items_) {
+        if (item.action.kind == ToolbarActionKind::PickCustomColor) {
+            return item.icon == IconId::ColorPicker && item.label.empty();
+        }
+    }
+    return false;
+}
+
 void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
     width_ = windowWidth;
     items_.clear();
@@ -183,19 +203,31 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
     };
 
     auto addColorSwatches = [&]() {
-        for (const auto& col : EditorPalette::kSwatches) {
+        bool matchesPreset = false;
+        for (size_t i = 0; i < EditorPalette::kSwatches.size(); ++i) {
+            const auto& col = EditorPalette::kSwatches[i];
             ButtonItem b;
             b.rect = D2D1::RectF(sx, subTop + 2.0f, sx + 22.0f, subTop + subH - 2.0f);
             b.action = {ToolbarActionKind::SelectColor, ToolKind::Select, col};
             b.isSwatch = true;
             b.swatchColor = col;
             b.active = (state.activeColor == col);
-            b.tooltip = L"Select Color";
+            if (b.active) matchesPreset = true;
+            b.tooltip = EditorPalette::kSwatchNames[i];
             items_.push_back(std::move(b));
             sx += 25.0f;
         }
-        addSubPill(ToolbarActionKind::PickCustomColor, L"...", L"Custom Color Picker", 28.0f, false);
-        sx += 10.0f;
+        {
+            ButtonItem picker;
+            picker.rect = D2D1::RectF(sx, subTop, sx + 28.0f, subTop + subH);
+            picker.action = {ToolbarActionKind::PickCustomColor};
+            picker.icon = IconId::ColorPicker;
+            picker.tooltip = L"Custom Color Picker";
+            picker.active = !matchesPreset;
+            items_.push_back(std::move(picker));
+            sx += 32.0f;
+        }
+        sx += 8.0f;
     };
 
     auto addStrokeSlider = [&](const wchar_t* tip) {

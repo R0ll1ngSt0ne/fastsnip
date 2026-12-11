@@ -35,6 +35,7 @@ enum class IconId {
     Settings,
     Recents,
     Folder,
+    ColorPicker,
 };
 
 struct EditorPalette {
@@ -59,7 +60,18 @@ struct EditorPalette {
         {255, 159, 10, 255},  // Orange
         {255, 55, 95, 255},   // Magenta
         {255, 255, 255, 255}, // White
-        {20, 22, 28, 255},    // Near-Black
+        {20, 22, 28, 255},    // Black
+    }};
+
+    static constexpr std::array<const wchar_t*, 8> kSwatchNames = {{
+        L"Red",
+        L"Yellow",
+        L"Green",
+        L"Cyan",
+        L"Orange",
+        L"Magenta",
+        L"White",
+        L"Black",
     }};
 
     static constexpr std::array<float, 5> kStrokeWidths = {{2.0f, 4.0f, 7.0f, 12.0f, 20.0f}};

@@ -88,6 +88,22 @@ bool writeHkcuString(const std::wstring& subkey, const wchar_t* valueName, const
     return rc == ERROR_SUCCESS;
 }
 
+bool writeHkcuDword(const std::wstring& subkey, const wchar_t* valueName, DWORD data) {
+    HKEY hKey = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, subkey.c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr) != ERROR_SUCCESS) {
+        return false;
+    }
+    const LONG rc = RegSetValueExW(
+        hKey,
+        valueName,
+        0,
+        REG_DWORD,
+        reinterpret_cast<const BYTE*>(&data),
+        sizeof(DWORD));
+    RegCloseKey(hKey);
+    return rc == ERROR_SUCCESS;
+}
+
 } // namespace
 
 } // namespace fastsnip::shellext
@@ -133,7 +149,10 @@ STDAPI DllRegisterServer() {
     const std::wstring progShellEx = std::wstring(L"Software\\Classes\\FastSnip.Document\\ShellEx\\") + kThumbnailShellExGuidStr;
 
     bool ok = true;
+    ok = ok && writeHkcuString(L"Software\\Classes\\.fsnip", L"PerceivedType", L"image");
+    ok = ok && writeHkcuString(L"Software\\Classes\\.fsnip", L"Content Type", L"image/x-fastsnip");
     ok = ok && writeHkcuString(clsidKey, nullptr, L"FastSnip Thumbnail Provider");
+    ok = ok && writeHkcuDword(clsidKey, L"DisableProcessIsolation", 1u);
     ok = ok && writeHkcuString(inprocKey, nullptr, dllPath);
     ok = ok && writeHkcuString(inprocKey, L"ThreadingModel", L"Apartment");
     ok = ok && writeHkcuString(extShellEx, nullptr, kThumbnailProviderClsidStr);

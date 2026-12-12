@@ -49,6 +49,11 @@ bool sendCopyDataToRunningInstance(ULONG_PTR code, const std::wstring& payload) 
     if (payload.empty()) return true;
     HWND host = FindWindowW(fastsnip::kFastSnipMsgClassName, fastsnip::kFastSnipMsgWindowTitle);
     if (!host) return false;
+    DWORD hostPid = 0;
+    GetWindowThreadProcessId(host, &hostPid);
+    if (hostPid != 0) {
+        AllowSetForegroundWindow(hostPid);
+    }
     COPYDATASTRUCT cds{};
     cds.dwData = code;
     cds.cbData = static_cast<DWORD>((payload.size() + 1) * sizeof(wchar_t));

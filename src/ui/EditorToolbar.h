@@ -36,6 +36,8 @@ enum class ToolbarActionKind {
     CycleEraseMode,
     CropApply,
     CropCancel,
+    CropToSelection,
+    ClearSelection,
     ToggleApplyAllFrames,
     TearToggleTop,
     TearToggleBottom,
@@ -80,6 +82,8 @@ struct ToolbarState {
     bool canRedo = false;
     bool isMultiFrame = false;
     bool hasPendingCrop = false;
+    bool hasRegionSelection = false;
+    PixelRect regionSelection{};
     bool recentsOpen = true;
     float zoom = 1.0f;
     bool showPixelGrid = true;

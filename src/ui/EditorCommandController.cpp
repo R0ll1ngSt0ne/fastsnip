@@ -105,6 +105,8 @@ void EditorCommandController::handleToolbarAction(IEditorCommandHost& host, cons
         case ToolbarActionKind::CycleEraseMode: tools.cycleEraserMode(); host.triggerRepaint(); return;
         case ToolbarActionKind::CropApply: host.applyToolOutcome(tools.applyPendingCrop(doc)); return;
         case ToolbarActionKind::CropCancel: host.applyToolOutcome(tools.cancelPendingCrop()); return;
+        case ToolbarActionKind::CropToSelection: host.applyToolOutcome(tools.cropToRegionSelection(doc)); return;
+        case ToolbarActionKind::ClearSelection: tools.clearRegionSelection(); host.triggerRepaint(); return;
         case ToolbarActionKind::ToggleApplyAllFrames: tools.toggleApplyAllFrames(); host.triggerRepaint(); return;
         case ToolbarActionKind::TearToggleTop:
         case ToolbarActionKind::TearToggleBottom:
@@ -157,21 +159,21 @@ void EditorCommandController::handleFilmstripAction(IEditorCommandHost& host, co
     switch (action.kind) {
         case FilmstripActionKind::SelectFrame:
             doc.setActiveIndex(action.frameIndex);
-            tools.clearSelectionAndTransientState();
+            tools.clearForFrameSwitch(doc.activeFrame().image().width, doc.activeFrame().image().height);
             host.invalidateCanvasCache();
             host.refreshWindowTitle();
             host.triggerRepaint();
             return;
         case FilmstripActionKind::PrevFrame:
             doc.setActiveIndex((doc.activeIndex() + doc.frameCount() - 1) % doc.frameCount());
-            tools.clearSelectionAndTransientState();
+            tools.clearForFrameSwitch(doc.activeFrame().image().width, doc.activeFrame().image().height);
             host.invalidateCanvasCache();
             host.refreshWindowTitle();
             host.triggerRepaint();
             return;
         case FilmstripActionKind::NextFrame:
             doc.setActiveIndex((doc.activeIndex() + 1) % doc.frameCount());
-            tools.clearSelectionAndTransientState();
+            tools.clearForFrameSwitch(doc.activeFrame().image().width, doc.activeFrame().image().height);
             host.invalidateCanvasCache();
             host.refreshWindowTitle();
             host.triggerRepaint();
@@ -220,6 +222,8 @@ void EditorCommandController::handleKeyDown(IEditorCommandHost& host, WPARAM key
         if (key == VK_OEM_COMMA) { host.openSettingsDialog(); return; }
         if (key == 'R') { handleToolbarAction(host, {ToolbarActionKind::ToggleRecents}); return; }
         if (key == 'O') { openDocumentDialog(host); return; }
+        if (key == 'A' && !doc.empty()) { host.applyToolOutcome(tools.selectAllImage(doc)); return; }
+        if (key == 'D') { tools.clearSelectionAndTransientState(); host.triggerRepaint(); return; }
         if (key == 'Z') { handleToolbarAction(host, {shiftHeld ? ToolbarActionKind::Redo : ToolbarActionKind::Undo}); return; }
         if (key == 'Y') { handleToolbarAction(host, {ToolbarActionKind::Redo}); return; }
         if (key == 'C') {
@@ -305,6 +309,15 @@ void EditorCommandController::copyCurrentFrame(IEditorCommandHost& host) {
     auto& doc = host.document();
     if (doc.empty()) return;
     host.applyToolOutcome(host.tools().commitTextEdit(doc));
+    if (host.tools().hasRegionSelection()) {
+        const PixelRect sel = host.tools().regionSelection();
+        if (exporter_.copyFrameRegionToClipboard(host.editorHwnd(), doc.activeFrame(), sel)) {
+            host.showStatusToast(
+                L"Copied selection (" + std::to_wstring(sel.width) + L" × " + std::to_wstring(sel.height) +
+                L" px) to clipboard");
+        }
+        return;
+    }
     if (exporter_.copyFrameToClipboard(host.editorHwnd(), doc.activeFrame())) {
         host.showStatusToast(L"Copied frame to clipboard (PNG + DIB)");
     }

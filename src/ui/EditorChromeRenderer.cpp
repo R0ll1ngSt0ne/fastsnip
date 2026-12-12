@@ -24,11 +24,70 @@ void EditorChromeRenderer::renderCanvasToolOverlays(
     const float iw = static_cast<float>(fd.image().width);
     const float ih = static_cast<float>(fd.image().height);
 
+    if (tools.activeTool() == ToolKind::Select && tools.hasRegionSelection()) {
+        const PixelRect& r = tools.regionSelection();
+        const float l = static_cast<float>(r.x);
+        const float t = static_cast<float>(r.y);
+        const float rr = static_cast<float>(r.right());
+        const float b = static_cast<float>(r.bottom());
+        const float invZ = 1.0f / std::max(0.25f, zoom);
+
+        ComPtr<ID2D1SolidColorBrush> dim, shadow, accent, white;
+        rt->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.24f), &dim);
+        rt->CreateSolidColorBrush(D2D1::ColorF(0.02f, 0.04f, 0.08f, 0.85f), &shadow);
+        rt->CreateSolidColorBrush(EditorPalette::current().accent, &accent);
+        rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.96f), &white);
+
+        // Gently dim outside the selected portion so the selection stands out clearly
+        rt->FillRectangle(D2D1::RectF(0.0f, 0.0f, iw, t), dim.Get());
+        rt->FillRectangle(D2D1::RectF(0.0f, b, iw, ih), dim.Get());
+        rt->FillRectangle(D2D1::RectF(0.0f, t, l, b), dim.Get());
+        rt->FillRectangle(D2D1::RectF(rr, t, iw, b), dim.Get());
+
+        // 2-tone crisp dashed marquee border
+        const D2D1_RECT_F selRect = D2D1::RectF(l, t, rr, b);
+        rt->DrawRectangle(selRect, shadow.Get(), 2.0f * invZ);
+
+        ComPtr<ID2D1StrokeStyle> dashStyle;
+        if (d2d_.d2dFactory()) {
+            const float dashes[] = {5.0f, 3.0f};
+            D2D1_STROKE_STYLE_PROPERTIES sp = D2D1::StrokeStyleProperties(
+                D2D1_CAP_STYLE_FLAT,
+                D2D1_CAP_STYLE_FLAT,
+                D2D1_CAP_STYLE_FLAT,
+                D2D1_LINE_JOIN_MITER,
+                10.0f,
+                D2D1_DASH_STYLE_CUSTOM,
+                0.0f);
+            d2d_.d2dFactory()->CreateStrokeStyle(&sp, dashes, 2, &dashStyle);
+        }
+        rt->DrawRectangle(selRect, white.Get(), 1.5f * invZ, dashStyle.Get());
+        rt->DrawRectangle(
+            D2D1::RectF(l - 0.5f * invZ, t - 0.5f * invZ, rr + 0.5f * invZ, b + 0.5f * invZ),
+            accent.Get(),
+            1.0f * invZ,
+            dashStyle.Get());
+
+        if (!tools.isDraggingRegionSelection()) {
+            const float hs = 4.0f * invZ;
+            const D2D1_POINT_2F handles[] = {
+                {l, t}, {(l + rr) * 0.5f, t}, {rr, t},
+                {rr, (t + b) * 0.5f}, {rr, b}, {(l + rr) * 0.5f, b},
+                {l, b}, {l, (t + b) * 0.5f},
+            };
+            for (const auto& hp : handles) {
+                const D2D1_RECT_F hr = D2D1::RectF(hp.x - hs, hp.y - hs, hp.x + hs, hp.y + hs);
+                rt->FillRectangle(hr, white.Get());
+                rt->DrawRectangle(hr, accent.Get(), 1.5f * invZ);
+            }
+        }
+    }
+
     if (tools.activeTool() == ToolKind::Crop && tools.hasCropBox() && !tools.pendingCrop().isEmpty()) {
         const auto& c = tools.pendingCrop();
         ComPtr<ID2D1SolidColorBrush> dim, accent;
         rt->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.56f), &dim);
-        rt->CreateSolidColorBrush(EditorPalette::kAccent, &accent);
+        rt->CreateSolidColorBrush(EditorPalette::current().accent, &accent);
         rt->FillRectangle(D2D1::RectF(0.0f, 0.0f, iw, static_cast<float>(c.y)), dim.Get());
         rt->FillRectangle(D2D1::RectF(0.0f, static_cast<float>(c.bottom()), iw, ih), dim.Get());
         rt->FillRectangle(D2D1::RectF(0.0f, static_cast<float>(c.y), static_cast<float>(c.x), static_cast<float>(c.bottom())), dim.Get());
@@ -100,15 +159,17 @@ void EditorChromeRenderer::renderBrushCursorOverlay(
         const float bx = cx + radius + 10.0f;
         const float by = cy - 11.0f;
         const D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(D2D1::RectF(bx, by, bx + 54.0f, by + 22.0f), 5.0f, 5.0f);
-        ComPtr<ID2D1SolidColorBrush> bg, border;
-        rt->CreateSolidColorBrush(D2D1::ColorF(0.06f, 0.08f, 0.12f, 0.92f), &bg);
-        rt->CreateSolidColorBrush(EditorPalette::kAccent, &border);
+        const auto& pal = EditorPalette::current();
+        ComPtr<ID2D1SolidColorBrush> bg, border, fg;
+        rt->CreateSolidColorBrush(pal.tooltipBg, &bg);
+        rt->CreateSolidColorBrush(pal.accent, &border);
+        rt->CreateSolidColorBrush(pal.tooltipText, &fg);
         rt->FillRoundedRectangle(pill, bg.Get());
         rt->DrawRoundedRectangle(pill, border.Get(), 1.0f);
         if (auto fmt = d2d_.createTextFormat(11.0f, true, L"Consolas")) {
             fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            rt->DrawTextW(lbl.c_str(), static_cast<UINT32>(lbl.size()), fmt.Get(), pill.rect, lightRing.Get());
+            rt->DrawTextW(lbl.c_str(), static_cast<UINT32>(lbl.size()), fmt.Get(), pill.rect, fg.Get());
         }
     }
 }
@@ -119,11 +180,12 @@ void EditorChromeRenderer::renderStatusBar(
     const CanvasToolController& tools,
     const EditorChromeState& s) const {
     if (!rt) return;
+    const auto& pal = EditorPalette::current();
     const float y0 = static_cast<float>(s.clientH) - s.statusBarH;
     ComPtr<ID2D1SolidColorBrush> bg, border, text;
-    rt->CreateSolidColorBrush(EditorPalette::kSubBarBg, &bg);
-    rt->CreateSolidColorBrush(EditorPalette::kBorder, &border);
-    rt->CreateSolidColorBrush(EditorPalette::kMutedText, &text);
+    rt->CreateSolidColorBrush(pal.subBarBg, &bg);
+    rt->CreateSolidColorBrush(pal.border, &border);
+    rt->CreateSolidColorBrush(pal.mutedText, &text);
     rt->FillRectangle(D2D1::RectF(0.0f, y0, static_cast<float>(s.clientW), static_cast<float>(s.clientH)), bg.Get());
     rt->DrawLine(D2D1::Point2F(0.0f, y0), D2D1::Point2F(static_cast<float>(s.clientW), y0), border.Get(), 1.0f);
 
@@ -140,9 +202,15 @@ void EditorChromeRenderer::renderStatusBar(
         }
         if (doc.frameCount() > 1) oss << L"   |   Frame " << (doc.activeIndex() + 1) << L" / " << doc.frameCount();
         if (tools.usesCircularCursor()) {
-            oss << L"   |   Alt+Wheel / Alt+Right-Drag: Resize (" << static_cast<int>(std::round(tools.effectiveBrushDiameter())) << L"px)";
+            oss << L"   |   Wheel: Zoom • Ctrl+Wheel / Ctrl+Right-Drag: Resize (" << static_cast<int>(std::round(tools.effectiveBrushDiameter())) << L"px)";
+        } else if (tools.activeTool() == ToolKind::Select && tools.hasRegionSelection()) {
+            const auto& r = tools.regionSelection();
+            oss << L"   |   Selection: " << r.width << L" × " << r.height
+                << L" px   |   Ctrl+C: Copy selection • Drag handles to resize • Esc: Clear";
         } else if (tools.activeTool() == ToolKind::Select && tools.selectedAnnotationId().has_value()) {
             oss << L"   |   Drag to move • Drag handles to resize/reshape • Width/Color live-updates • Del: remove";
+        } else if (tools.activeTool() == ToolKind::Select) {
+            oss << L"   |   Drag to select image portion (Ctrl+C copies it) • Shift+Drag: select over annotations • Click annotation to edit";
         } else if (tools.activeTool() == ToolKind::Tear) {
             oss << L"   |   Toggle borders above, or drag vertically/horizontally to Split-Tear!";
         } else if (tools.activeTool() == ToolKind::Crop) {
@@ -164,9 +232,10 @@ void EditorChromeRenderer::renderStatusBar(
 
 void EditorChromeRenderer::renderResizeGrip(ID2D1RenderTarget* rt, const EditorChromeState& s) const {
     if (!rt || s.isZoomedWindow) return;
+    const auto& pal = EditorPalette::current();
     ComPtr<ID2D1SolidColorBrush> lightGrip, darkGrip;
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.62f, 0.68f, 0.78f, 0.85f), &lightGrip);
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.05f, 0.06f, 0.09f, 0.85f), &darkGrip);
+    rt->CreateSolidColorBrush(pal.gripLight, &lightGrip);
+    rt->CreateSolidColorBrush(pal.gripDark, &darkGrip);
 
     const float rx = static_cast<float>(s.clientW) - 4.0f;
     const float by = static_cast<float>(s.clientH) - 4.0f;
@@ -194,10 +263,11 @@ void EditorChromeRenderer::renderToast(ID2D1RenderTarget* rt, const EditorChrome
     const float y = s.toolbarTotalH + 14.0f;
     const D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), 8.0f, 8.0f);
 
+    const auto& pal = EditorPalette::current();
     ComPtr<ID2D1SolidColorBrush> bg, border, fg;
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.06f, 0.14f, 0.10f, 0.94f), &bg);
-    rt->CreateSolidColorBrush(EditorPalette::kSuccess, &border);
-    rt->CreateSolidColorBrush(EditorPalette::kText, &fg);
+    rt->CreateSolidColorBrush(pal.toastBg, &bg);
+    rt->CreateSolidColorBrush(pal.success, &border);
+    rt->CreateSolidColorBrush(pal.toastText, &fg);
     rt->FillRoundedRectangle(pill, bg.Get());
     rt->DrawRoundedRectangle(pill, border.Get(), 1.5f);
     rt->DrawTextLayout(D2D1::Point2F(x + 14.0f, y + 7.0f), layout.Get(), fg.Get());

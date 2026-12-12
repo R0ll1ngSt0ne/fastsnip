@@ -129,10 +129,16 @@ ComPtr<ID2D1PathGeometry> CanvasRenderer::buildTearGeometry(
     return geo;
 }
 
-void CanvasRenderer::drawCheckerboard(ID2D1RenderTarget* rt, float w, float h, float cellSize) const {
+void CanvasRenderer::drawCheckerboard(
+    ID2D1RenderTarget* rt,
+    float w,
+    float h,
+    float cellSize,
+    D2D1_COLOR_F lightCol,
+    D2D1_COLOR_F darkCol) const {
     ComPtr<ID2D1SolidColorBrush> lightBrush, darkBrush;
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.22f, 0.24f, 0.28f, 1.0f), &lightBrush);
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.16f, 0.18f, 0.22f, 1.0f), &darkBrush);
+    rt->CreateSolidColorBrush(lightCol, &lightBrush);
+    rt->CreateSolidColorBrush(darkCol, &darkBrush);
 
     rt->FillRectangle(D2D1::RectF(0.0f, 0.0f, w, h), darkBrush.Get());
     const float step = std::max(6.0f, cellSize);
@@ -156,7 +162,7 @@ void CanvasRenderer::renderDocument(
     const float h = static_cast<float>(doc.image().height);
 
     if (opts.drawCheckerboard) {
-        drawCheckerboard(rt, w, h, 12.0f / std::max(0.25f, std::min(opts.zoom, 2.0f)));
+        drawCheckerboard(rt, w, h, 12.0f / std::max(0.25f, std::min(opts.zoom, 2.0f)), opts.checkerLight, opts.checkerDark);
     }
 
     ComPtr<ID2D1Bitmap> localBmp;

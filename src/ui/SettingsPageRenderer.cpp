@@ -40,7 +40,7 @@ void SettingsPageRenderer::renderPageHeader(
     float w) const {
     switch (category) {
         case SettingsCategory::GeneralCapture:
-            widgets_.drawPageHeader(rt, x, y, w, L"General & Capture", L"Configure startup behavior, file associations, and rapid burst defaults.");
+            widgets_.drawPageHeader(rt, x, y, w, L"General & Capture", L"Configure theme appearance, startup behavior, file associations, and burst defaults.");
             break;
         case SettingsCategory::AutoSaveQueue:
             widgets_.drawPageHeader(rt, x, y, w, L"Auto-Save Queue", L"Persist screenshots asynchronously on a dedicated background thread with zero UI delay.");
@@ -76,6 +76,22 @@ float SettingsPageRenderer::renderGeneralCards(
     float y,
     float w,
     const SettingsPageContext& ctx) const {
+    y = widgets_.drawCard(rt, x, y, w, L"APPEARANCE", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
+        const std::wstring themeLabel =
+            (ctx.config->themeMode == ThemeMode::System)
+                ? (std::wstring(L"Theme  (Following Windows: ") + (EditorPalette::isDark() ? L"Dark)" : L"Light)"))
+                : L"Theme";
+        return widgets_.drawSegmentedRow(
+            t, ix, iy, iw, 95, themeLabel,
+            {L"System", L"Light", L"Dark"},
+            static_cast<int>(ctx.config->themeMode),
+            [ctx](int idx) {
+                ctx.config->themeMode = static_cast<ThemeMode>(idx);
+                const wchar_t* names[] = {L"Theme: System", L"Theme: Light", L"Theme: Dark"};
+                ctx.commitConfigChange(names[std::clamp(idx, 0, 2)]);
+            });
+    });
+
     y = widgets_.drawCard(rt, x, y, w, L"BEHAVIOR & FILE ASSOCIATION", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
         float cy = iy;
         cy = widgets_.drawToggleRow(t, ix, cy, iw, 100,
@@ -247,7 +263,7 @@ float SettingsPageRenderer::renderRetentionCards(
                      << L" MB used";
             const std::wstring usageStr = usageOss.str();
             ComPtr<ID2D1SolidColorBrush> fg;
-            t->CreateSolidColorBrush(EditorPalette::kText, &fg);
+            t->CreateSolidColorBrush(EditorPalette::current().text, &fg);
             if (auto fmt = d2d_.createTextFormat(14.0f, true)) {
                 fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                 t->DrawTextW(usageStr.c_str(), static_cast<UINT32>(usageStr.size()), fmt.Get(),
@@ -293,7 +309,7 @@ float SettingsPageRenderer::renderRetentionCards(
 
     if (rt) {
         ComPtr<ID2D1SolidColorBrush> muted;
-        rt->CreateSolidColorBrush(EditorPalette::kMutedText, &muted);
+        rt->CreateSolidColorBrush(EditorPalette::current().mutedText, &muted);
         if (auto noteFmt = d2d_.createTextFormat(11.5f, false)) {
             const std::wstring note =
                 L"Safety guarantee: Cleanup runs on the background thread and removes only FastSnip-timestamped files/burst folders "

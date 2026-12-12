@@ -173,19 +173,56 @@ std::wstring ReviewOverlayController::applyPresetTag(const std::wstring& tag) {
     return L"Added review tag: " + tag;
 }
 
-bool ReviewOverlayController::hasAnyFeedback(const CaptureDocument& doc) const noexcept {
-    if (!summaryComment_.empty()) return true;
+ReviewFeedbackSummary ReviewOverlayController::summarizeFeedback(const CaptureDocument& doc) const noexcept {
+    ReviewFeedbackSummary s;
+    for (wchar_t ch : summaryComment_) {
+        if (ch != L' ' && ch != L'\t' && ch != L'\r' && ch != L'\n') {
+            s.hasSummaryNote = true;
+            break;
+        }
+    }
     for (const auto& f : tileFlags_) {
-        if (f.status == TileFlagStatus::Fix || f.status == TileFlagStatus::Minor) return true;
+        if (f.status == TileFlagStatus::Fix || f.status == TileFlagStatus::Minor) {
+            ++s.flaggedTileCount;
+        } else if (f.status != TileFlagStatus::AiFlag && !f.note.empty()) {
+            for (wchar_t ch : f.note) {
+                if (ch != L' ' && ch != L'\t' && ch != L'\r' && ch != L'\n') {
+                    ++s.flaggedTileCount;
+                    break;
+                }
+            }
+        }
     }
     for (size_t i = 0; i < doc.frameCount(); ++i) {
-        if (!doc.frameAt(i).annotations().empty()) return true;
+        s.annotationCount += static_cast<int>(doc.frameAt(i).annotations().size());
     }
-    return false;
+    return s;
+}
+
+std::wstring ReviewOverlayController::formatFeedbackSummary(const ReviewFeedbackSummary& s) {
+    std::vector<std::wstring> parts;
+    if (s.annotationCount > 0) {
+        parts.push_back(std::to_wstring(s.annotationCount) + (s.annotationCount == 1 ? L" annotation" : L" annotations"));
+    }
+    if (s.flaggedTileCount > 0) {
+        parts.push_back(std::to_wstring(s.flaggedTileCount) + (s.flaggedTileCount == 1 ? L" flagged tile" : L" flagged tiles"));
+    }
+    if (s.hasSummaryNote) {
+        parts.push_back(L"a summary note");
+    }
+    if (parts.empty()) return L"markup";
+    if (parts.size() == 1) return parts[0];
+    if (parts.size() == 2) return parts[0] + L" and " + parts[1];
+    return parts[0] + L", " + parts[1] + L", and " + parts[2];
+}
+
+bool ReviewOverlayController::hasAnyFeedback(const CaptureDocument& doc) const noexcept {
+    return summarizeFeedback(doc).any();
 }
 
 void ReviewOverlayController::layoutBanner(D2D1_RECT_F r, size_t frameCount, const ReviewSessionSnapshot* pausedReview) {
     bannerItems_.clear();
+    const auto& pal = EditorPalette::current();
     const float btnH = 26.0f;
     const float btnY = r.top + (r.bottom - r.top - btnH) * 0.5f;
 
@@ -193,46 +230,48 @@ void ReviewOverlayController::layoutBanner(D2D1_RECT_F r, size_t frameCount, con
     if (!session_) {
         if (!pausedReview) return;
         float rx = r.right - 10.0f;
-        auto addPausedBtn = [&](float w, const wchar_t* lbl, ReviewBannerActionKind kind, D2D1_COLOR_F bg, D2D1_COLOR_F hover) {
+        auto addPausedBtn = [&](float w, const wchar_t* lbl, ReviewBannerActionKind kind, D2D1_COLOR_F bg, D2D1_COLOR_F hover, D2D1_COLOR_F fgCol) {
             BannerItem it;
             it.rect = D2D1::RectF(rx - w, btnY, rx, btnY + btnH);
             it.action = {kind};
             it.label = lbl;
             it.bg = bg;
             it.bgHover = hover;
+            it.fg = fgCol;
             bannerItems_.push_back(std::move(it));
             rx -= (w + 6.0f);
         };
         addPausedBtn(106.0f, L"Cancel Review", ReviewBannerActionKind::CancelPausedReview,
-                     D2D1::ColorF(0.22f, 0.18f, 0.20f, 1.0f), D2D1::ColorF(0.36f, 0.22f, 0.24f, 1.0f));
+                     pal.reviewNeutralBtn, pal.reviewCancelHover, pal.text);
         addPausedBtn(176.0f, L"Resume Review (Ctrl+Z)", ReviewBannerActionKind::ResumePausedReview,
-                     D2D1::ColorF(0.14f, 0.54f, 0.90f, 1.0f), D2D1::ColorF(0.20f, 0.62f, 0.98f, 1.0f));
+                     pal.primaryBtn, pal.primaryBtnHover, pal.textOnAccent);
         return;
     }
 
     // Right-anchored primary actions: [Cancel] [Send to Agent] [Approve] [Note]
     float rx = r.right - 10.0f;
-    auto addRight = [&](float w, const wchar_t* lbl, ReviewBannerActionKind kind, D2D1_COLOR_F bg, D2D1_COLOR_F hover) {
+    auto addRight = [&](float w, const wchar_t* lbl, ReviewBannerActionKind kind, D2D1_COLOR_F bg, D2D1_COLOR_F hover, D2D1_COLOR_F fgCol) {
         BannerItem it;
         it.rect = D2D1::RectF(rx - w, btnY, rx, btnY + btnH);
         it.action = {kind};
         it.label = lbl;
         it.bg = bg;
         it.bgHover = hover;
+        it.fg = fgCol;
         bannerItems_.push_back(std::move(it));
         rx -= (w + 6.0f);
     };
 
     addRight(66.0f, L"Cancel", ReviewBannerActionKind::Cancel,
-             D2D1::ColorF(0.18f, 0.20f, 0.25f, 1.0f), D2D1::ColorF(0.28f, 0.22f, 0.24f, 1.0f));
+             pal.reviewNeutralBtn, pal.reviewCancelHover, pal.text);
     addRight(122.0f, L"Send to Agent", ReviewBannerActionKind::SendFeedback,
-             EditorPalette::kPrimaryBtn, EditorPalette::kPrimaryBtnHover);
+             pal.primaryBtn, pal.primaryBtnHover, pal.textOnAccent);
     addRight(82.0f, L"Approve", ReviewBannerActionKind::Approve,
-             D2D1::ColorF(0.14f, 0.62f, 0.36f, 1.0f), D2D1::ColorF(0.18f, 0.74f, 0.44f, 1.0f));
+             pal.reviewApproveBg, pal.reviewApproveHover, pal.textOnAccent);
     addRight(summaryComment_.empty() ? 66.0f : 86.0f,
              summaryComment_.empty() ? L"Note..." : L"Note *",
              ReviewBannerActionKind::EditSummaryNote,
-             D2D1::ColorF(0.17f, 0.20f, 0.26f, 1.0f), EditorPalette::kBtnHover);
+             pal.reviewNeutralBtn, pal.reviewNeutralHover, pal.text);
 
     // Left-anchored mode toggles (after title/counters area)
     float lx = r.left + 260.0f;
@@ -241,8 +280,9 @@ void ReviewOverlayController::layoutBanner(D2D1_RECT_F r, size_t frameCount, con
         it.rect = D2D1::RectF(lx, btnY, lx + 96.0f, btnY + btnH);
         it.action = {ReviewBannerActionKind::ToggleTileFlagMode};
         it.label = L"Tile Flag [K]";
-        it.bg = tileFlagMode_ ? EditorPalette::kBtnActive : D2D1::ColorF(0.17f, 0.20f, 0.26f, 1.0f);
-        it.bgHover = EditorPalette::kBtnHover;
+        it.bg = tileFlagMode_ ? pal.btnActive : pal.reviewNeutralBtn;
+        it.bgHover = tileFlagMode_ ? pal.primaryBtnHover : pal.reviewNeutralHover;
+        it.fg = tileFlagMode_ ? pal.textOnAccent : pal.text;
         it.active = tileFlagMode_;
         bannerItems_.push_back(std::move(it));
         lx += 102.0f;
@@ -252,8 +292,9 @@ void ReviewOverlayController::layoutBanner(D2D1_RECT_F r, size_t frameCount, con
         it.rect = D2D1::RectF(lx, btnY, lx + 82.0f, btnY + btnH);
         it.action = {ReviewBannerActionKind::ToggleSplitWipe};
         it.label = L"Wipe [W]";
-        it.bg = splitWipeActive_ ? EditorPalette::kBtnActive : D2D1::ColorF(0.17f, 0.20f, 0.26f, 1.0f);
-        it.bgHover = EditorPalette::kBtnHover;
+        it.bg = splitWipeActive_ ? pal.btnActive : pal.reviewNeutralBtn;
+        it.bgHover = splitWipeActive_ ? pal.primaryBtnHover : pal.reviewNeutralHover;
+        it.fg = splitWipeActive_ ? pal.textOnAccent : pal.text;
         it.active = splitWipeActive_;
         bannerItems_.push_back(std::move(it));
         lx += 88.0f;
@@ -267,9 +308,9 @@ void ReviewOverlayController::layoutBanner(D2D1_RECT_F r, size_t frameCount, con
         chip.rect = D2D1::RectF(lx, btnY + 2.0f, lx + tw, btnY + btnH - 2.0f);
         chip.action = {ReviewBannerActionKind::ApplyPresetTag, tag};
         chip.label = tag;
-        chip.bg = D2D1::ColorF(0.15f, 0.18f, 0.24f, 1.0f);
-        chip.bgHover = D2D1::ColorF(0.24f, 0.29f, 0.38f, 1.0f);
-        chip.fg = D2D1::ColorF(0.84f, 0.89f, 0.96f, 1.0f);
+        chip.bg = pal.reviewChipBg;
+        chip.bgHover = pal.reviewChipHover;
+        chip.fg = pal.text;
         chip.pill = true;
         bannerItems_.push_back(std::move(chip));
         lx += tw + 5.0f;
@@ -278,15 +319,14 @@ void ReviewOverlayController::layoutBanner(D2D1_RECT_F r, size_t frameCount, con
 
 void ReviewOverlayController::renderBanner(ID2D1RenderTarget* rt, D2D1_RECT_F r, size_t, const ReviewSessionSnapshot* pausedReview) const {
     if (!rt || (!session_ && !pausedReview)) return;
+    const auto& pal = EditorPalette::current();
 
     ComPtr<ID2D1SolidColorBrush> bgBr, borderBr, accentBr, textBr, mutedBr;
-    rt->CreateSolidColorBrush(
-        session_ ? D2D1::ColorF(0.11f, 0.14f, 0.20f, 1.0f) : D2D1::ColorF(0.18f, 0.14f, 0.08f, 1.0f),
-        &bgBr);
-    rt->CreateSolidColorBrush(EditorPalette::kBorder, &borderBr);
+    rt->CreateSolidColorBrush(session_ ? pal.reviewBannerBg : pal.pausedBannerBg, &bgBr);
+    rt->CreateSolidColorBrush(pal.border, &borderBr);
     rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.56f, 0.12f, 1.0f), &accentBr);
-    rt->CreateSolidColorBrush(EditorPalette::kText, &textBr);
-    rt->CreateSolidColorBrush(EditorPalette::kMutedText, &mutedBr);
+    rt->CreateSolidColorBrush(pal.text, &textBr);
+    rt->CreateSolidColorBrush(pal.mutedText, &mutedBr);
 
     if (bgBr) rt->FillRectangle(r, bgBr.Get());
     if (borderBr) rt->DrawLine(D2D1::Point2F(r.left, r.bottom - 0.5f), D2D1::Point2F(r.right, r.bottom - 0.5f), borderBr.Get(), 1.0f);
@@ -411,7 +451,7 @@ void ReviewOverlayController::renderSplitWipeOverlay(
     rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.98f, 1.0f, 0.92f), &lineBr);
     rt->CreateSolidColorBrush(D2D1::ColorF(0.05f, 0.07f, 0.10f, 0.80f), &darkBr);
     rt->CreateSolidColorBrush(D2D1::ColorF(0.96f, 0.98f, 1.0f, 1.0f), &whiteBr);
-    rt->CreateSolidColorBrush(EditorPalette::kAccent, &accentBr);
+    rt->CreateSolidColorBrush(EditorPalette::current().accent, &accentBr);
 
     // Crisp vertical divider line + center draggable grip circle
     if (darkBr) rt->DrawLine(D2D1::Point2F(splitScreenX, vp.top), D2D1::Point2F(splitScreenX, vp.bottom), darkBr.Get(), 4.0f);

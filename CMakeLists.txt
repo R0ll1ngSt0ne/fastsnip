@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(FASTSNIP_VERSION "1.6.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
+set(FASTSNIP_VERSION "1.7.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
 project(FastSnip VERSION ${FASTSNIP_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -78,6 +78,7 @@ add_executable(FastSnip WIN32
     src/app/UpdateChecker.cpp
     src/app/AppController.cpp
     src/ui/BurstHudWindow.cpp
+    src/ui/BurstPreviewComposer.cpp
     src/ui/OverlayHudRenderer.cpp
     src/ui/OverlayWindow.cpp
     src/ui/EditorTheme.cpp
@@ -86,7 +87,9 @@ add_executable(FastSnip WIN32
     src/ui/EditorCommandController.cpp
     src/ui/EditorDocumentHistory.cpp
     src/ui/EditorViewport.cpp
+    src/ui/ImageRegionSelection.cpp
     src/ui/CanvasToolController.cpp
+    src/ui/ReviewOverlayController.cpp
     src/ui/EditorToolbar.cpp
     src/ui/FilmstripBar.cpp
     src/ui/RecentCapturesPanel.cpp
@@ -146,6 +149,8 @@ enable_testing()
 
 add_executable(fastsnip_tests
     src/app/AppConfig.cpp
+    src/ui/BurstPreviewComposer.cpp
+    src/ui/OverlayHudRenderer.cpp
     src/ui/EditorTheme.cpp
     src/ui/EditorDialogs.cpp
     src/ui/EditorDocumentHistory.cpp
@@ -154,7 +159,9 @@ add_executable(fastsnip_tests
     src/ui/SettingsWidgets.cpp
     src/ui/SettingsPageRenderer.cpp
     src/ui/SettingsWindow.cpp
+    src/ui/ImageRegionSelection.cpp
     src/ui/CanvasToolController.cpp
+    src/ui/ReviewOverlayController.cpp
     tests/test_main.cpp
     tests/test_geometry_and_tear.cpp
     tests/test_document_and_undo.cpp
@@ -168,7 +175,11 @@ add_executable(fastsnip_tests
     tests/test_exporter_and_capture.cpp
     tests/test_review_session.cpp
     tests/test_document_history.cpp
+    tests/test_burst_preview.cpp
+    tests/test_region_selection.cpp
+    tests/test_wheel_and_review_safeguard.cpp
+    tests/test_ui_theme.cpp
 )
-target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine dwmapi shell32 comdlg32 advapi32 shlwapi)
+target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine dwmapi shell32 comdlg32 advapi32 shlwapi uxtheme)
 add_dependencies(fastsnip_tests FastSnipShellExt)
 add_test(NAME FastSnipUnitTests COMMAND fastsnip_tests)

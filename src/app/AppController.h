@@ -65,6 +65,7 @@ private:
     void onHotkey(HotkeyAction action);
     void onTrayCommand(UINT cmd);
     void openSettingsWindow(SettingsCategory cat = SettingsCategory::GeneralCapture);
+    void applyThemeGlobally();
     void openAutoSaveFolder();
     void openFileAsync(const std::wstring& path, bool isDirectory);
     void deleteRecentCaptureAsync(const std::wstring& path);

@@ -9,6 +9,12 @@
 
 namespace fastsnip {
 
+enum class ApproveMarkupChoice {
+    Cancel = 0,
+    SendFeedbackInstead,
+    ApproveAnyway,
+};
+
 class EditorDialogs {
 public:
     static std::optional<std::wstring> pickSaveImagePath(HWND owner, const wchar_t* defaultName = L"fastsnip_capture.png");
@@ -25,6 +31,10 @@ public:
         const std::wstring& prompt,
         const std::wstring& initialText,
         const std::vector<std::wstring>& presetTags = {});
+
+    // Safeguard confirmation dialog shown when approving a review that already contains markup/notes.
+    // Defaults focus to Cancel so accidental Enter/Esc never silently approves.
+    static ApproveMarkupChoice confirmApproveWithMarkup(HWND owner, const std::wstring& feedbackSummary);
 
     // Pure line-ending helpers between LF (\n) domain strings and Win32 EDIT CRLF (\r\n).
     static std::wstring toEditCrLf(const std::wstring& lfText);

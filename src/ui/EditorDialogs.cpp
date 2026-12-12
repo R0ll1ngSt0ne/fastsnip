@@ -1,8 +1,10 @@
 #include "ui/EditorDialogs.h"
+#include "ui/EditorTheme.h"
 
 #include <commdlg.h>
 #include <dwmapi.h>
 #include <shlobj.h>
+#include <uxtheme.h>
 #include <algorithm>
 
 namespace fastsnip {
@@ -121,6 +123,9 @@ struct NoteDialogState {
     std::wstring resultText;
     bool accepted = false;
     bool done = false;
+    bool darkMode = false;
+    HBRUSH darkBgBrush = nullptr;
+    HBRUSH darkEditBrush = nullptr;
 
     void layoutControls(HWND dlg) const {
         if (!dlg) return;
@@ -178,6 +183,35 @@ LRESULT CALLBACK reviewNoteDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
             mmi->ptMinTrackSize.y = kMinNoteDlgH;
             return 0;
         }
+        case WM_ERASEBKGND:
+            if (st && st->darkMode && st->darkBgBrush) {
+                RECT rc{};
+                GetClientRect(hwnd, &rc);
+                FillRect(reinterpret_cast<HDC>(wParam), &rc, st->darkBgBrush);
+                return 1;
+            }
+            break;
+        case WM_CTLCOLORDLG:
+            if (st && st->darkMode && st->darkBgBrush) {
+                return reinterpret_cast<LRESULT>(st->darkBgBrush);
+            }
+            break;
+        case WM_CTLCOLORSTATIC:
+            if (st && st->darkMode && st->darkBgBrush) {
+                HDC hdc = reinterpret_cast<HDC>(wParam);
+                SetTextColor(hdc, RGB(236, 241, 248));
+                SetBkColor(hdc, RGB(28, 33, 43));
+                return reinterpret_cast<LRESULT>(st->darkBgBrush);
+            }
+            break;
+        case WM_CTLCOLOREDIT:
+            if (st && st->darkMode && st->darkEditBrush) {
+                HDC hdc = reinterpret_cast<HDC>(wParam);
+                SetTextColor(hdc, RGB(240, 244, 250));
+                SetBkColor(hdc, RGB(20, 24, 33));
+                return reinterpret_cast<LRESULT>(st->darkEditBrush);
+            }
+            break;
         case WM_SIZE:
             if (st) st->layoutControls(hwnd);
             return 0;
@@ -320,8 +354,12 @@ std::optional<std::wstring> EditorDialogs::promptReviewNote(
         owner, nullptr, hInst, &st);
     if (!dlg) return std::nullopt;
 
-    const BOOL dark = TRUE;
-    DwmSetWindowAttribute(dlg, 20, &dark, sizeof(dark));
+    st.darkMode = EditorPalette::isDark();
+    if (st.darkMode) {
+        st.darkBgBrush = CreateSolidBrush(RGB(28, 33, 43));
+        st.darkEditBrush = CreateSolidBrush(RGB(20, 24, 33));
+    }
+    EditorPalette::applyWindowTitleBarTheme(dlg);
 
     HFONT font = CreateFontW(
         -14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
@@ -385,6 +423,14 @@ std::optional<std::wstring> EditorDialogs::promptReviewNote(
         SendMessageW(st.okHwnd, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
         SendMessageW(st.cancelHwnd, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
     }
+    if (st.darkMode) {
+        SetWindowTheme(st.editHwnd, L"DarkMode_Explorer", nullptr);
+        SetWindowTheme(st.okHwnd, L"DarkMode_Explorer", nullptr);
+        SetWindowTheme(st.cancelHwnd, L"DarkMode_Explorer", nullptr);
+        for (HWND tb : st.tagHwnds) {
+            SetWindowTheme(tb, L"DarkMode_Explorer", nullptr);
+        }
+    }
 
     st.layoutControls(dlg);
 
@@ -422,13 +468,247 @@ std::optional<std::wstring> EditorDialogs::promptReviewNote(
     if (owner) {
         EnableWindow(owner, TRUE);
         SetForegroundWindow(owner);
+        SetFocus(owner);
     }
     DestroyWindow(dlg);
     if (font) DeleteObject(font);
     if (hintFont) DeleteObject(hintFont);
+    if (st.darkBgBrush) DeleteObject(st.darkBgBrush);
+    if (st.darkEditBrush) DeleteObject(st.darkEditBrush);
 
     if (st.accepted) return st.resultText;
     return std::nullopt;
+}
+
+namespace {
+
+constexpr wchar_t kApproveWarnClassName[] = L"FastSnipApproveMarkupWarnDlg";
+constexpr int kBtnSendInsteadId = 2001;
+constexpr int kBtnApproveAnywayId = 2002;
+
+struct ApproveWarnState {
+    bool done = false;
+    ApproveMarkupChoice choice = ApproveMarkupChoice::Cancel;
+    bool darkMode = false;
+    HBRUSH darkBgBrush = nullptr;
+};
+
+LRESULT CALLBACK approveWarnDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    auto* st = reinterpret_cast<ApproveWarnState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (msg) {
+        case WM_NCCREATE: {
+            auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+        case WM_ERASEBKGND:
+            if (st && st->darkMode && st->darkBgBrush) {
+                RECT rc{};
+                GetClientRect(hwnd, &rc);
+                FillRect(reinterpret_cast<HDC>(wParam), &rc, st->darkBgBrush);
+                return 1;
+            }
+            break;
+        case WM_CTLCOLORDLG:
+            if (st && st->darkMode && st->darkBgBrush) {
+                return reinterpret_cast<LRESULT>(st->darkBgBrush);
+            }
+            break;
+        case WM_CTLCOLORSTATIC:
+            if (st && st->darkMode && st->darkBgBrush) {
+                HDC hdc = reinterpret_cast<HDC>(wParam);
+                SetTextColor(hdc, RGB(236, 241, 248));
+                SetBkColor(hdc, RGB(28, 33, 43));
+                return reinterpret_cast<LRESULT>(st->darkBgBrush);
+            }
+            break;
+        case WM_COMMAND: {
+            if (!st) return 0;
+            const int id = LOWORD(wParam);
+            const int code = HIWORD(wParam);
+            if (code != BN_CLICKED && code != 0) break;
+            if (id == kBtnSendInsteadId) {
+                st->choice = ApproveMarkupChoice::SendFeedbackInstead;
+                st->done = true;
+                return 0;
+            }
+            if (id == kBtnApproveAnywayId) {
+                st->choice = ApproveMarkupChoice::ApproveAnyway;
+                st->done = true;
+                return 0;
+            }
+            if (id == IDCANCEL) {
+                st->choice = ApproveMarkupChoice::Cancel;
+                st->done = true;
+                return 0;
+            }
+            break;
+        }
+        case WM_CLOSE:
+            if (st) {
+                st->choice = ApproveMarkupChoice::Cancel;
+                st->done = true;
+            }
+            return 0;
+        default:
+            break;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+} // namespace
+
+ApproveMarkupChoice EditorDialogs::confirmApproveWithMarkup(HWND owner, const std::wstring& feedbackSummary) {
+    HINSTANCE hInst = GetModuleHandleW(nullptr);
+    static bool sWarnClassReg = false;
+    if (!sWarnClassReg) {
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = approveWarnDlgProc;
+        wc.hInstance = hInst;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+        wc.lpszClassName = kApproveWarnClassName;
+        RegisterClassExW(&wc);
+        sWarnClassReg = true;
+    }
+
+    constexpr int kW = 484;
+    constexpr int kH = 212;
+    int posX = 220;
+    int posY = 220;
+    if (owner) {
+        RECT orct{};
+        GetWindowRect(owner, &orct);
+        posX = orct.left + std::max(0, static_cast<int>(orct.right - orct.left - kW) / 2);
+        posY = orct.top + std::max(0, static_cast<int>(orct.bottom - orct.top - kH) / 2);
+    }
+
+    ApproveWarnState st;
+    HWND dlg = CreateWindowExW(
+        WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE,
+        kApproveWarnClassName,
+        L"Approve with Markup?",
+        WS_POPUP | WS_CAPTION | WS_SYSMENU,
+        posX,
+        posY,
+        kW,
+        kH,
+        owner,
+        nullptr,
+        hInst,
+        &st);
+    if (!dlg) return ApproveMarkupChoice::Cancel;
+
+    st.darkMode = EditorPalette::isDark();
+    if (st.darkMode) {
+        st.darkBgBrush = CreateSolidBrush(RGB(28, 33, 43));
+    }
+    EditorPalette::applyWindowTitleBarTheme(dlg);
+
+    HFONT titleFont = CreateFontW(
+        -16, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+        DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    HFONT bodyFont = CreateFontW(
+        -14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+        DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+
+    RECT cr{};
+    GetClientRect(dlg, &cr);
+    const int cw = std::max(360, static_cast<int>(cr.right - cr.left));
+    const int ch = std::max(140, static_cast<int>(cr.bottom - cr.top));
+
+    HWND iconHwnd = CreateWindowExW(
+        0, L"STATIC", nullptr,
+        WS_CHILD | WS_VISIBLE | SS_ICON,
+        18, 18, 32, 32,
+        dlg, nullptr, hInst, nullptr);
+    SendMessageW(iconHwnd, STM_SETICON, reinterpret_cast<WPARAM>(LoadIconW(nullptr, IDI_WARNING)), 0);
+
+    HWND headHwnd = CreateWindowExW(
+        0, L"STATIC", L"This review contains markup/feedback.",
+        WS_CHILD | WS_VISIBLE,
+        62, 16, cw - 78, 24,
+        dlg, nullptr, hInst, nullptr);
+
+    const std::wstring bodyText =
+        L"Detected " + (feedbackSummary.empty() ? std::wstring(L"markup") : feedbackSummary) +
+        L".\r\n\r\nAre you sure you want to mark this review APPROVED, or did you mean to send your markup as feedback?";
+    HWND bodyHwnd = CreateWindowExW(
+        0, L"STATIC", bodyText.c_str(),
+        WS_CHILD | WS_VISIBLE,
+        62, 44, cw - 78, ch - 96,
+        dlg, nullptr, hInst, nullptr);
+
+    const int btnH = 30;
+    const int btnY = ch - btnH - 14;
+    const int cancelW = 86;
+    const int approveW = 128;
+    const int sendW = 124;
+    const int gap = 8;
+    const int cancelX = cw - 16 - cancelW;
+    const int approveX = cancelX - gap - approveW;
+    const int sendX = approveX - gap - sendW;
+
+    HWND sendBtn = CreateWindowExW(
+        0, L"BUTTON", L"Send to Agent",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        sendX, btnY, sendW, btnH,
+        dlg, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnSendInsteadId)), hInst, nullptr);
+    HWND approveBtn = CreateWindowExW(
+        0, L"BUTTON", L"Approve Anyway",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        approveX, btnY, approveW, btnH,
+        dlg, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnApproveAnywayId)), hInst, nullptr);
+    HWND cancelBtn = CreateWindowExW(
+        0, L"BUTTON", L"Cancel",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+        cancelX, btnY, cancelW, btnH,
+        dlg, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDCANCEL)), hInst, nullptr);
+
+    if (titleFont) SendMessageW(headHwnd, WM_SETFONT, reinterpret_cast<WPARAM>(titleFont), FALSE);
+    if (bodyFont) {
+        SendMessageW(bodyHwnd, WM_SETFONT, reinterpret_cast<WPARAM>(bodyFont), FALSE);
+        SendMessageW(sendBtn, WM_SETFONT, reinterpret_cast<WPARAM>(bodyFont), FALSE);
+        SendMessageW(approveBtn, WM_SETFONT, reinterpret_cast<WPARAM>(bodyFont), FALSE);
+        SendMessageW(cancelBtn, WM_SETFONT, reinterpret_cast<WPARAM>(bodyFont), FALSE);
+    }
+    if (st.darkMode) {
+        SetWindowTheme(sendBtn, L"DarkMode_Explorer", nullptr);
+        SetWindowTheme(approveBtn, L"DarkMode_Explorer", nullptr);
+        SetWindowTheme(cancelBtn, L"DarkMode_Explorer", nullptr);
+    }
+
+    if (owner) EnableWindow(owner, FALSE);
+    MessageBeep(MB_ICONWARNING);
+    ShowWindow(dlg, SW_SHOW);
+    SetForegroundWindow(dlg);
+    SetFocus(cancelBtn);
+
+    MSG msg{};
+    while (!st.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+            PostMessageW(dlg, WM_COMMAND, IDCANCEL, 0);
+            continue;
+        }
+        if (!IsDialogMessageW(dlg, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+
+    if (owner) {
+        EnableWindow(owner, TRUE);
+        SetForegroundWindow(owner);
+        SetFocus(owner);
+    }
+    DestroyWindow(dlg);
+    if (titleFont) DeleteObject(titleFont);
+    if (bodyFont) DeleteObject(bodyFont);
+    if (st.darkBgBrush) DeleteObject(st.darkBgBrush);
+    return st.choice;
 }
 
 } // namespace fastsnip

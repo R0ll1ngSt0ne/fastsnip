@@ -15,6 +15,8 @@ using Microsoft::WRL::ComPtr;
 namespace {
 constexpr wchar_t kOverlayClassName[] = L"FastSnipOverlayClass";
 constexpr UINT_PTR kOverlayPlayTimerId = 101;
+constexpr UINT_PTR kOverlayAlternateTimerId = 102;
+constexpr UINT kAlternateIntervalMs = 450;
 } // namespace
 
 OverlayWindow::OverlayWindow(HINSTANCE hInstance, D2DContext& d2d)
@@ -56,10 +58,20 @@ bool OverlayWindow::create() {
     return true;
 }
 
-void OverlayWindow::destroy() {
-    KillTimer(hwnd_, kOverlayPlayTimerId);
+void OverlayWindow::resetFrameBitmaps() {
     frameBitmap_.Reset();
-    onionBitmap_.Reset();
+    startBitmap_.Reset();
+    endBitmap_.Reset();
+    outlineBitmap_.Reset();
+    outlineScale_ = 1;
+}
+
+void OverlayWindow::destroy() {
+    if (hwnd_) {
+        KillTimer(hwnd_, kOverlayPlayTimerId);
+        KillTimer(hwnd_, kOverlayAlternateTimerId);
+    }
+    resetFrameBitmaps();
     rt_.Reset();
     if (hwnd_) {
         DestroyWindow(hwnd_);
@@ -72,8 +84,7 @@ void OverlayWindow::ensureRenderTarget(int w, int h) {
 
     if (rt_ && rtW_ == w && rtH_ == h) return;
 
-    frameBitmap_.Reset();
-    onionBitmap_.Reset();
+    resetFrameBitmaps();
     if (rt_) {
         if (SUCCEEDED(rt_->Resize(D2D1::SizeU(static_cast<UINT32>(w), static_cast<UINT32>(h))))) {
             rtW_ = w;
@@ -98,21 +109,20 @@ void OverlayWindow::ensureRenderTarget(int w, int h) {
     }
 }
 
-void OverlayWindow::uploadActiveFrame() {
-    if (!rt_ || session_.frames.empty() || currentFrameIdx_ >= session_.frames.size()) return;
-    const auto& fb = session_.frames[currentFrameIdx_];
-    if (!fb.isValid()) return;
-
-    if (frameBitmap_) {
-        const auto sz = frameBitmap_->GetPixelSize();
+void OverlayWindow::uploadFrameToBitmap(const FrameBuffer& fb, ComPtr<ID2D1Bitmap>& target) {
+    if (!rt_ || !fb.isValid()) {
+        target.Reset();
+        return;
+    }
+    if (target) {
+        const auto sz = target->GetPixelSize();
         if (sz.width == static_cast<UINT32>(fb.width) && sz.height == static_cast<UINT32>(fb.height)) {
             const D2D1_RECT_U dstRect = D2D1::RectU(0, 0, sz.width, sz.height);
-            frameBitmap_->CopyFromMemory(&dstRect, fb.pixels.data(), static_cast<UINT32>(fb.stride));
+            target->CopyFromMemory(&dstRect, fb.pixels.data(), static_cast<UINT32>(fb.stride));
             return;
         }
-        frameBitmap_.Reset();
+        target.Reset();
     }
-
     const D2D1_BITMAP_PROPERTIES bmpProps = D2D1::BitmapProperties(
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
     rt_->CreateBitmap(
@@ -120,22 +130,39 @@ void OverlayWindow::uploadActiveFrame() {
         fb.pixels.data(),
         static_cast<UINT32>(fb.stride),
         bmpProps,
-        &frameBitmap_);
+        &target);
 }
 
-void OverlayWindow::uploadOnionBaseFrame() {
-    onionBitmap_.Reset();
+void OverlayWindow::uploadActiveFrame() {
+    if (!rt_ || session_.frames.empty() || currentFrameIdx_ >= session_.frames.size()) return;
+    uploadFrameToBitmap(session_.frames[currentFrameIdx_], frameBitmap_);
+}
+
+void OverlayWindow::uploadBurstEndpointsAndOutline() {
+    startBitmap_.Reset();
+    endBitmap_.Reset();
+    outlineBitmap_.Reset();
+    outlineScale_ = 1;
     if (!rt_ || session_.frames.size() <= 1) return;
-    const auto& fb = session_.frames[0];
-    if (!fb.isValid()) return;
-    const D2D1_BITMAP_PROPERTIES bmpProps = D2D1::BitmapProperties(
-        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
-    rt_->CreateBitmap(
-        D2D1::SizeU(static_cast<UINT32>(fb.width), static_cast<UINT32>(fb.height)),
-        fb.pixels.data(),
-        static_cast<UINT32>(fb.stride),
-        bmpProps,
-        &onionBitmap_);
+
+    const auto& startFb = session_.frames.front();
+    const auto& endFb = session_.frames.back();
+    uploadFrameToBitmap(startFb, startBitmap_);
+    uploadFrameToBitmap(endFb, endBitmap_);
+
+    const BurstOutlineOverlay outline = BurstPreviewComposer::buildStartEndOutlineOverlay(startFb, endFb);
+    if (outline.hasMotion()) {
+        const D2D1_BITMAP_PROPERTIES bmpProps = D2D1::BitmapProperties(
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        if (SUCCEEDED(rt_->CreateBitmap(
+                D2D1::SizeU(static_cast<UINT32>(outline.bitmap.width), static_cast<UINT32>(outline.bitmap.height)),
+                outline.bitmap.pixels.data(),
+                static_cast<UINT32>(outline.bitmap.stride),
+                bmpProps,
+                &outlineBitmap_))) {
+            outlineScale_ = outline.scale;
+        }
+    }
 }
 
 void OverlayWindow::beginSelection(CaptureSession session, std::function<void(SelectionResult)> onComplete) {
@@ -147,8 +174,12 @@ void OverlayWindow::beginSelection(CaptureSession session, std::function<void(Se
     session_ = std::move(session);
     onComplete_ = std::move(onComplete);
     currentFrameIdx_ = 0;
+    const bool isBurst = session_.frames.size() > 1;
+    previewMode_ = isBurst ? BurstPreviewMode::StartEndMerge : BurstPreviewMode::Single;
     playing_ = false;
-    onionSkin_ = false;
+    alternateShowEnd_ = false;
+    hoverHudAction_ = OverlayHudAction::None;
+    hoveringHudBar_ = false;
     hasSelection_ = false;
     fineTuneMode_ = false;
     dragMode_ = DragMode::None;
@@ -159,16 +190,21 @@ void OverlayWindow::beginSelection(CaptureSession session, std::function<void(Se
     SetWindowPos(hwnd_, HWND_TOPMOST, vr.x, vr.y, vr.width, vr.height, SWP_NOACTIVATE);
     ensureRenderTarget(vr.width, vr.height);
     uploadActiveFrame();
-    if (session_.frames.size() > 1) {
-        uploadOnionBaseFrame();
+    if (isBurst) {
+        uploadBurstEndpointsAndOutline();
     } else {
-        onionBitmap_.Reset();
+        startBitmap_.Reset();
+        endBitmap_.Reset();
+        outlineBitmap_.Reset();
+        outlineScale_ = 1;
     }
+    updateTimers();
 
     POINT pt{};
     GetCursorPos(&pt);
     cursorX_ = pt.x - vr.x;
     cursorY_ = pt.y - vr.y;
+    updateHudHover(cursorX_, cursorY_);
 
     ShowWindow(hwnd_, SW_SHOW);
     SetForegroundWindow(hwnd_);
@@ -181,7 +217,9 @@ void OverlayWindow::cancel() {
     if (!active_) return;
     active_ = false;
     playing_ = false;
-    KillTimer(hwnd_, kOverlayPlayTimerId);
+    hoverHudAction_ = OverlayHudAction::None;
+    hoveringHudBar_ = false;
+    updateTimers();
     ReleaseCapture();
     ShowWindow(hwnd_, SW_HIDE);
 
@@ -202,9 +240,10 @@ void OverlayWindow::completeSelection(bool openEditor) {
 
     active_ = false;
     playing_ = false;
-    KillTimer(hwnd_, kOverlayPlayTimerId);
+    hoverHudAction_ = OverlayHudAction::None;
+    hoveringHudBar_ = false;
+    updateTimers();
     ReleaseCapture();
-    ShowWindow(hwnd_, SW_HIDE);
 
     SelectionResult res;
     res.cancelled = false;
@@ -213,8 +252,21 @@ void OverlayWindow::completeSelection(bool openEditor) {
     res.session = std::move(session_);
     session_ = {};
 
+    if (!openEditor) {
+        ShowWindow(hwnd_, SW_HIDE);
+    } else {
+        // Keep foreground thread ownership intact until EditorWindow opens so Windows never drops focus
+        // back to an underlying app between hiding the overlay and showing the editor!
+        SetWindowPos(hwnd_, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
     auto cb = std::move(onComplete_);
     if (cb) cb(std::move(res));
+
+    if (openEditor && hwnd_) {
+        ShowWindow(hwnd_, SW_HIDE);
+        SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
 }
 
 void OverlayWindow::selectMonitorAt(int localX, int localY) {
@@ -236,8 +288,49 @@ void OverlayWindow::selectMonitorAt(int localX, int localY) {
     hasSelection_ = true;
 }
 
+void OverlayWindow::setPreviewMode(BurstPreviewMode mode) {
+    if (session_.frames.size() <= 1) return;
+    if (previewMode_ == BurstPreviewMode::Alternate && mode == BurstPreviewMode::Single) {
+        currentFrameIdx_ = alternateShowEnd_ ? (session_.frames.size() - 1) : 0;
+    }
+    previewMode_ = mode;
+    playing_ = false;
+    if (mode == BurstPreviewMode::Alternate) {
+        alternateShowEnd_ = false;
+        currentFrameIdx_ = 0;
+    } else if (mode == BurstPreviewMode::Single) {
+        uploadActiveFrame();
+    }
+    updateTimers();
+    render();
+}
+
+void OverlayWindow::togglePlayback() {
+    if (session_.frames.size() <= 1) return;
+    if (playing_) {
+        playing_ = false;
+    } else {
+        if (previewMode_ == BurstPreviewMode::Alternate) {
+            currentFrameIdx_ = alternateShowEnd_ ? (session_.frames.size() - 1) : 0;
+        }
+        previewMode_ = BurstPreviewMode::Single;
+        playing_ = true;
+        uploadActiveFrame();
+    }
+    updateTimers();
+    render();
+}
+
 void OverlayWindow::stepFrame(int delta) {
     if (session_.frames.size() <= 1) return;
+    if (previewMode_ == BurstPreviewMode::Alternate) {
+        currentFrameIdx_ = alternateShowEnd_ ? (session_.frames.size() - 1) : 0;
+    }
+    if (previewMode_ != BurstPreviewMode::Single || playing_) {
+        previewMode_ = BurstPreviewMode::Single;
+        playing_ = false;
+        updateTimers();
+    }
     const int n = static_cast<int>(session_.frames.size());
     int next = (static_cast<int>(currentFrameIdx_) + delta) % n;
     if (next < 0) next += n;
@@ -246,13 +339,54 @@ void OverlayWindow::stepFrame(int delta) {
     render();
 }
 
-void OverlayWindow::updatePlaybackTimer() {
-    if (playing_ && session_.frames.size() > 1) {
+void OverlayWindow::updateTimers() {
+    if (!hwnd_) return;
+    const bool multi = active_ && session_.frames.size() > 1;
+    if (multi && playing_) {
         const UINT ms = static_cast<UINT>(std::clamp(1000 / std::max(1, session_.targetFps), 16, 500));
         SetTimer(hwnd_, kOverlayPlayTimerId, ms, nullptr);
     } else {
         KillTimer(hwnd_, kOverlayPlayTimerId);
     }
+
+    if (multi && !playing_ && previewMode_ == BurstPreviewMode::Alternate) {
+        SetTimer(hwnd_, kOverlayAlternateTimerId, kAlternateIntervalMs, nullptr);
+    } else {
+        KillTimer(hwnd_, kOverlayAlternateTimerId);
+    }
+}
+
+void OverlayWindow::updateHudHover(int mx, int my) {
+    if (session_.frames.size() <= 1 || dragMode_ != DragMode::None) {
+        hoverHudAction_ = OverlayHudAction::None;
+        hoveringHudBar_ = false;
+        return;
+    }
+    const OverlayHudLayout layout = OverlayHudRenderer::computeMultiFrameBarLayout(session_, rtW_);
+    hoveringHudBar_ = OverlayHudRenderer::pointInRect(layout.barRect, static_cast<float>(mx), static_cast<float>(my));
+    hoverHudAction_ = hoveringHudBar_
+                          ? OverlayHudRenderer::hitTestMultiFrameBar(layout, static_cast<float>(mx), static_cast<float>(my))
+                          : OverlayHudAction::None;
+}
+
+bool OverlayWindow::handleHudBarClick(int mx, int my) {
+    if (session_.frames.size() <= 1) return false;
+    const OverlayHudLayout layout = OverlayHudRenderer::computeMultiFrameBarLayout(session_, rtW_);
+    if (!OverlayHudRenderer::pointInRect(layout.barRect, static_cast<float>(mx), static_cast<float>(my))) {
+        return false;
+    }
+    const OverlayHudAction act =
+        OverlayHudRenderer::hitTestMultiFrameBar(layout, static_cast<float>(mx), static_cast<float>(my));
+    switch (act) {
+        case OverlayHudAction::ModeStartEnd: setPreviewMode(BurstPreviewMode::StartEndMerge); break;
+        case OverlayHudAction::ModeAlternate: setPreviewMode(BurstPreviewMode::Alternate); break;
+        case OverlayHudAction::ModeSingle: setPreviewMode(BurstPreviewMode::Single); break;
+        case OverlayHudAction::TogglePlay: togglePlayback(); break;
+        case OverlayHudAction::PrevFrame: stepFrame(-1); break;
+        case OverlayHudAction::NextFrame: stepFrame(1); break;
+        case OverlayHudAction::None: break;
+    }
+    return true;
 }
 
 OverlayWindow::DragMode OverlayWindow::hitTestHandle(int mx, int my) const noexcept {
@@ -284,12 +418,33 @@ void OverlayWindow::render() {
 
     const float w = static_cast<float>(rtW_);
     const float h = static_cast<float>(rtH_);
+    const D2D1_RECT_F fullRect = D2D1::RectF(0.0f, 0.0f, w, h);
+    const bool isBurst = session_.frames.size() > 1;
+
+    ID2D1Bitmap* loupePrimary = frameBitmap_.Get();
+    ID2D1Bitmap* loupeSecondary = nullptr;
+    float loupeSecondaryOpacity = 0.0f;
+    ID2D1Bitmap* loupeOutline = nullptr;
+    size_t loupeFrameIdx = currentFrameIdx_;
 
     rt_->BeginDraw();
-    rt_->DrawBitmap(frameBitmap_.Get(), D2D1::RectF(0.0f, 0.0f, w, h));
-
-    if (onionSkin_ && onionBitmap_ && currentFrameIdx_ > 0) {
-        rt_->DrawBitmap(onionBitmap_.Get(), D2D1::RectF(0.0f, 0.0f, w, h), 0.40f);
+    if (isBurst && previewMode_ == BurstPreviewMode::StartEndMerge && startBitmap_ && endBitmap_) {
+        rt_->DrawBitmap(startBitmap_.Get(), fullRect);
+        rt_->DrawBitmap(endBitmap_.Get(), fullRect, 0.50f);
+        if (outlineBitmap_) {
+            rt_->DrawBitmap(outlineBitmap_.Get(), fullRect, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        }
+        loupePrimary = startBitmap_.Get();
+        loupeSecondary = endBitmap_.Get();
+        loupeSecondaryOpacity = 0.50f;
+        loupeOutline = outlineBitmap_.Get();
+        loupeFrameIdx = 0;
+    } else if (isBurst && previewMode_ == BurstPreviewMode::Alternate && startBitmap_ && endBitmap_) {
+        loupePrimary = alternateShowEnd_ ? endBitmap_.Get() : startBitmap_.Get();
+        loupeFrameIdx = alternateShowEnd_ ? (session_.frames.size() - 1) : 0;
+        rt_->DrawBitmap(loupePrimary, fullRect);
+    } else {
+        rt_->DrawBitmap(frameBitmap_.Get(), fullRect);
     }
 
     ComPtr<ID2D1SolidColorBrush> dimBrush, accentBrush, whiteBrush, shadowBrush, pillBg;
@@ -315,7 +470,6 @@ void OverlayWindow::render() {
         rt_->DrawRectangle(D2D1::RectF(l - 1.5f, t - 1.5f, r + 1.5f, b + 1.5f), shadowBrush.Get(), 1.0f);
         rt_->DrawRectangle(D2D1::RectF(l - 0.5f, t - 0.5f, r + 0.5f, b + 0.5f), accentBrush.Get(), 1.5f);
 
-        // Handles in fine-tune mode
         if (fineTuneMode_) {
             const float hs = 4.0f;
             const D2D1_POINT_2F handles[] = {
@@ -330,17 +484,16 @@ void OverlayWindow::render() {
             }
         }
 
-        // Dimension badge right above/inside top-left of selection
         std::wostringstream dimOss;
         dimOss << selection_.width << L" × " << selection_.height << L" px";
-        if (session_.frames.size() > 1) {
+        if (isBurst) {
             dimOss << L"  (" << session_.frames.size() << L" frames)";
         }
         if (fineTuneMode_) {
             dimOss << L"  •  Enter: Confirm";
         }
         const std::wstring dimStr = dimOss.str();
-        const float badgeW = fineTuneMode_ ? 265.0f : (session_.frames.size() > 1 ? 210.0f : 118.0f);
+        const float badgeW = fineTuneMode_ ? 265.0f : (isBurst ? 210.0f : 118.0f);
         const float badgeH = 24.0f;
         const float bx = std::clamp(l, 8.0f, w - badgeW - 8.0f);
         const float by = (t >= badgeH + 8.0f) ? (t - badgeH - 6.0f) : (t + 6.0f);
@@ -354,31 +507,45 @@ void OverlayWindow::render() {
             rt_->DrawTextW(dimStr.c_str(), static_cast<UINT32>(dimStr.size()), fmt.Get(), badge.rect, whiteBrush.Get());
         }
     } else {
-        rt_->FillRectangle(D2D1::RectF(0.0f, 0.0f, w, h), dimBrush.Get());
-        // Subtle full-screen crosshair guide lines
-        ComPtr<ID2D1SolidColorBrush> guideBrush;
-        rt_->CreateSolidColorBrush(D2D1::ColorF(0.18f, 0.78f, 1.0f, 0.35f), &guideBrush);
-        rt_->DrawLine(D2D1::Point2F(static_cast<float>(cursorX_) + 0.5f, 0.0f), D2D1::Point2F(static_cast<float>(cursorX_) + 0.5f, h), guideBrush.Get(), 1.0f);
-        rt_->DrawLine(D2D1::Point2F(0.0f, static_cast<float>(cursorY_) + 0.5f), D2D1::Point2F(w, static_cast<float>(cursorY_) + 0.5f), guideBrush.Get(), 1.0f);
+        rt_->FillRectangle(fullRect, dimBrush.Get());
+        if (!hoveringHudBar_) {
+            ComPtr<ID2D1SolidColorBrush> guideBrush;
+            rt_->CreateSolidColorBrush(D2D1::ColorF(0.18f, 0.78f, 1.0f, 0.35f), &guideBrush);
+            rt_->DrawLine(D2D1::Point2F(static_cast<float>(cursorX_) + 0.5f, 0.0f), D2D1::Point2F(static_cast<float>(cursorX_) + 0.5f, h), guideBrush.Get(), 1.0f);
+            rt_->DrawLine(D2D1::Point2F(0.0f, static_cast<float>(cursorY_) + 0.5f), D2D1::Point2F(w, static_cast<float>(cursorY_) + 0.5f), guideBrush.Get(), 1.0f);
+        }
     }
 
-    if (dragMode_ != DragMode::Moving && currentFrameIdx_ < session_.frames.size()) {
+    if (dragMode_ != DragMode::Moving && !hoveringHudBar_ && loupeFrameIdx < session_.frames.size()) {
         hudRenderer_.drawMagnifier(
             rt_.Get(),
-            frameBitmap_.Get(),
-            session_.frames[currentFrameIdx_],
+            loupePrimary,
+            session_.frames[loupeFrameIdx],
             rtW_,
             rtH_,
             static_cast<float>(cursorX_),
-            static_cast<float>(cursorY_));
+            static_cast<float>(cursorY_),
+            loupeSecondary,
+            loupeSecondaryOpacity,
+            loupeOutline,
+            outlineScale_);
     }
-    if (session_.frames.size() > 1) {
-        hudRenderer_.drawMultiFrameBar(rt_.Get(), session_, rtW_, currentFrameIdx_, playing_, onionSkin_);
+    if (isBurst) {
+        hudRenderer_.drawMultiFrameBar(
+            rt_.Get(),
+            session_,
+            rtW_,
+            currentFrameIdx_,
+            previewMode_,
+            playing_,
+            alternateShowEnd_,
+            hoverHudAction_);
     } else {
         hudRenderer_.drawHelpPill(rt_.Get(), session_, rtW_);
     }
 
     if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
+        resetFrameBitmaps();
         rt_.Reset();
     }
 }
@@ -400,6 +567,31 @@ LRESULT OverlayWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_ERASEBKGND:
             return 1;
+        case WM_SETCURSOR:
+            if (LOWORD(lParam) == HTCLIENT && active_) {
+                LPCWSTR cursorId = IDC_CROSS;
+                if (hoverHudAction_ != OverlayHudAction::None) {
+                    cursorId = IDC_HAND;
+                } else if (hoveringHudBar_) {
+                    cursorId = IDC_ARROW;
+                } else if (fineTuneMode_ && dragMode_ == DragMode::None) {
+                    switch (hitTestHandle(cursorX_, cursorY_)) {
+                        case DragMode::ResizeTL:
+                        case DragMode::ResizeBR: cursorId = IDC_SIZENWSE; break;
+                        case DragMode::ResizeTR:
+                        case DragMode::ResizeBL: cursorId = IDC_SIZENESW; break;
+                        case DragMode::ResizeL:
+                        case DragMode::ResizeR: cursorId = IDC_SIZEWE; break;
+                        case DragMode::ResizeT:
+                        case DragMode::ResizeB: cursorId = IDC_SIZENS; break;
+                        case DragMode::Moving: cursorId = IDC_SIZEALL; break;
+                        default: cursorId = IDC_CROSS; break;
+                    }
+                }
+                SetCursor(LoadCursorW(nullptr, cursorId));
+                return TRUE;
+            }
+            return DefWindowProcW(hwnd_, msg, wParam, lParam);
         case WM_PAINT: {
             PAINTSTRUCT ps{};
             BeginPaint(hwnd_, &ps);
@@ -408,8 +600,15 @@ LRESULT OverlayWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         case WM_TIMER:
-            if (wParam == kOverlayPlayTimerId && active_ && playing_) {
-                stepFrame(1);
+            if (wParam == kOverlayPlayTimerId && active_ && playing_ && session_.frames.size() > 1) {
+                currentFrameIdx_ = (currentFrameIdx_ + 1) % session_.frames.size();
+                uploadActiveFrame();
+                render();
+            } else if (wParam == kOverlayAlternateTimerId && active_ && !playing_ &&
+                       previewMode_ == BurstPreviewMode::Alternate && session_.frames.size() > 1) {
+                alternateShowEnd_ = !alternateShowEnd_;
+                currentFrameIdx_ = alternateShowEnd_ ? (session_.frames.size() - 1) : 0;
+                render();
             }
             return 0;
         case WM_MOUSEWHEEL:
@@ -423,8 +622,11 @@ LRESULT OverlayWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         case WM_LBUTTONDBLCLK:
             if (active_) {
+                const int mx = GET_X_LPARAM(lParam);
+                const int my = GET_Y_LPARAM(lParam);
+                if (handleHudBarClick(mx, my)) return 0;
                 if (!fineTuneMode_) {
-                    selectMonitorAt(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+                    selectMonitorAt(mx, my);
                 }
                 const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
                 completeSelection(!ctrl);
@@ -436,7 +638,11 @@ LRESULT OverlayWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             const int my = GET_Y_LPARAM(lParam);
             cursorX_ = mx;
             cursorY_ = my;
+            if (handleHudBarClick(mx, my)) return 0;
+
             SetCapture(hwnd_);
+            hoverHudAction_ = OverlayHudAction::None;
+            hoveringHudBar_ = false;
 
             if (fineTuneMode_) {
                 dragMode_ = hitTestHandle(mx, my);
@@ -463,6 +669,7 @@ LRESULT OverlayWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             const int my = GET_Y_LPARAM(lParam);
             cursorX_ = mx;
             cursorY_ = my;
+            updateHudHover(mx, my);
 
             if (dragMode_ != DragMode::None) {
                 const int dx = mx - dragStartX_;
@@ -528,17 +735,21 @@ LRESULT OverlayWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                     }
                     return 0;
                 case VK_SPACE:
-                    if (session_.frames.size() > 1) {
-                        playing_ = !playing_;
-                        updatePlaybackTimer();
-                        render();
-                    }
+                    togglePlayback();
                     return 0;
                 case 'O':
                     if (session_.frames.size() > 1) {
-                        onionSkin_ = !onionSkin_;
-                        render();
+                        setPreviewMode(nextBurstPreviewMode(previewMode_));
                     }
+                    return 0;
+                case '1':
+                    setPreviewMode(BurstPreviewMode::StartEndMerge);
+                    return 0;
+                case '2':
+                    setPreviewMode(BurstPreviewMode::Alternate);
+                    return 0;
+                case '3':
+                    setPreviewMode(BurstPreviewMode::Single);
                     return 0;
                 case 'A':
                     selection_ = {0, 0, session_.virtualDesktop.width, session_.virtualDesktop.height};

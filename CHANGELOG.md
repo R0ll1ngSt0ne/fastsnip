@@ -2,6 +2,29 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [1.7.0] - 2026-12-12
+
+### Added
+- **Light / Dark / System Themes (`ui-theme-standards`, Live OS Tracking)**:
+  - Added a **`Theme`** segmented selector (**`System`** *(default)* | **`Light`** | **`Dark`**) in **Settings → General & Capture → Appearance**, persisted to `config.ini` (`[Appearance] Theme`) before first paint with zero restart required.
+  - Tracks Windows **`AppsUseLightTheme`** live via `WM_SETTINGCHANGE` (`"ImmersiveColorSet"`) and syncs native `DWMWA_USE_IMMERSIVE_DARK_MODE` titlebars and modal dialog chrome (`DarkMode_Explorer` / standard Light chrome) across the Editor, Settings, Burst HUD, Review Note dialog, and confirmation dialogs.
+  - Replaced hardcoded single-theme colors with a unified semantic `UiPalette` (`EditorPalette::lightPalette()` / `darkPalette()`) verified by automated WCAG AA (`>= 4.5:1`) contrast and Direct2D luminance tests across every surface and control.
+- **Burst Start+End Merge & Alternate Overlay (`BurstPreviewComposer`)**:
+  - After a Rapid Burst (`Shift+PrintScreen`) or Multi-Tap (`Ctrl+PrintScreen`) capture, the region selector now opens by default in **`Start+End`** mode: a crisp 50/50 composite of the first and last frames overlaid with **Cyan (`#22D3EE`)** Start motion contours and **Amber (`#FB923C`)** End contours (with 1px contrast halos, speckle filtering, full-pan alpha dampening, and matching 8× magnifier loupe rendering).
+  - Added **`Alternate`** mode (flips full-opacity Start ↔ End every 450 ms even while sizing/fine-tuning a selection), clickable top-bar mode/step/play controls (`Start+End`, `Alternate`, `Single`, `<`, `Play/Pause`, `>`), and hotkeys **`O`** (cycle) and **`1`/`2`/`3`**.
+  - Also fixed **Onion-Skin** inside the Editor when on Frame #1 so it overlays the End frame instead of doing nothing.
+- **Rectangular Image Region Selection & Partial Copy in Select (`V`) (`ImageRegionSelection`)**:
+  - Dragging on empty canvas (or **`Shift+Drag`** over annotations) with the **Select (`V`)** tool draws a dashed selection marquee with 8 corner/edge resize handles, interior move, **`Ctrl+A`** select all, **`Esc`/`Ctrl+D`** clear, and persistent frame-switch clamping.
+  - Pressing **`Ctrl+C`** (or clicking **Copy** / **Copy Selection**) copies only that cropped portion — including rendered annotations, pixelation, and tear borders inside it, without the marquee — to both `PNG` and `CF_DIB` clipboard formats. Row 2 also offers 1-click **Copy Selection**, **Crop to Selection**, and **Clear**.
+- **Visual Review Approve Safeguard When Markup Exists**:
+  - Clicking **Approve** or pressing **`Ctrl+Shift+Enter`** in Visual Review Mode now checks for drawn annotations, `FIX`/`MINOR`/noted tile flags, or non-empty summary notes (ignoring untouched AI pre-flags) and presents a clear warning modal (**`Approve with Markup?`**) defaulting focus safely to **Cancel**, with 1-click **Send to Agent** or explicit **Approve Anyway**.
+
+### Fixed
+- **Strict Mouse-Wheel Zoom & Live `Ctrl`-Only Control Sizing + Immediate Editor Focus**:
+  - Plain mouse wheel over the canvas now **always zooms smoothly** (scrolling only the Recents sidebar or Filmstrip bar when hovered directly over them).
+  - Control/brush/font/pixelate sizing via wheel or right-drag now activates **only** when **`Ctrl`** is actively held (verifying both `MK_CONTROL` and live hardware `GetAsyncKeyState(VK_CONTROL)`), preventing stuck modifier states after `Alt+Tab` or unfocused hover-scroll, and only on tools with an adjustable size.
+  - Fixed Windows foreground focus handoff from `OverlayWindow` to `EditorWindow`, added `AllowSetForegroundWindow` for `WM_COPYDATA` launches, and cleared transient pan/sizing state on `WM_ACTIVATE`/`WM_CAPTURECHANGED` so wheel zoom works on the very first notch without needing to click in the window.
+
 ## [1.6.0] - 2026-12-11
 
 ### Added

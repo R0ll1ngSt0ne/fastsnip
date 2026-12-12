@@ -2,6 +2,7 @@
 
 #include "model/CaptureDocument.h"
 #include "ui/EditorTheme.h"
+#include "ui/ImageRegionSelection.h"
 
 #include <cstdint>
 #include <optional>
@@ -34,6 +35,7 @@ public:
 
     void resetForNewDocument();
     void clearSelectionAndTransientState();
+    void clearForFrameSwitch(int imgW, int imgH) noexcept;
 
     ToolKind activeTool() const noexcept { return activeTool_; }
     ColorRGBA activeColor() const noexcept { return activeColor_; }
@@ -49,6 +51,7 @@ public:
     std::optional<AnnotationKind> selectedAnnotationKind(const CaptureDocument& doc) const noexcept;
     bool usesPixelateSlider(const CaptureDocument& doc) const noexcept;
     bool usesTextSizing(const CaptureDocument& doc) const noexcept;
+    bool hasAdjustableControlSize(const CaptureDocument& doc) const noexcept;
 
     // True for tools that render an Adobe-style circular brush/eraser cursor on the canvas.
     bool usesCircularCursor() const noexcept;
@@ -62,6 +65,14 @@ public:
     void beginContinuousStrokeEdit(CaptureDocument& doc);
     void endContinuousStrokeEdit() noexcept { continuousStrokeUndoPushed_ = false; }
     bool isHoveringControlHandle(const CaptureDocument& doc, Vec2 imgPt, float zoom) const noexcept;
+    bool isHoveringAnnotation(const CaptureDocument& doc, Vec2 imgPt, float zoom) const noexcept;
+    RegionDragMode hitTestRegionSelection(Vec2 imgPt, float zoom) const noexcept;
+    bool hasRegionSelection() const noexcept { return regionSel_.hasSelection(); }
+    bool isDraggingRegionSelection() const noexcept { return regionSel_.isDragging(); }
+    const PixelRect& regionSelection() const noexcept { return regionSel_.rect(); }
+    void clearRegionSelection() noexcept { regionSel_.clear(); }
+    ToolEventOutcome selectAllImage(CaptureDocument& doc);
+    ToolEventOutcome cropToRegionSelection(CaptureDocument& doc);
     void toggleFilled(CaptureDocument& doc);
     void toggleTextBold(CaptureDocument& doc);
     void toggleTextBackdrop(CaptureDocument& doc);
@@ -82,7 +93,7 @@ public:
     Vec2 tearDragStart() const noexcept { return tearDragStart_; }
     Vec2 tearDragCurr() const noexcept { return tearDragCurr_; }
 
-    ToolEventOutcome onPointerDown(CaptureDocument& doc, Vec2 imgPt, float zoom);
+    ToolEventOutcome onPointerDown(CaptureDocument& doc, Vec2 imgPt, float zoom, bool shiftHeld = false);
     ToolEventOutcome onPointerMove(CaptureDocument& doc, Vec2 imgPt, bool shiftHeld);
     ToolEventOutcome onPointerUp(CaptureDocument& doc, uint32_t tickSeed);
     ToolEventOutcome onTextChar(CaptureDocument& doc, wchar_t ch, bool ctrlHeld);
@@ -129,6 +140,7 @@ private:
     bool draggingCrop_ = false;
     Vec2 cropAnchorImg_{};
     PixelRect pendingCrop_{};
+    ImageRegionSelection regionSel_{};
 
     bool draggingSplitTear_ = false;
     Vec2 tearDragStart_{};

@@ -120,6 +120,10 @@ std::wstring AppConfig::configFilePath() {
 AppConfig AppConfig::load() {
     AppConfig cfg;
     const std::wstring path = configFilePath();
+    const int themeInt = std::clamp<int>(
+        GetPrivateProfileIntW(L"Appearance", L"Theme", static_cast<int>(ThemeMode::System), path.c_str()),
+        0, 2);
+    cfg.themeMode = static_cast<ThemeMode>(themeInt);
     cfg.burstFps = std::clamp<int>(
         GetPrivateProfileIntW(L"Capture", L"BurstFps", cfg.burstFps, path.c_str()), 5, 60);
     cfg.maxBurstFrames = std::clamp<int>(
@@ -182,6 +186,7 @@ AppConfig AppConfig::load() {
 
 void AppConfig::save() const {
     const std::wstring path = configFilePath();
+    WritePrivateProfileStringW(L"Appearance", L"Theme", std::to_wstring(static_cast<int>(themeMode)).c_str(), path.c_str());
     WritePrivateProfileStringW(L"Capture", L"BurstFps", std::to_wstring(burstFps).c_str(), path.c_str());
     WritePrivateProfileStringW(L"Capture", L"MaxBurstFrames", std::to_wstring(maxBurstFrames).c_str(), path.c_str());
     WritePrivateProfileStringW(L"Capture", L"AutoCopyOnSelect", autoCopyOnSelect ? L"1" : L"0", path.c_str());

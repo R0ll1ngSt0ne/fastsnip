@@ -1,6 +1,7 @@
 #pragma once
 
 #include "model/AutoSaveConfig.h"
+#include "ui/EditorTheme.h"
 
 #include <cstdint>
 #include <string>
@@ -8,6 +9,7 @@
 namespace fastsnip {
 
 struct AppConfig {
+    ThemeMode themeMode = ThemeMode::System;
     int burstFps = 30;
     int maxBurstFrames = 90;
     bool autoCopyOnSelect = true;

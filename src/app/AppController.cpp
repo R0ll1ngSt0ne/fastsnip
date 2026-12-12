@@ -49,6 +49,7 @@ bool AppController::initialize(
     const std::wstring& initialUrlToOpen,
     const std::wstring& initialReviewManifest) {
     config_ = AppConfig::load();
+    EditorPalette::setActiveThemeMode(config_.themeMode);
     AppConfig::ensureFsnipShellRegistrationSynced(compiledAppVersion().toString());
 
     WNDCLASSEXW wc{};
@@ -117,8 +118,10 @@ bool AppController::initialize(
     SettingsCallbacks sc;
     sc.onConfigChanged = [this](const AppConfig& next) {
         const bool folderChanged = (next.autoSave.folderPath != config_.autoSave.folderPath);
+        const bool themeChanged = (next.themeMode != config_.themeMode);
         config_ = next;
         config_.save();
+        if (themeChanged) applyThemeGlobally();
         if (config_.autoCheckUpdates) {
             SetTimer(msgHwnd_, kTimerPeriodicUpdate, kPeriodicCheckTimerMs, nullptr);
         } else {
@@ -143,6 +146,7 @@ bool AppController::initialize(
         fresh.lastNotifiedVersion = config_.lastNotifiedVersion;
         config_ = fresh;
         config_.save();
+        applyThemeGlobally();
         settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Restored default settings");
         triggerRecentsRefresh();
     };
@@ -226,6 +230,12 @@ void AppController::openSettingsWindow(SettingsCategory cat) {
         compiledAppVersion().toString(),
         availableUpdateVersion_,
         cat);
+}
+
+void AppController::applyThemeGlobally() {
+    EditorPalette::setActiveThemeMode(config_.themeMode);
+    editor_.applyTheme();
+    settingsWin_.applyTheme();
 }
 
 void AppController::openAutoSaveFolder() {
@@ -548,6 +558,14 @@ LRESULT CALLBACK AppController::msgWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
 
 LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+        case WM_SETTINGCHANGE:
+            if (lParam != 0 && _wcsicmp(reinterpret_cast<LPCWSTR>(lParam), L"ImmersiveColorSet") == 0) {
+                if (config_.themeMode == ThemeMode::System && EditorPalette::refreshFromSystem()) {
+                    editor_.applyTheme();
+                    settingsWin_.applyTheme();
+                }
+            }
+            return 0;
         case WM_COPYDATA: {
             const auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
             if (cds && cds->lpData && cds->cbData >= sizeof(wchar_t)) {

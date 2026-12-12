@@ -77,15 +77,19 @@ void FilmstripBar::render(
 
     ensureThumbnails(rt, doc);
 
-    ComPtr<ID2D1SolidColorBrush> bg, border, btnBg, activeBg, accent, text, muted, badgeBg;
-    rt->CreateSolidColorBrush(EditorPalette::kBarBg, &bg);
-    rt->CreateSolidColorBrush(EditorPalette::kBorder, &border);
-    rt->CreateSolidColorBrush(EditorPalette::kBtnHover, &btnBg);
-    rt->CreateSolidColorBrush(EditorPalette::kBtnActive, &activeBg);
-    rt->CreateSolidColorBrush(EditorPalette::kAccent, &accent);
-    rt->CreateSolidColorBrush(EditorPalette::kText, &text);
-    rt->CreateSolidColorBrush(EditorPalette::kMutedText, &muted);
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.05f, 0.07f, 0.11f, 0.86f), &badgeBg);
+    const auto& pal = EditorPalette::current();
+    ComPtr<ID2D1SolidColorBrush> bg, border, btnBg, activeBg, accent, text, onAccent, muted, cardBg, badgeBg, badgeFg;
+    rt->CreateSolidColorBrush(pal.barBg, &bg);
+    rt->CreateSolidColorBrush(pal.border, &border);
+    rt->CreateSolidColorBrush(pal.btnBg, &btnBg);
+    rt->CreateSolidColorBrush(pal.btnActive, &activeBg);
+    rt->CreateSolidColorBrush(pal.accent, &accent);
+    rt->CreateSolidColorBrush(pal.text, &text);
+    rt->CreateSolidColorBrush(pal.textOnAccent, &onAccent);
+    rt->CreateSolidColorBrush(pal.mutedText, &muted);
+    rt->CreateSolidColorBrush(pal.inputBg, &cardBg);
+    rt->CreateSolidColorBrush(pal.badgeBg, &badgeBg);
+    rt->CreateSolidColorBrush(pal.badgeText, &badgeFg);
 
     rt->FillRectangle(bounds, bg.Get());
     rt->DrawLine(D2D1::Point2F(bounds.left, bounds.top), D2D1::Point2F(bounds.right, bounds.top), border.Get(), 1.0f);
@@ -101,12 +105,16 @@ void FilmstripBar::render(
 
     auto drawBtn = [&](D2D1_RECT_F r, const std::wstring& lbl, bool active, std::optional<IconId> icon = std::nullopt) {
         rt->FillRoundedRectangle(D2D1::RoundedRect(r, 5.0f, 5.0f), active ? activeBg.Get() : btnBg.Get());
+        if (!active) {
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 5.0f, 5.0f), border.Get(), 1.0f);
+        }
+        ID2D1SolidColorBrush* fg = active ? onAccent.Get() : text.Get();
         if (icon.has_value()) {
             const float cx = (r.left + r.right) * 0.5f;
             const float cy = (r.top + r.bottom) * 0.5f;
-            drawVectorIcon(rt, d2d_.d2dFactory(), *icon, D2D1::RectF(cx - 7.5f, cy - 7.5f, cx + 7.5f, cy + 7.5f), text.Get());
+            drawVectorIcon(rt, d2d_.d2dFactory(), *icon, D2D1::RectF(cx - 7.5f, cy - 7.5f, cx + 7.5f, cy + 7.5f), fg);
         } else if (fmt) {
-            rt->DrawTextW(lbl.c_str(), static_cast<UINT32>(lbl.size()), fmt.Get(), r, text.Get());
+            rt->DrawTextW(lbl.c_str(), static_cast<UINT32>(lbl.size()), fmt.Get(), r, fg);
         }
     };
 
@@ -133,7 +141,7 @@ void FilmstripBar::render(
         const D2D1_RECT_F card = D2D1::RectF(tx, ty, tx + kThumbW, ty + kThumbH);
         const bool isActive = (i == doc.activeIndex());
 
-        rt->FillRectangle(card, badgeBg.Get());
+        rt->FillRectangle(card, cardBg.Get());
         if (i < thumbs_.size() && thumbs_[i].bitmap) {
             const float bw = static_cast<float>(std::max(1, thumbs_[i].srcW));
             const float bh = static_cast<float>(std::max(1, thumbs_[i].srcH));
@@ -152,7 +160,7 @@ void FilmstripBar::render(
         rt->FillRoundedRectangle(D2D1::RoundedRect(tag, 3.0f, 3.0f), isActive ? activeBg.Get() : badgeBg.Get());
         if (fmt) {
             const std::wstring num = L"#" + std::to_wstring(i + 1);
-            rt->DrawTextW(num.c_str(), static_cast<UINT32>(num.size()), fmt.Get(), tag, text.Get());
+            rt->DrawTextW(num.c_str(), static_cast<UINT32>(num.size()), fmt.Get(), tag, isActive ? onAccent.Get() : badgeFg.Get());
         }
     }
     rt->PopAxisAlignedClip();

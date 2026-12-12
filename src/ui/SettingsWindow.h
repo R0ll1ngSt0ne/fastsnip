@@ -46,6 +46,7 @@ public:
         const std::wstring& statusBanner = L"");
 
     void refreshFolderStats();
+    void applyTheme();
     void hide();
     bool isVisible() const noexcept;
 

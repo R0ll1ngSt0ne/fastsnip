@@ -14,7 +14,6 @@ using Microsoft::WRL::ComPtr;
 namespace {
 constexpr wchar_t kSettingsClassName[] = L"FastSnipSettingsClass";
 constexpr UINT_PTR kTimerSettingsToast = 401;
-constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
 } // namespace
 
 SettingsWindow::SettingsWindow(HINSTANCE hInstance, D2DContext& d2d)
@@ -52,10 +51,15 @@ bool SettingsWindow::create() {
         this);
     if (!hwnd_) return false;
 
-    const BOOL dark = TRUE;
-    DwmSetWindowAttribute(hwnd_, kDwmwaUseImmersiveDarkMode, &dark, sizeof(dark));
+    EditorPalette::applyWindowTitleBarTheme(hwnd_);
     ensureRenderTarget();
     return true;
+}
+
+void SettingsWindow::applyTheme() {
+    if (!hwnd_) return;
+    EditorPalette::applyWindowTitleBarTheme(hwnd_);
+    if (isVisible()) render();
 }
 
 void SettingsWindow::destroy() {
@@ -108,6 +112,7 @@ void SettingsWindow::open(
         SetWindowPos(hwnd_, nullptr, mi.rcWork.left + (workW - w) / 2, mi.rcWork.top + (workH - h) / 2, w, h, SWP_NOZORDER);
     }
 
+    EditorPalette::applyWindowTitleBarTheme(hwnd_);
     ShowWindow(hwnd_, IsIconic(hwnd_) ? SW_RESTORE : SW_SHOW);
     SetForegroundWindow(hwnd_);
     SetFocus(hwnd_);
@@ -217,7 +222,7 @@ void SettingsWindow::renderToTarget(ID2D1RenderTarget* rt, int width, int height
     const float fh = static_cast<float>(std::max(1, height));
 
     widgets_.beginLayout(hits_, hoveredHitId_);
-    rt->Clear(EditorPalette::kWindowBg);
+    rt->Clear(EditorPalette::current().windowBg);
 
     renderSidebar(rt, fh);
     renderActivePage(rt, fw, fh);
@@ -229,15 +234,16 @@ void SettingsWindow::renderSidebar(ID2D1RenderTarget* rt, float h) {
     constexpr float kSidePadX = 12.0f;
     constexpr float kTextRailX = 24.0f;
 
+    const auto& pal = EditorPalette::current();
     ComPtr<ID2D1SolidColorBrush> sideBg, border, subtleLine, text, muted, hoverBg, activeBg, accent;
-    rt->CreateSolidColorBrush(EditorPalette::kBarBg, &sideBg);
-    rt->CreateSolidColorBrush(EditorPalette::kBorder, &border);
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.20f, 0.23f, 0.30f, 0.65f), &subtleLine);
-    rt->CreateSolidColorBrush(EditorPalette::kText, &text);
-    rt->CreateSolidColorBrush(EditorPalette::kMutedText, &muted);
-    rt->CreateSolidColorBrush(EditorPalette::kBtnHover, &hoverBg);
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.14f, 0.25f, 0.38f, 1.0f), &activeBg);
-    rt->CreateSolidColorBrush(EditorPalette::kAccent, &accent);
+    rt->CreateSolidColorBrush(pal.barBg, &sideBg);
+    rt->CreateSolidColorBrush(pal.border, &border);
+    rt->CreateSolidColorBrush(pal.subtleLine, &subtleLine);
+    rt->CreateSolidColorBrush(pal.text, &text);
+    rt->CreateSolidColorBrush(pal.mutedText, &muted);
+    rt->CreateSolidColorBrush(pal.btnHover, &hoverBg);
+    rt->CreateSolidColorBrush(pal.sidebarActiveBg, &activeBg);
+    rt->CreateSolidColorBrush(pal.accent, &accent);
 
     rt->FillRectangle(D2D1::RectF(0.0f, 0.0f, kSidebarW, h), sideBg.Get());
     rt->DrawLine(D2D1::Point2F(kSidebarW, 0.0f), D2D1::Point2F(kSidebarW, h), border.Get(), 1.0f);
@@ -344,7 +350,7 @@ void SettingsWindow::renderActivePage(ID2D1RenderTarget* rt, float clientW, floa
         const float frac = scrollY_ / maxScrollY_;
         const float thumbY = viewTop + 6.0f + frac * (trackH - thumbH);
         ComPtr<ID2D1SolidColorBrush> sbBrush;
-        rt->CreateSolidColorBrush(D2D1::ColorF(0.45f, 0.52f, 0.64f, 0.55f), &sbBrush);
+        rt->CreateSolidColorBrush(EditorPalette::current().scrollbarThumb, &sbBrush);
         rt->FillRoundedRectangle(
             D2D1::RoundedRect(D2D1::RectF(clientW - 8.0f, thumbY, clientW - 3.5f, thumbY + thumbH), 2.25f, 2.25f),
             sbBrush.Get());
@@ -353,9 +359,10 @@ void SettingsWindow::renderActivePage(ID2D1RenderTarget* rt, float clientW, floa
 
 void SettingsWindow::renderResizeGrip(ID2D1RenderTarget* rt, float clientW, float clientH, bool isMaximized) const {
     if (!rt || isMaximized) return;
+    const auto& pal = EditorPalette::current();
     ComPtr<ID2D1SolidColorBrush> lightGrip, darkGrip;
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.62f, 0.68f, 0.78f, 0.80f), &lightGrip);
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.05f, 0.06f, 0.09f, 0.80f), &darkGrip);
+    rt->CreateSolidColorBrush(pal.gripLight, &lightGrip);
+    rt->CreateSolidColorBrush(pal.gripDark, &darkGrip);
 
     const float rx = clientW - 4.0f;
     const float by = clientH - 4.0f;
@@ -381,10 +388,11 @@ void SettingsWindow::renderToast(ID2D1RenderTarget* rt, float clientW, float cli
     const float y = clientH - h - 18.0f;
     const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), 7.0f, 7.0f);
 
+    const auto& pal = EditorPalette::current();
     ComPtr<ID2D1SolidColorBrush> bg, border, fg;
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.06f, 0.15f, 0.11f, 0.95f), &bg);
-    rt->CreateSolidColorBrush(EditorPalette::kSuccess, &border);
-    rt->CreateSolidColorBrush(EditorPalette::kText, &fg);
+    rt->CreateSolidColorBrush(pal.toastBg, &bg);
+    rt->CreateSolidColorBrush(pal.success, &border);
+    rt->CreateSolidColorBrush(pal.toastText, &fg);
     rt->FillRoundedRectangle(rr, bg.Get());
     rt->DrawRoundedRectangle(rr, border.Get(), 1.5f);
     rt->DrawTextLayout(D2D1::Point2F(x + 13.0f, y + 6.0f), layout.Get(), fg.Get());
@@ -405,6 +413,13 @@ LRESULT CALLBACK SettingsWindow::wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
 
 LRESULT SettingsWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+        case WM_SETTINGCHANGE:
+            if (lParam != 0 && _wcsicmp(reinterpret_cast<LPCWSTR>(lParam), L"ImmersiveColorSet") == 0) {
+                if (EditorPalette::refreshFromSystem()) {
+                    applyTheme();
+                }
+            }
+            return 0;
         case WM_CLOSE: hide(); return 0;
         case WM_GETMINMAXINFO: {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);

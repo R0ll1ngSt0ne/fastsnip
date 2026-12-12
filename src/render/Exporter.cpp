@@ -107,6 +107,19 @@ FrameBuffer Exporter::renderFrame(const FrameDocument& doc) const {
     return out;
 }
 
+FrameBuffer Exporter::renderFrameRegion(const FrameDocument& doc, const PixelRect& region) const {
+    if (!doc.image().isValid()) return {};
+    const PixelRect clamped = region.clampedTo(doc.image().width, doc.image().height);
+    if (clamped.isEmpty()) return {};
+
+    const FrameBuffer full = renderFrame(doc);
+    if (!full.isValid()) return {};
+
+    const int shadowPad = (doc.tearBorder().anyEnabled() && doc.tearBorder().dropShadow) ? 8 : 0;
+    const PixelRect srcRect{clamped.x + shadowPad, clamped.y + shadowPad, clamped.width, clamped.height};
+    return full.crop(srcRect);
+}
+
 std::vector<uint8_t> Exporter::encodePngBytes(const FrameBuffer& premulBgra) const {
     std::vector<uint8_t> bytes;
     if (!premulBgra.isValid() || !ctx_.wicFactory()) return bytes;
@@ -153,6 +166,11 @@ std::vector<uint8_t> Exporter::encodePngBytes(const FrameBuffer& premulBgra) con
 bool Exporter::copyFrameToClipboard(HWND owner, const FrameDocument& doc) const {
     const FrameBuffer rendered = renderFrame(doc);
     return copyBufferToClipboard(owner, rendered);
+}
+
+bool Exporter::copyFrameRegionToClipboard(HWND owner, const FrameDocument& doc, const PixelRect& region) const {
+    const FrameBuffer cropped = renderFrameRegion(doc, region);
+    return copyBufferToClipboard(owner, cropped);
 }
 
 bool Exporter::copyBufferToClipboard(HWND owner, const FrameBuffer& premulBgra) const {

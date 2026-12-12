@@ -25,10 +25,11 @@ float SettingsWidgets::drawPageHeader(
     const std::wstring& title,
     const std::wstring& subtitle) const {
     if (rt) {
+        const auto& pal = EditorPalette::current();
         ComPtr<ID2D1SolidColorBrush> fg, muted, border;
-        rt->CreateSolidColorBrush(EditorPalette::kText, &fg);
-        rt->CreateSolidColorBrush(EditorPalette::kMutedText, &muted);
-        rt->CreateSolidColorBrush(EditorPalette::kBorder, &border);
+        rt->CreateSolidColorBrush(pal.text, &fg);
+        rt->CreateSolidColorBrush(pal.mutedText, &muted);
+        rt->CreateSolidColorBrush(pal.border, &border);
 
         if (auto fmt = d2d_.createTextFormat(19.0f, true)) {
             rt->DrawTextW(title.c_str(), static_cast<UINT32>(title.size()), fmt.Get(),
@@ -51,11 +52,12 @@ void SettingsWidgets::drawSectionCardFrame(
     float h,
     const std::wstring& label) const {
     if (!rt) return;
+    const auto& pal = EditorPalette::current();
     ComPtr<ID2D1SolidColorBrush> bg, border, subtleLine, accent;
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.115f, 0.135f, 0.175f, 1.0f), &bg);
-    rt->CreateSolidColorBrush(EditorPalette::kBorder, &border);
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.20f, 0.23f, 0.30f, 0.60f), &subtleLine);
-    rt->CreateSolidColorBrush(EditorPalette::kAccent, &accent);
+    rt->CreateSolidColorBrush(pal.cardBg, &bg);
+    rt->CreateSolidColorBrush(pal.border, &border);
+    rt->CreateSolidColorBrush(pal.subtleLine, &subtleLine);
+    rt->CreateSolidColorBrush(pal.accent, &accent);
 
     const D2D1_ROUNDED_RECT card = D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), 8.0f, 8.0f);
     rt->FillRoundedRectangle(card, bg.Get());
@@ -107,7 +109,7 @@ float SettingsWidgets::drawCard(
 float SettingsWidgets::drawDivider(ID2D1RenderTarget* rt, float x, float y, float w) const {
     if (rt) {
         ComPtr<ID2D1SolidColorBrush> line;
-        rt->CreateSolidColorBrush(D2D1::ColorF(0.20f, 0.23f, 0.30f, 0.55f), &line);
+        rt->CreateSolidColorBrush(EditorPalette::current().subtleLine, &line);
         const float ly = y + 4.5f;
         rt->DrawLine(D2D1::Point2F(x, ly), D2D1::Point2F(x + w, ly), line.Get(), 1.0f);
     }
@@ -131,18 +133,19 @@ float SettingsWidgets::drawToggleRow(
     const D2D1_RECT_F hoverRect = D2D1::RectF(x - 6.0f, y - 2.0f, x + w + 6.0f, y + rowH + 2.0f);
     const bool hovered = (hoveredId_ == hitId);
 
+    const auto& pal = EditorPalette::current();
     if (hovered) {
         ComPtr<ID2D1SolidColorBrush> hoverBg;
-        rt->CreateSolidColorBrush(D2D1::ColorF(0.16f, 0.19f, 0.25f, 0.85f), &hoverBg);
+        rt->CreateSolidColorBrush(pal.rowHoverBg, &hoverBg);
         rt->FillRoundedRectangle(D2D1::RoundedRect(hoverRect, 6.0f, 6.0f), hoverBg.Get());
     }
 
     ComPtr<ID2D1SolidColorBrush> fg, muted, trackOn, trackOff, thumb;
-    rt->CreateSolidColorBrush(EditorPalette::kText, &fg);
-    rt->CreateSolidColorBrush(EditorPalette::kMutedText, &muted);
-    rt->CreateSolidColorBrush(EditorPalette::kPrimaryBtn, &trackOn);
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.24f, 0.27f, 0.34f, 1.0f), &trackOff);
-    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), &thumb);
+    rt->CreateSolidColorBrush(pal.text, &fg);
+    rt->CreateSolidColorBrush(pal.mutedText, &muted);
+    rt->CreateSolidColorBrush(pal.primaryBtn, &trackOn);
+    rt->CreateSolidColorBrush(pal.toggleTrackOff, &trackOff);
+    rt->CreateSolidColorBrush(pal.toggleThumb, &thumb);
 
     const float swW = 42.0f;
     const float swH = 22.0f;
@@ -203,13 +206,15 @@ float SettingsWidgets::drawSegmentedRow(
     const float endY = y + labelH + gridH;
     if (!rt) return endY;
 
-    ComPtr<ID2D1SolidColorBrush> fg, pillBg, pillHover, pillActive, border, activeBorder;
-    rt->CreateSolidColorBrush(EditorPalette::kText, &fg);
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.15f, 0.175f, 0.225f, 1.0f), &pillBg);
-    rt->CreateSolidColorBrush(EditorPalette::kBtnHover, &pillHover);
-    rt->CreateSolidColorBrush(EditorPalette::kBtnActive, &pillActive);
-    rt->CreateSolidColorBrush(EditorPalette::kBorder, &border);
-    rt->CreateSolidColorBrush(EditorPalette::kAccent, &activeBorder);
+    const auto& pal = EditorPalette::current();
+    ComPtr<ID2D1SolidColorBrush> fg, onAccent, pillBg, pillHover, pillActive, border, activeBorder;
+    rt->CreateSolidColorBrush(pal.text, &fg);
+    rt->CreateSolidColorBrush(pal.textOnAccent, &onAccent);
+    rt->CreateSolidColorBrush(pal.pillBg, &pillBg);
+    rt->CreateSolidColorBrush(pal.btnHover, &pillHover);
+    rt->CreateSolidColorBrush(pal.btnActive, &pillActive);
+    rt->CreateSolidColorBrush(pal.border, &border);
+    rt->CreateSolidColorBrush(pal.accent, &activeBorder);
 
     if (!label.empty()) {
         if (auto fmt = d2d_.createTextFormat(12.5f, true)) {
@@ -246,7 +251,7 @@ float SettingsWidgets::drawSegmentedRow(
         if (optFmt) {
             rt->DrawTextW(options[static_cast<size_t>(i)].c_str(),
                           static_cast<UINT32>(options[static_cast<size_t>(i)].size()),
-                          optFmt.Get(), rect, fg.Get());
+                          optFmt.Get(), rect, isSel ? onAccent.Get() : fg.Get());
         }
         if (hits_) {
             hits_->push_back({rect, hitId, [onSelect, i]() { if (onSelect) onSelect(i); }});
@@ -263,15 +268,17 @@ void SettingsWidgets::drawButton(
     bool primary,
     std::function<void()> onClick) {
     if (!rt) return;
+    const auto& pal = EditorPalette::current();
     ComPtr<ID2D1SolidColorBrush> bg, border, fg;
     const bool hovered = (hoveredId_ == hitId);
     if (primary) {
-        rt->CreateSolidColorBrush(hovered ? EditorPalette::kPrimaryBtnHover : EditorPalette::kPrimaryBtn, &bg);
+        rt->CreateSolidColorBrush(hovered ? pal.primaryBtnHover : pal.primaryBtn, &bg);
+        rt->CreateSolidColorBrush(pal.textOnAccent, &fg);
     } else {
-        rt->CreateSolidColorBrush(hovered ? EditorPalette::kBtnHover : D2D1::ColorF(0.16f, 0.185f, 0.24f, 1.0f), &bg);
+        rt->CreateSolidColorBrush(hovered ? pal.btnHover : pal.btnBg, &bg);
+        rt->CreateSolidColorBrush(pal.text, &fg);
     }
-    rt->CreateSolidColorBrush(EditorPalette::kBorder, &border);
-    rt->CreateSolidColorBrush(EditorPalette::kText, &fg);
+    rt->CreateSolidColorBrush(pal.border, &border);
 
     const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(rect, 6.0f, 6.0f);
     rt->FillRoundedRectangle(rr, bg.Get());
@@ -297,11 +304,12 @@ float SettingsWidgets::drawKeyValueRow(
     const float rowH = 26.0f;
     if (!rt) return y + rowH;
 
+    const auto& pal = EditorPalette::current();
     ComPtr<ID2D1SolidColorBrush> fg, muted, pillBg, border;
-    rt->CreateSolidColorBrush(EditorPalette::kText, &fg);
-    rt->CreateSolidColorBrush(EditorPalette::kMutedText, &muted);
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.08f, 0.10f, 0.14f, 1.0f), &pillBg);
-    rt->CreateSolidColorBrush(EditorPalette::kBorder, &border);
+    rt->CreateSolidColorBrush(pal.text, &fg);
+    rt->CreateSolidColorBrush(pal.mutedText, &muted);
+    rt->CreateSolidColorBrush(pal.inputBg, &pillBg);
+    rt->CreateSolidColorBrush(pal.border, &border);
 
     const float pillW = std::min(196.0f, w * 0.45f);
     const D2D1_RECT_F pill = D2D1::RectF(x + w - pillW, y + 2.0f, x + w, y + rowH - 2.0f);
@@ -324,10 +332,11 @@ float SettingsWidgets::drawKeyValueRow(
 
 void SettingsWidgets::drawPathBox(ID2D1RenderTarget* rt, D2D1_RECT_F rect, const std::wstring& pathText) const {
     if (!rt) return;
+    const auto& pal = EditorPalette::current();
     ComPtr<ID2D1SolidColorBrush> bg, border, fg;
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.08f, 0.10f, 0.14f, 1.0f), &bg);
-    rt->CreateSolidColorBrush(EditorPalette::kBorder, &border);
-    rt->CreateSolidColorBrush(EditorPalette::kText, &fg);
+    rt->CreateSolidColorBrush(pal.inputBg, &bg);
+    rt->CreateSolidColorBrush(pal.border, &border);
+    rt->CreateSolidColorBrush(pal.text, &fg);
 
     const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(rect, 6.0f, 6.0f);
     rt->FillRoundedRectangle(rr, bg.Get());

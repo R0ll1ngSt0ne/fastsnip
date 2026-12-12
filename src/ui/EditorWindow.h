@@ -64,6 +64,7 @@ public:
 
     void hideAndReleaseMemory();
     void bringToFront();
+    void applyTheme();
     bool isVisible() const noexcept;
     bool hasDocument() const noexcept { return !doc_.empty(); }
     HWND hwnd() const noexcept { return hwnd_; }
@@ -122,7 +123,9 @@ private:
 
     void handleReviewBannerAction(const ReviewBannerAction& action);
     void promptTileNoteAt(int tileIndex);
+    void requestApproveActiveReview();
     void finishActiveReview(ReviewVerdict verdict, bool hideAfter);
+    void focusWindowReliably();
     const ReviewSessionSnapshot* activePausedReview() const noexcept;
     EditorDocumentSnapshot captureCurrentSnapshot();
     void restoreDocumentSnapshot(EditorDocumentSnapshot snap, const std::wstring& toastMsg);

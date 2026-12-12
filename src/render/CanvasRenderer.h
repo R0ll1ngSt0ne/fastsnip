@@ -22,6 +22,8 @@ struct RenderOptions {
     std::optional<uint64_t> editingTextId;
     const FrameBuffer* onionSkinPrev = nullptr;
     float onionSkinOpacity = 0.35f;
+    D2D1_COLOR_F checkerLight = {0.22f, 0.24f, 0.28f, 1.0f};
+    D2D1_COLOR_F checkerDark = {0.16f, 0.18f, 0.22f, 1.0f};
 };
 
 // High-level document compositor coordinating checkerboard, torn-edge clipping,
@@ -44,7 +46,13 @@ public:
         const RenderOptions& opts) const;
 
 private:
-    void drawCheckerboard(ID2D1RenderTarget* rt, float w, float h, float cellSize) const;
+    void drawCheckerboard(
+        ID2D1RenderTarget* rt,
+        float w,
+        float h,
+        float cellSize,
+        D2D1_COLOR_F lightCol,
+        D2D1_COLOR_F darkCol) const;
     void drawPixelGrid(ID2D1RenderTarget* rt, float w, float h, float zoom) const;
     Microsoft::WRL::ComPtr<ID2D1PathGeometry> buildTearGeometry(float w, float h, const TearBorderConfig& cfg) const;
 

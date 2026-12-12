@@ -16,11 +16,15 @@ public:
     // Rasterizes a FrameDocument (image + tear edge + shadow + annotations) to premultiplied BGRA.
     FrameBuffer renderFrame(const FrameDocument& doc) const;
 
+    // Rasterizes only a rectangular sub-region (in image-pixel coordinates) of a FrameDocument.
+    FrameBuffer renderFrameRegion(const FrameDocument& doc, const PixelRect& region) const;
+
     // Encodes a premultiplied BGRA FrameBuffer into in-memory PNG bytes.
     std::vector<uint8_t> encodePngBytes(const FrameBuffer& premulBgra) const;
 
-    // Copies rendered frame to Windows clipboard (PNG format + CF_DIBV5 for universal compatibility).
+    // Copies rendered frame (or a selected sub-region) to Windows clipboard (PNG + CF_DIB).
     bool copyFrameToClipboard(HWND owner, const FrameDocument& doc) const;
+    bool copyFrameRegionToClipboard(HWND owner, const FrameDocument& doc, const PixelRect& region) const;
     bool copyBufferToClipboard(HWND owner, const FrameBuffer& premulBgra) const;
 
     // Saves a single frame or buffer to .png, .jpg/.jpeg, or .bmp (detected from extension).

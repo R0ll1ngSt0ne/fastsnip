@@ -31,6 +31,14 @@ struct ReviewBannerAction {
     std::wstring tagText;
 };
 
+struct ReviewFeedbackSummary {
+    int annotationCount = 0;
+    int flaggedTileCount = 0;
+    bool hasSummaryNote = false;
+
+    bool any() const noexcept { return annotationCount > 0 || flaggedTileCount > 0 || hasSummaryNote; }
+};
+
 // Cohesive, zero-idle-overhead UI controller for Visual Review Mode (review action bar,
 // grid tile-flag snap & badges, quick preset tags) AND universal multi-frame Before/After
 // Split-Wipe comparison (`W`), composed cleanly into EditorWindow.
@@ -79,6 +87,8 @@ public:
     bool clearTileFlag(int tileIndex);
     void setTileNote(int tileIndex, const std::wstring& note);
     std::wstring applyPresetTag(const std::wstring& tag);
+    ReviewFeedbackSummary summarizeFeedback(const CaptureDocument& doc) const noexcept;
+    static std::wstring formatFeedbackSummary(const ReviewFeedbackSummary& summary);
     bool hasAnyFeedback(const CaptureDocument& doc) const noexcept;
 
     // Layout & rendering
@@ -111,7 +121,7 @@ private:
         std::wstring label;
         D2D1_COLOR_F bg{};
         D2D1_COLOR_F bgHover{};
-        D2D1_COLOR_F fg = EditorPalette::kText;
+        D2D1_COLOR_F fg{};
         bool active = false;
         bool pill = false;
     };

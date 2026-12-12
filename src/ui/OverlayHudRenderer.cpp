@@ -27,15 +27,77 @@ void OverlayHudRenderer::primaryMonitorAnchor(
     }
 }
 
+bool OverlayHudRenderer::pointInRect(D2D1_RECT_F r, float x, float y) noexcept {
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+}
+
+OverlayHudLayout OverlayHudRenderer::computeMultiFrameBarLayout(const CaptureSession& session, int rtW) {
+    OverlayHudLayout l{};
+    float anchorX = 0.0f;
+    float anchorW = 0.0f;
+    primaryMonitorAnchor(session, rtW, anchorX, anchorW);
+
+    const bool showHint = (anchorW >= 850.0f);
+    const float desiredW = showHint ? 824.0f : 636.0f;
+    const float barW = std::min(desiredW, std::max(540.0f, anchorW - 24.0f));
+    const float barH = 44.0f;
+    const float bx = anchorX + (anchorW - barW) * 0.5f;
+    const float by = 14.0f;
+    const float btnTop = by + 7.0f;
+    const float btnBot = by + barH - 7.0f;
+
+    l.barRect = D2D1::RectF(bx, by, bx + barW, by + barH);
+    l.showHint = showHint && (barW >= 800.0f);
+
+    float x = bx + 12.0f;
+    const float statusW = l.showHint ? 204.0f : std::max(145.0f, barW - 418.0f);
+    l.statusRect = D2D1::RectF(x, by + 4.0f, x + statusW, by + barH - 4.0f);
+    x += statusW + 14.0f;
+
+    l.startEndBtn = D2D1::RectF(x, btnTop, x + 86.0f, btnBot);
+    x += 90.0f;
+    l.alternateBtn = D2D1::RectF(x, btnTop, x + 82.0f, btnBot);
+    x += 86.0f;
+    l.singleBtn = D2D1::RectF(x, btnTop, x + 62.0f, btnBot);
+    x += 76.0f;
+
+    l.prevBtn = D2D1::RectF(x, btnTop, x + 28.0f, btnBot);
+    x += 32.0f;
+    l.playBtn = D2D1::RectF(x, btnTop, x + 64.0f, btnBot);
+    x += 68.0f;
+    l.nextBtn = D2D1::RectF(x, btnTop, x + 28.0f, btnBot);
+    x += 40.0f;
+
+    if (l.showHint) {
+        l.hintRect = D2D1::RectF(x, by + 4.0f, bx + barW - 10.0f, by + barH - 4.0f);
+    }
+    return l;
+}
+
+OverlayHudAction OverlayHudRenderer::hitTestMultiFrameBar(const OverlayHudLayout& layout, float x, float y) noexcept {
+    if (!pointInRect(layout.barRect, x, y)) return OverlayHudAction::None;
+    if (pointInRect(layout.startEndBtn, x, y)) return OverlayHudAction::ModeStartEnd;
+    if (pointInRect(layout.alternateBtn, x, y)) return OverlayHudAction::ModeAlternate;
+    if (pointInRect(layout.singleBtn, x, y)) return OverlayHudAction::ModeSingle;
+    if (pointInRect(layout.prevBtn, x, y)) return OverlayHudAction::PrevFrame;
+    if (pointInRect(layout.playBtn, x, y)) return OverlayHudAction::TogglePlay;
+    if (pointInRect(layout.nextBtn, x, y)) return OverlayHudAction::NextFrame;
+    return OverlayHudAction::None;
+}
+
 void OverlayHudRenderer::drawMagnifier(
     ID2D1RenderTarget* rt,
-    ID2D1Bitmap* frameBitmap,
+    ID2D1Bitmap* primaryBitmap,
     const FrameBuffer& fb,
     int rtW,
     int rtH,
     float cx,
-    float cy) const {
-    if (!rt || !frameBitmap || !fb.isValid()) return;
+    float cy,
+    ID2D1Bitmap* secondaryBitmap,
+    float secondaryOpacity,
+    ID2D1Bitmap* outlineBitmap,
+    int outlineScale) const {
+    if (!rt || !primaryBitmap || !fb.isValid()) return;
 
     constexpr float kLoupeSize = 128.0f;
     constexpr float kInfoH = 38.0f;
@@ -61,11 +123,26 @@ void OverlayHudRenderer::drawMagnifier(
 
     rt->FillRectangle(loupeRect, bgBrush.Get());
     const D2D1_RECT_F srcRect = D2D1::RectF(
-        std::clamp(cx - kHalfSrc, 0.0f, static_cast<float>(fb.width) - kHalfSrc * 2.0f),
-        std::clamp(cy - kHalfSrc, 0.0f, static_cast<float>(fb.height) - kHalfSrc * 2.0f),
-        std::clamp(cx + kHalfSrc, kHalfSrc * 2.0f, static_cast<float>(fb.width)),
-        std::clamp(cy + kHalfSrc, kHalfSrc * 2.0f, static_cast<float>(fb.height)));
-    rt->DrawBitmap(frameBitmap, loupeRect, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, srcRect);
+        std::clamp(cx - kHalfSrc, 0.0f, std::max(0.0f, static_cast<float>(fb.width) - kHalfSrc * 2.0f)),
+        std::clamp(cy - kHalfSrc, 0.0f, std::max(0.0f, static_cast<float>(fb.height) - kHalfSrc * 2.0f)),
+        std::clamp(cx + kHalfSrc, std::min(static_cast<float>(fb.width), kHalfSrc * 2.0f), static_cast<float>(fb.width)),
+        std::clamp(cy + kHalfSrc, std::min(static_cast<float>(fb.height), kHalfSrc * 2.0f), static_cast<float>(fb.height)));
+    rt->DrawBitmap(primaryBitmap, loupeRect, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, srcRect);
+    if (secondaryBitmap && secondaryOpacity > 0.0f) {
+        rt->DrawBitmap(secondaryBitmap, loupeRect, secondaryOpacity, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, srcRect);
+    }
+    if (outlineBitmap) {
+        const float invScale = 1.0f / static_cast<float>(std::max(1, outlineScale));
+        const auto bmpSz = outlineBitmap->GetPixelSize();
+        const D2D1_RECT_F oSrc = D2D1::RectF(
+            std::clamp(srcRect.left * invScale, 0.0f, static_cast<float>(bmpSz.width)),
+            std::clamp(srcRect.top * invScale, 0.0f, static_cast<float>(bmpSz.height)),
+            std::clamp(srcRect.right * invScale, 0.0f, static_cast<float>(bmpSz.width)),
+            std::clamp(srcRect.bottom * invScale, 0.0f, static_cast<float>(bmpSz.height)));
+        if (oSrc.right > oSrc.left && oSrc.bottom > oSrc.top) {
+            rt->DrawBitmap(outlineBitmap, loupeRect, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, oSrc);
+        }
+    }
 
     for (float step = static_cast<float>(kZoom); step < kLoupeSize; step += static_cast<float>(kZoom)) {
         rt->DrawLine(D2D1::Point2F(lx + step, ly), D2D1::Point2F(lx + step, ly + kLoupeSize), gridBrush.Get(), 0.75f);
@@ -118,36 +195,177 @@ void OverlayHudRenderer::drawMultiFrameBar(
     const CaptureSession& session,
     int rtW,
     size_t currentFrameIdx,
+    BurstPreviewMode previewMode,
     bool playing,
-    bool onionSkin) const {
+    bool alternateShowEnd,
+    OverlayHudAction hoverAction) const {
     if (!rt) return;
-    float anchorX = 0.0f, anchorW = 0.0f;
-    primaryMonitorAnchor(session, rtW, anchorX, anchorW);
 
-    const float barW = 680.0f;
-    const float barH = 38.0f;
-    const float bx = anchorX + (anchorW - barW) * 0.5f;
-    const float by = 16.0f;
-    const D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(D2D1::RectF(bx, by, bx + barW, by + barH), 9.0f, 9.0f);
+    const OverlayHudLayout l = computeMultiFrameBarLayout(session, rtW);
+    const D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(l.barRect, 10.0f, 10.0f);
 
-    ComPtr<ID2D1SolidColorBrush> bg, border, fg;
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.07f, 0.09f, 0.14f, 0.92f), &bg);
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.20f, 0.78f, 1.0f, 0.95f), &border);
+    ComPtr<ID2D1SolidColorBrush> bg, border, sep, fg, muted, btnBg, btnHover;
+    ComPtr<ID2D1SolidColorBrush> cyan, amber, cyanFill, amberFill, blueFill;
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.07f, 0.09f, 0.14f, 0.94f), &bg);
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.20f, 0.78f, 1.0f, 0.90f), &border);
+    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f), &sep);
     rt->CreateSolidColorBrush(D2D1::ColorF(0.96f, 0.97f, 1.0f, 1.0f), &fg);
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.68f, 0.75f, 0.85f, 1.0f), &muted);
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.14f, 0.17f, 0.24f, 1.0f), &btnBg);
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.22f, 0.27f, 0.36f, 1.0f), &btnHover);
+    rt->CreateSolidColorBrush(D2D1::ColorF(34.0f / 255.0f, 211.0f / 255.0f, 238.0f / 255.0f, 1.0f), &cyan);
+    rt->CreateSolidColorBrush(D2D1::ColorF(251.0f / 255.0f, 146.0f / 255.0f, 60.0f / 255.0f, 1.0f), &amber);
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.08f, 0.34f, 0.44f, 0.95f), &cyanFill);
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.42f, 0.22f, 0.08f, 0.95f), &amberFill);
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.14f, 0.44f, 0.84f, 0.95f), &blueFill);
+
     rt->FillRoundedRectangle(pill, bg.Get());
     rt->DrawRoundedRectangle(pill, border.Get(), 1.5f);
 
-    std::wostringstream oss;
-    oss << L"MULTI-FRAME CROP  •  Frame " << (currentFrameIdx + 1) << L" / " << session.frames.size()
-        << L"  |  Wheel / ←→: Scrub  •  Space: " << (playing ? L"Pause" : L"Play")
-        << L"  •  O: Onion " << (onionSkin ? L"ON" : L"OFF")
-        << L"  •  Drag to Crop ALL";
-    const std::wstring txt = oss.str();
-    auto fmt = d2d_.createTextFormat(12.5f, true);
-    if (fmt) {
-        fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-        fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        rt->DrawTextW(txt.c_str(), static_cast<UINT32>(txt.size()), fmt.Get(), pill.rect, fg.Get());
+    auto boldFmt = d2d_.createTextFormat(12.0f, true);
+    auto leftFmt = d2d_.createTextFormat(12.0f, true);
+    auto hintFmt = d2d_.createTextFormat(11.0f, false);
+    if (boldFmt) {
+        boldFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        boldFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    }
+    if (leftFmt) {
+        leftFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        leftFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    }
+    if (hintFmt) {
+        hintFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        hintFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    }
+
+    const size_t total = session.frames.size();
+    const float midY = (l.barRect.top + l.barRect.bottom) * 0.5f;
+
+    // Left live status / Start+End color legend
+    if (previewMode == BurstPreviewMode::StartEndMerge) {
+        float sx = l.statusRect.left + 4.0f;
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(sx + 5.0f, midY), 4.5f, 4.5f), cyan.Get());
+        if (leftFmt) {
+            const std::wstring sTxt = L"Start #1";
+            rt->DrawTextW(
+                sTxt.c_str(),
+                static_cast<UINT32>(sTxt.size()),
+                leftFmt.Get(),
+                D2D1::RectF(sx + 14.0f, l.statusRect.top, sx + 82.0f, l.statusRect.bottom),
+                fg.Get());
+        }
+        const float ex = sx + 86.0f;
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ex + 5.0f, midY), 4.5f, 4.5f), amber.Get());
+        if (leftFmt) {
+            const std::wstring eTxt = L"End #" + std::to_wstring(total);
+            rt->DrawTextW(
+                eTxt.c_str(),
+                static_cast<UINT32>(eTxt.size()),
+                leftFmt.Get(),
+                D2D1::RectF(ex + 14.0f, l.statusRect.top, l.statusRect.right, l.statusRect.bottom),
+                fg.Get());
+        }
+    } else if (previewMode == BurstPreviewMode::Alternate) {
+        const D2D1_RECT_F badgeRect = D2D1::RectF(
+            l.statusRect.left + 2.0f,
+            l.barRect.top + 8.0f,
+            l.statusRect.right - 2.0f,
+            l.barRect.bottom - 8.0f);
+        const D2D1_ROUNDED_RECT badge = D2D1::RoundedRect(badgeRect, 6.0f, 6.0f);
+        rt->FillRoundedRectangle(badge, alternateShowEnd ? amberFill.Get() : cyanFill.Get());
+        rt->DrawRoundedRectangle(badge, alternateShowEnd ? amber.Get() : cyan.Get(), 1.25f);
+        rt->FillEllipse(
+            D2D1::Ellipse(D2D1::Point2F(badgeRect.left + 14.0f, midY), 4.5f, 4.5f),
+            alternateShowEnd ? amber.Get() : cyan.Get());
+        if (leftFmt) {
+            std::wostringstream oss;
+            if (alternateShowEnd) {
+                oss << L"END   " << total << L" / " << total;
+            } else {
+                oss << L"START   1 / " << total;
+            }
+            const std::wstring txt = oss.str();
+            rt->DrawTextW(
+                txt.c_str(),
+                static_cast<UINT32>(txt.size()),
+                leftFmt.Get(),
+                D2D1::RectF(badgeRect.left + 26.0f, badgeRect.top, badgeRect.right - 6.0f, badgeRect.bottom),
+                fg.Get());
+        }
+    } else {
+        if (boldFmt) {
+            std::wostringstream oss;
+            oss << (playing ? L"PLAYING  " : L"FRAME  ") << (currentFrameIdx + 1) << L" / " << total;
+            const std::wstring txt = oss.str();
+            rt->DrawTextW(txt.c_str(), static_cast<UINT32>(txt.size()), boldFmt.Get(), l.statusRect, fg.Get());
+        }
+    }
+
+    auto drawSep = [&](float xPos) {
+        rt->DrawLine(
+            D2D1::Point2F(xPos, l.barRect.top + 9.0f),
+            D2D1::Point2F(xPos, l.barRect.bottom - 9.0f),
+            sep.Get(),
+            1.0f);
+    };
+    drawSep(l.startEndBtn.left - 7.0f);
+    drawSep(l.prevBtn.left - 7.0f);
+    if (l.showHint) drawSep(l.hintRect.left - 6.0f);
+
+    auto drawButton = [&](D2D1_RECT_F rect,
+                          const std::wstring& label,
+                          bool active,
+                          bool hovered,
+                          ID2D1SolidColorBrush* activeFill,
+                          ID2D1SolidColorBrush* activeBorder) {
+        const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(rect, 6.0f, 6.0f);
+        ID2D1SolidColorBrush* fill = active ? activeFill : (hovered ? btnHover.Get() : btnBg.Get());
+        rt->FillRoundedRectangle(rr, fill);
+        if (active && activeBorder) {
+            rt->DrawRoundedRectangle(rr, activeBorder, 1.25f);
+        } else if (hovered) {
+            rt->DrawRoundedRectangle(rr, border.Get(), 1.0f);
+        }
+        if (boldFmt) {
+            rt->DrawTextW(label.c_str(), static_cast<UINT32>(label.size()), boldFmt.Get(), rect, fg.Get());
+        }
+    };
+
+    drawButton(
+        l.startEndBtn,
+        L"Start+End",
+        previewMode == BurstPreviewMode::StartEndMerge,
+        hoverAction == OverlayHudAction::ModeStartEnd,
+        cyanFill.Get(),
+        cyan.Get());
+    drawButton(
+        l.alternateBtn,
+        L"Alternate",
+        previewMode == BurstPreviewMode::Alternate,
+        hoverAction == OverlayHudAction::ModeAlternate,
+        amberFill.Get(),
+        amber.Get());
+    drawButton(
+        l.singleBtn,
+        L"Single",
+        previewMode == BurstPreviewMode::Single && !playing,
+        hoverAction == OverlayHudAction::ModeSingle,
+        blueFill.Get(),
+        border.Get());
+
+    drawButton(l.prevBtn, L"<", false, hoverAction == OverlayHudAction::PrevFrame, blueFill.Get(), border.Get());
+    drawButton(
+        l.playBtn,
+        playing ? L"Pause" : L"Play",
+        playing,
+        hoverAction == OverlayHudAction::TogglePlay,
+        blueFill.Get(),
+        border.Get());
+    drawButton(l.nextBtn, L">", false, hoverAction == OverlayHudAction::NextFrame, blueFill.Get(), border.Get());
+
+    if (l.showHint && hintFmt) {
+        const std::wstring hint = L"O: Mode  •  Drag: Crop All";
+        rt->DrawTextW(hint.c_str(), static_cast<UINT32>(hint.size()), hintFmt.Get(), l.hintRect, muted.Get());
     }
 }
 

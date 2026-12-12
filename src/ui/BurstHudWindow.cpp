@@ -1,4 +1,5 @@
 #include "ui/BurstHudWindow.h"
+#include "ui/EditorTheme.h"
 
 #include <cmath>
 #include <iomanip>
@@ -137,23 +138,23 @@ void BurstHudWindow::render() {
     ensureRenderTarget();
     if (!rt_) return;
 
+    const auto& pal = EditorPalette::current();
     rt_->BeginDraw();
-    rt_->Clear(D2D1::ColorF(0.08f, 0.10f, 0.14f, 1.0f));
+    rt_->Clear(pal.barBg);
 
-    ComPtr<ID2D1SolidColorBrush> borderBrush, dotBrush, textBrush, subBrush, btnBg, btnHover, cancelBg;
+    ComPtr<ID2D1SolidColorBrush> borderBrush, dotBrush, textBrush, subBrush, btnBg, btnHover, cancelBg, onAccent;
     rt_->CreateSolidColorBrush(
-        mode_ == HudMode::BurstRecording ? D2D1::ColorF(0.95f, 0.28f, 0.28f, 0.85f)
-                                         : D2D1::ColorF(0.20f, 0.76f, 0.98f, 0.85f),
+        mode_ == HudMode::BurstRecording ? D2D1::ColorF(0.92f, 0.25f, 0.25f, 0.90f) : pal.accent,
         &borderBrush);
     rt_->CreateSolidColorBrush(
-        mode_ == HudMode::BurstRecording ? D2D1::ColorF(1.0f, 0.24f, 0.24f, 1.0f)
-                                         : D2D1::ColorF(0.22f, 0.82f, 1.0f, 1.0f),
+        mode_ == HudMode::BurstRecording ? D2D1::ColorF(0.95f, 0.22f, 0.22f, 1.0f) : pal.accent,
         &dotBrush);
-    rt_->CreateSolidColorBrush(D2D1::ColorF(0.96f, 0.97f, 1.0f, 1.0f), &textBrush);
-    rt_->CreateSolidColorBrush(D2D1::ColorF(0.68f, 0.73f, 0.82f, 1.0f), &subBrush);
-    rt_->CreateSolidColorBrush(D2D1::ColorF(0.16f, 0.52f, 0.92f, 1.0f), &btnBg);
-    rt_->CreateSolidColorBrush(D2D1::ColorF(0.24f, 0.62f, 1.0f, 1.0f), &btnHover);
-    rt_->CreateSolidColorBrush(D2D1::ColorF(0.20f, 0.22f, 0.28f, 1.0f), &cancelBg);
+    rt_->CreateSolidColorBrush(pal.text, &textBrush);
+    rt_->CreateSolidColorBrush(pal.mutedText, &subBrush);
+    rt_->CreateSolidColorBrush(pal.primaryBtn, &btnBg);
+    rt_->CreateSolidColorBrush(pal.primaryBtnHover, &btnHover);
+    rt_->CreateSolidColorBrush(pal.btnBg, &cancelBg);
+    rt_->CreateSolidColorBrush(pal.textOnAccent, &onAccent);
 
     rt_->DrawRoundedRectangle(
         D2D1::RoundedRect(D2D1::RectF(1.0f, 1.0f, kHudW - 1.0f, kHudH - 1.0f), 9.0f, 9.0f),
@@ -196,8 +197,8 @@ void BurstHudWindow::render() {
         btnFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         const wchar_t* finishLbl = L"Crop All";
         const wchar_t* cancelLbl = L"Cancel";
-        rt_->DrawTextW(finishLbl, 8, btnFmt.Get(), finishBtnRect_, textBrush.Get());
-        rt_->DrawTextW(cancelLbl, 6, btnFmt.Get(), cancelBtnRect_, textBrush.Get());
+        rt_->DrawTextW(finishLbl, 8, btnFmt.Get(), finishBtnRect_, onAccent.Get());
+        rt_->DrawTextW(cancelLbl, 6, btnFmt.Get(), cancelBtnRect_, hoverBtn_ == 2 ? onAccent.Get() : textBrush.Get());
     }
 
     if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {

@@ -23,6 +23,20 @@ void CanvasToolController::clearSelectionAndTransientState() {
     draftAnn_ = {};
     eraseUndoPushed_ = false;
     eraseStrokeActive_ = false;
+    regionSel_.clear();
+}
+
+void CanvasToolController::clearForFrameSwitch(int imgW, int imgH) noexcept {
+    selectedAnnId_.reset();
+    draggingSelected_ = false;
+    activeHandle_ = HandleKind::None;
+    continuousStrokeUndoPushed_ = false;
+    isDrawing_ = false;
+    hasDraftAnn_ = false;
+    draftAnn_ = {};
+    eraseUndoPushed_ = false;
+    eraseStrokeActive_ = false;
+    regionSel_.clampToBounds(imgW, imgH);
 }
 
 std::optional<AnnotationKind> CanvasToolController::selectedAnnotationKind(const CaptureDocument& doc) const noexcept {
@@ -47,6 +61,29 @@ bool CanvasToolController::usesTextSizing(const CaptureDocument& doc) const noex
         return selectedAnnotationKind(doc) == AnnotationKind::Text;
     }
     return false;
+}
+
+bool CanvasToolController::hasAdjustableControlSize(const CaptureDocument& doc) const noexcept {
+    if (usesPixelateSlider(doc) || usesTextSizing(doc)) return true;
+    switch (activeTool_) {
+        case ToolKind::Pen:
+        case ToolKind::Highlighter:
+        case ToolKind::Arrow:
+        case ToolKind::Line:
+        case ToolKind::Rect:
+        case ToolKind::Ellipse:
+        case ToolKind::StepBadge:
+        case ToolKind::EraseAnnotation:
+        case ToolKind::ErasePixel:
+        case ToolKind::EraseWholeObject:
+            return true;
+        case ToolKind::Select: {
+            const auto kind = selectedAnnotationKind(doc);
+            return kind.has_value() && *kind != AnnotationKind::PixelErase;
+        }
+        default:
+            return false;
+    }
 }
 
 bool CanvasToolController::usesCircularCursor() const noexcept {
@@ -121,6 +158,7 @@ void CanvasToolController::setActiveTool(CaptureDocument& doc, ToolKind tool, To
     }
     if (tool != ToolKind::Select) {
         selectedAnnId_.reset();
+        regionSel_.clear();
     }
     if (tool == ToolKind::EraseAnnotation) eraserMode_ = EraserMode::SelectiveDrawing;
     else if (tool == ToolKind::ErasePixel) eraserMode_ = EraserMode::ImagePixels;
@@ -197,6 +235,44 @@ bool CanvasToolController::isHoveringControlHandle(const CaptureDocument& doc, V
     const Annotation* sel = doc.activeFrame().findAnnotation(*selectedAnnId_);
     if (!sel) return false;
     return sel->hitTestHandle(imgPt, 9.5f / std::max(0.25f, zoom)) != HandleKind::None;
+}
+
+bool CanvasToolController::isHoveringAnnotation(const CaptureDocument& doc, Vec2 imgPt, float zoom) const noexcept {
+    if (activeTool_ != ToolKind::Select || doc.empty()) return false;
+    return doc.activeFrame().hitTestTopAnnotation(imgPt, 7.0f / std::max(0.25f, zoom)).has_value();
+}
+
+RegionDragMode CanvasToolController::hitTestRegionSelection(Vec2 imgPt, float zoom) const noexcept {
+    if (activeTool_ != ToolKind::Select) return RegionDragMode::None;
+    return regionSel_.hitTest(imgPt, zoom);
+}
+
+ToolEventOutcome CanvasToolController::selectAllImage(CaptureDocument& doc) {
+    ToolEventOutcome out;
+    if (doc.empty()) return out;
+    setActiveTool(doc, ToolKind::Select, out);
+    selectedAnnId_.reset();
+    const auto& img = doc.activeFrame().image();
+    regionSel_.selectAll(img.width, img.height);
+    out.needsRepaint = true;
+    return out;
+}
+
+ToolEventOutcome CanvasToolController::cropToRegionSelection(CaptureDocument& doc) {
+    ToolEventOutcome out;
+    if (doc.empty() || !regionSel_.hasSelection()) return out;
+    if (doc.cropActiveOrAll(regionSel_.rect(), applyAllFrames_)) {
+        regionSel_.clear();
+        selectedAnnId_.reset();
+        out.invalidateBitmap = true;
+        out.zoomFitRequested = true;
+        out.titleChanged = true;
+        out.needsRepaint = true;
+        out.toastMessage = (applyAllFrames_ && doc.frameCount() > 1)
+                               ? L"Cropped all frames to selection!"
+                               : L"Cropped to selection!";
+    }
+    return out;
 }
 
 void CanvasToolController::toggleFilled(CaptureDocument& doc) {
@@ -345,6 +421,11 @@ bool CanvasToolController::handleEscape(CaptureDocument& doc, ToolEventOutcome& 
         out = cancelPendingCrop();
         return true;
     }
+    if (regionSel_.hasSelection()) {
+        regionSel_.clear();
+        out.needsRepaint = true;
+        return true;
+    }
     if (selectedAnnId_.has_value()) {
         selectedAnnId_.reset();
         out.needsRepaint = true;
@@ -353,7 +434,7 @@ bool CanvasToolController::handleEscape(CaptureDocument& doc, ToolEventOutcome& 
     return false;
 }
 
-ToolEventOutcome CanvasToolController::onPointerDown(CaptureDocument& doc, Vec2 imgPt, float zoom) {
+ToolEventOutcome CanvasToolController::onPointerDown(CaptureDocument& doc, Vec2 imgPt, float zoom, bool shiftHeld) {
     ToolEventOutcome out;
     if (doc.empty()) return out;
 
@@ -365,8 +446,10 @@ ToolEventOutcome CanvasToolController::onPointerDown(CaptureDocument& doc, Vec2 
     }
 
     if (activeTool_ == ToolKind::Select) {
+        const auto& img = doc.activeFrame().image();
+
         // First check draggable endpoint/corner handles on currently selected annotation
-        if (selectedAnnId_.has_value()) {
+        if (!shiftHeld && selectedAnnId_.has_value()) {
             if (const auto* sel = doc.activeFrame().findAnnotation(*selectedAnnId_)) {
                 const HandleKind h = sel->hitTestHandle(imgPt, 9.5f / std::max(0.25f, zoom));
                 if (h != HandleKind::None) {
@@ -384,10 +467,21 @@ ToolEventOutcome CanvasToolController::onPointerDown(CaptureDocument& doc, Vec2 
             }
         }
 
-        const auto hit = doc.activeFrame().hitTestTopAnnotation(imgPt, 7.0f / std::max(0.25f, zoom));
+        // Next check resize/move on an existing image region selection
+        if (!shiftHeld && regionSel_.hasSelection() && regionSel_.beginEditExisting(imgPt, zoom)) {
+            out.capturePointer = true;
+            out.needsRepaint = true;
+            return out;
+        }
+
+        // Otherwise check annotations unless Shift forces a marquee region selection over annotations
+        const auto hit = shiftHeld
+                             ? std::optional<uint64_t>{}
+                             : doc.activeFrame().hitTestTopAnnotation(imgPt, 7.0f / std::max(0.25f, zoom));
         selectedAnnId_ = hit;
         activeHandle_ = HandleKind::None;
         if (hit.has_value()) {
+            regionSel_.clear();
             doc.pushUndoSingleFrame(doc.activeIndex());
             if (const auto* sel = doc.activeFrame().findAnnotation(*hit)) {
                 activeColor_ = sel->color;
@@ -401,6 +495,9 @@ ToolEventOutcome CanvasToolController::onPointerDown(CaptureDocument& doc, Vec2 
             activeHandle_ = HandleKind::Move;
             draggingSelected_ = true;
             dragLastImg_ = imgPt;
+            out.capturePointer = true;
+        } else {
+            regionSel_.beginCreate(imgPt, img.width, img.height);
             out.capturePointer = true;
         }
         out.needsRepaint = true;
@@ -527,6 +624,14 @@ ToolEventOutcome CanvasToolController::onPointerMove(CaptureDocument& doc, Vec2 
         return out;
     }
 
+    if (regionSel_.isDragging()) {
+        const auto& img = doc.activeFrame().image();
+        if (regionSel_.updateDrag(imgPt, img.width, img.height, shiftHeld)) {
+            out.needsRepaint = true;
+        }
+        return out;
+    }
+
     if (draggingCrop_) {
         const auto& img = doc.activeFrame().image();
         pendingCrop_ = PixelRect::fromPoints(
@@ -602,6 +707,12 @@ ToolEventOutcome CanvasToolController::onPointerUp(CaptureDocument& doc, uint32_
         draggingSelected_ = false;
         activeHandle_ = HandleKind::None;
         expandCanvasIfNeeded(doc, out);
+        out.releasePointer = true;
+        out.needsRepaint = true;
+        return out;
+    }
+    if (regionSel_.isDragging()) {
+        regionSel_.endDrag();
         out.releasePointer = true;
         out.needsRepaint = true;
         return out;

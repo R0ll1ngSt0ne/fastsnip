@@ -112,8 +112,8 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
 
     addTool(ToolKind::Select, IconId::Select, L"Select / Move (V)");
     addTool(ToolKind::Arrow, IconId::Arrow, L"Arrow (A)");
-    addTool(ToolKind::Pen, IconId::Pen, L"Freehand Pen — Alt+Wheel / Alt+Right-Drag resizes (P)");
-    addTool(ToolKind::Highlighter, IconId::Highlighter, L"Highlighter — Alt+Wheel resizes (H)");
+    addTool(ToolKind::Pen, IconId::Pen, L"Freehand Pen — Ctrl+Wheel / Ctrl+Right-Drag resizes (P)");
+    addTool(ToolKind::Highlighter, IconId::Highlighter, L"Highlighter — Ctrl+Wheel resizes (H)");
     addTool(ToolKind::Line, IconId::Line, L"Line (L)");
     addTool(ToolKind::Rect, IconId::Rect, L"Rectangle (R)");
     addTool(ToolKind::Ellipse, IconId::Ellipse, L"Ellipse (E)");
@@ -183,7 +183,13 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
         addRightPill(ToolbarActionKind::CopyContactSheet, IconId::ContactSheet, L"Strip", L"Copy Multi-Frame Contact Sheet to Clipboard (Ctrl+Shift+C)", compact ? 54.0f : 64.0f, false);
     }
     addRightPill(ToolbarActionKind::Save, IconId::Save, L"Save", L"Save PNG / Layered .fsnip / JPG (Ctrl+S)", compact ? 58.0f : 66.0f, false);
-    addRightPill(ToolbarActionKind::Copy, IconId::Copy, L"Copy", L"Copy to Clipboard (Ctrl+C)", compact ? 64.0f : 72.0f, true);
+    addRightPill(
+        ToolbarActionKind::Copy,
+        IconId::Copy,
+        L"Copy",
+        state.hasRegionSelection ? L"Copy Selected Region (Ctrl+C)" : L"Copy to Clipboard (Ctrl+C)",
+        compact ? 64.0f : 72.0f,
+        true);
 
     // --- Row 2: Contextual Options + Swatches + Interactive Brush Slider + Zoom ---
     const float subTop = kPrimaryH + 5.0f;
@@ -240,7 +246,7 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
     auto addPixelateSlider = [&]() {
         sliderMode_ = SliderMode::PixelateBlock;
         sliderRect_ = D2D1::RectF(sx, subTop, sx + 168.0f, subTop + subH);
-        sliderTooltip_ = L"Pixelate Block Size (4-48 px) — Drag slider, [ / ], or Alt+Wheel";
+        sliderTooltip_ = L"Pixelate Block Size (4-48 px) — Drag slider, [ / ], or Ctrl+Wheel";
         sx += 176.0f;
     };
 
@@ -302,7 +308,7 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
         }
         addSubPill(ToolbarActionKind::CycleEraseMode, modeLbl, modeTip, 166.0f, true);
         sx += 8.0f;
-        addStrokeSlider(L"Eraser Diameter — Drag slider, [ / ], Alt+Wheel, or Alt+Right-Drag on canvas");
+        addStrokeSlider(L"Eraser Diameter — Drag slider, [ / ], Ctrl+Wheel, or Ctrl+Right-Drag on canvas");
     } else if (state.activeTool == ToolKind::Pixelate) {
         // Pixelate tool: ONLY Block Size slider (zero irrelevant color swatches!)
         addPixelateSlider();
@@ -311,12 +317,21 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
         addColorSwatches();
         addTextControls();
     } else if (state.activeTool == ToolKind::Select) {
-        // Select mode: dynamically reveal ONLY controls relevant to the selected annotation!
-        if (!state.selectedAnnotationKind.has_value()) {
-            inlineReadoutText_ = L"Click an annotation to select, move, resize, or edit  (Del removes)";
-            inlineReadoutRect_ = D2D1::RectF(sx + 2.0f, subTop, sx + 430.0f, subTop + subH);
+        // Select mode: dynamically reveal ONLY controls relevant to the selected region or annotation!
+        if (!state.selectedAnnotationKind.has_value() && state.hasRegionSelection && !state.regionSelection.isEmpty()) {
+            inlineReadoutText_ = L"Selection: " + std::to_wstring(state.regionSelection.width) + L"×" +
+                                 std::to_wstring(state.regionSelection.height) + L" px";
+            inlineReadoutRect_ = D2D1::RectF(sx + 2.0f, subTop, sx + 148.0f, subTop + subH);
+            inlineReadoutMuted_ = false;
+            sx += 154.0f;
+            addSubPill(ToolbarActionKind::Copy, L"Copy Selection (Ctrl+C)", L"Copy only the selected image portion", 148.0f, false, true);
+            addSubPill(ToolbarActionKind::CropToSelection, L"Crop to Selection", L"Crop image to this selected region", 116.0f, false);
+            addSubPill(ToolbarActionKind::ClearSelection, L"Clear", L"Clear image selection (Esc / Ctrl+D)", 50.0f, false);
+        } else if (!state.selectedAnnotationKind.has_value()) {
+            inlineReadoutText_ = L"Drag to select an image region (Ctrl+C copies it)  •  Click an annotation to edit";
+            inlineReadoutRect_ = D2D1::RectF(sx + 2.0f, subTop, sx + 490.0f, subTop + subH);
             inlineReadoutMuted_ = true;
-            sx += 434.0f;
+            sx += 494.0f;
         } else {
             switch (*state.selectedAnnotationKind) {
                 case AnnotationKind::Pixelate:
@@ -329,19 +344,19 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
                 case AnnotationKind::Rect:
                 case AnnotationKind::Ellipse:
                     addColorSwatches();
-                    addStrokeSlider(L"Shape Stroke Width — Drag slider, [ / ], or Alt+Wheel");
+                    addStrokeSlider(L"Shape Stroke Width — Drag slider, [ / ], or Ctrl+Wheel");
                     addSubPill(ToolbarActionKind::ToggleFilled, state.shapeFilled ? L"Filled: ON" : L"Filled: OFF", L"Toggle Translucent Fill", 76.0f, state.shapeFilled);
                     break;
                 case AnnotationKind::StepBadge:
                     addColorSwatches();
-                    addStrokeSlider(L"Step Badge Size — Drag slider, [ / ], or Alt+Wheel");
+                    addStrokeSlider(L"Step Badge Size — Drag slider, [ / ], or Ctrl+Wheel");
                     break;
                 case AnnotationKind::Pen:
                 case AnnotationKind::Highlighter:
                 case AnnotationKind::Arrow:
                 case AnnotationKind::Line:
                     addColorSwatches();
-                    addStrokeSlider(L"Stroke Width — Drag slider, [ / ], or Alt+Wheel");
+                    addStrokeSlider(L"Stroke Width — Drag slider, [ / ], or Ctrl+Wheel");
                     break;
                 case AnnotationKind::PixelErase:
                     break;
@@ -350,9 +365,9 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
     } else {
         // Drawing tools: Pen, Highlighter, Arrow, Line, Rect, Ellipse, StepBadge
         addColorSwatches();
-        const wchar_t* tip = L"Brush / Stroke Size — Drag slider, [ / ], Alt+Wheel, or Alt+Right-Drag on canvas";
+        const wchar_t* tip = L"Brush / Stroke Size — Drag slider, [ / ], Ctrl+Wheel, or Ctrl+Right-Drag on canvas";
         if (state.activeTool == ToolKind::StepBadge) {
-            tip = L"Step Badge Size — Drag slider, [ / ], or Alt+Wheel";
+            tip = L"Step Badge Size — Drag slider, [ / ], or Ctrl+Wheel";
         }
         addStrokeSlider(tip);
         if (state.activeTool == ToolKind::Rect || state.activeTool == ToolKind::Ellipse) {
@@ -385,19 +400,21 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
 
 void EditorToolbar::render(ID2D1RenderTarget* rt, const ToolbarState& state) const {
     if (!rt) return;
+    const auto& pal = EditorPalette::current();
 
-    ComPtr<ID2D1SolidColorBrush> barBg, subBg, border, hover, active, primary, primaryHover, text, muted, white, accent;
-    rt->CreateSolidColorBrush(EditorPalette::kBarBg, &barBg);
-    rt->CreateSolidColorBrush(EditorPalette::kSubBarBg, &subBg);
-    rt->CreateSolidColorBrush(EditorPalette::kBorder, &border);
-    rt->CreateSolidColorBrush(EditorPalette::kBtnHover, &hover);
-    rt->CreateSolidColorBrush(EditorPalette::kBtnActive, &active);
-    rt->CreateSolidColorBrush(EditorPalette::kPrimaryBtn, &primary);
-    rt->CreateSolidColorBrush(EditorPalette::kPrimaryBtnHover, &primaryHover);
-    rt->CreateSolidColorBrush(EditorPalette::kText, &text);
-    rt->CreateSolidColorBrush(EditorPalette::kMutedText, &muted);
-    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), &white);
-    rt->CreateSolidColorBrush(EditorPalette::kAccent, &accent);
+    ComPtr<ID2D1SolidColorBrush> barBg, subBg, border, hover, active, primary, primaryHover, text, muted, onAccent, swatchRing, accent;
+    rt->CreateSolidColorBrush(pal.barBg, &barBg);
+    rt->CreateSolidColorBrush(pal.subBarBg, &subBg);
+    rt->CreateSolidColorBrush(pal.border, &border);
+    rt->CreateSolidColorBrush(pal.btnHover, &hover);
+    rt->CreateSolidColorBrush(pal.btnActive, &active);
+    rt->CreateSolidColorBrush(pal.primaryBtn, &primary);
+    rt->CreateSolidColorBrush(pal.primaryBtnHover, &primaryHover);
+    rt->CreateSolidColorBrush(pal.text, &text);
+    rt->CreateSolidColorBrush(pal.mutedText, &muted);
+    rt->CreateSolidColorBrush(pal.textOnAccent, &onAccent);
+    rt->CreateSolidColorBrush(pal.swatchActiveRing, &swatchRing);
+    rt->CreateSolidColorBrush(pal.accent, &accent);
 
     rt->FillRectangle(D2D1::RectF(0.0f, 0.0f, width_, kPrimaryH), barBg.Get());
     rt->FillRectangle(D2D1::RectF(0.0f, kPrimaryH, width_, kTotalH), subBg.Get());
@@ -423,7 +440,7 @@ void EditorToolbar::render(ID2D1RenderTarget* rt, const ToolbarState& state) con
             rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), swBrush.Get());
             rt->DrawEllipse(
                 D2D1::Ellipse(D2D1::Point2F(cx, cy), r + (item.active ? 1.5f : 0.5f), r + (item.active ? 1.5f : 0.5f)),
-                item.active ? white.Get() : border.Get(),
+                item.active ? swatchRing.Get() : border.Get(),
                 item.active ? 2.0f : 1.0f);
             continue;
         }
@@ -437,7 +454,8 @@ void EditorToolbar::render(ID2D1RenderTarget* rt, const ToolbarState& state) con
             rt->FillRoundedRectangle(rr, hover.Get());
         }
 
-        ID2D1SolidColorBrush* fg = item.enabled ? text.Get() : muted.Get();
+        const bool usesAccentFg = item.primary || item.active;
+        ID2D1SolidColorBrush* fg = usesAccentFg ? onAccent.Get() : (item.enabled ? text.Get() : muted.Get());
         if (item.icon.has_value() && item.label.empty()) {
             const float cx = (item.rect.left + item.rect.right) * 0.5f;
             const float cy = (item.rect.top + item.rect.bottom) * 0.5f;
@@ -486,8 +504,8 @@ void EditorToolbar::render(ID2D1RenderTarget* rt, const ToolbarState& state) con
 
         // Circular draggable thumb
         const float kr = (draggingSlider_ || sliderHovered_) ? 7.0f : 6.0f;
-        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midY), kr, kr), white.Get());
-        rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midY), kr, kr), active.Get(), 1.5f);
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midY), kr, kr), onAccent.Get());
+        rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midY), kr, kr), active.Get(), 1.75f);
 
         // Live effective pixel readout
         const int readoutPx = (sliderMode_ == SliderMode::PixelateBlock)
@@ -510,7 +528,7 @@ void EditorToolbar::renderTooltip(ID2D1RenderTarget* rt, float windowWidth) cons
 
     if (sliderHovered_ && sliderMode_ != SliderMode::None && !draggingSlider_) {
         tipText = sliderTooltip_.empty()
-            ? L"Brush / Stroke Size — Drag slider, [ / ], Alt+Wheel, or Alt+Right-Drag on canvas"
+            ? L"Brush / Stroke Size — Drag slider, [ / ], Ctrl+Wheel, or Ctrl+Right-Drag on canvas"
             : sliderTooltip_;
         anchorRect = sliderRect_;
     } else if (hoverIndex_ >= 0 && static_cast<size_t>(hoverIndex_) < items_.size()) {
@@ -537,10 +555,11 @@ void EditorToolbar::renderTooltip(ID2D1RenderTarget* rt, float windowWidth) cons
     const float ty = anchorRect.bottom + 6.0f;
     const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(tx, ty, tx + tipW, ty + tipH), 5.0f, 5.0f);
 
+    const auto& pal = EditorPalette::current();
     ComPtr<ID2D1SolidColorBrush> bg, border, fg;
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.05f, 0.07f, 0.11f, 0.96f), &bg);
-    rt->CreateSolidColorBrush(EditorPalette::kAccent, &border);
-    rt->CreateSolidColorBrush(EditorPalette::kText, &fg);
+    rt->CreateSolidColorBrush(pal.tooltipBg, &bg);
+    rt->CreateSolidColorBrush(pal.accent, &border);
+    rt->CreateSolidColorBrush(pal.tooltipText, &fg);
     rt->FillRoundedRectangle(rr, bg.Get());
     rt->DrawRoundedRectangle(rr, border.Get(), 1.0f);
     rt->DrawTextLayout(D2D1::Point2F(tx + 9.0f, ty + 4.0f), layout.Get(), fg.Get());

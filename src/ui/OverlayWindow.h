@@ -2,6 +2,7 @@
 
 #include "capture/CapturedFrame.h"
 #include "render/D2DContext.h"
+#include "ui/BurstPreviewComposer.h"
 #include "ui/OverlayHudRenderer.h"
 
 #include <d2d1.h>
@@ -42,15 +43,21 @@ private:
     LRESULT handleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
 
     void ensureRenderTarget(int w, int h);
+    void resetFrameBitmaps();
+    void uploadFrameToBitmap(const FrameBuffer& fb, Microsoft::WRL::ComPtr<ID2D1Bitmap>& target);
     void uploadActiveFrame();
-    void uploadOnionBaseFrame();
+    void uploadBurstEndpointsAndOutline();
     void render();
 
     DragMode hitTestHandle(int mx, int my) const noexcept;
     void completeSelection(bool openEditor);
     void selectMonitorAt(int localX, int localY);
+    void setPreviewMode(BurstPreviewMode mode);
+    void togglePlayback();
     void stepFrame(int delta);
-    void updatePlaybackTimer();
+    void updateTimers();
+    bool handleHudBarClick(int mx, int my);
+    void updateHudHover(int mx, int my);
 
     HINSTANCE hInstance_;
     D2DContext& d2d_;
@@ -58,7 +65,10 @@ private:
     HWND hwnd_ = nullptr;
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> rt_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> frameBitmap_;
-    Microsoft::WRL::ComPtr<ID2D1Bitmap> onionBitmap_;
+    Microsoft::WRL::ComPtr<ID2D1Bitmap> startBitmap_;
+    Microsoft::WRL::ComPtr<ID2D1Bitmap> endBitmap_;
+    Microsoft::WRL::ComPtr<ID2D1Bitmap> outlineBitmap_;
+    int outlineScale_ = 1;
     int rtW_ = 0;
     int rtH_ = 0;
 
@@ -66,8 +76,11 @@ private:
     CaptureSession session_;
     std::function<void(SelectionResult)> onComplete_;
     size_t currentFrameIdx_ = 0;
+    BurstPreviewMode previewMode_ = BurstPreviewMode::Single;
     bool playing_ = false;
-    bool onionSkin_ = false;
+    bool alternateShowEnd_ = false;
+    OverlayHudAction hoverHudAction_ = OverlayHudAction::None;
+    bool hoveringHudBar_ = false;
 
     bool hasSelection_ = false;
     bool fineTuneMode_ = false;

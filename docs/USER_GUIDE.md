@@ -39,9 +39,8 @@ Ideal for capturing animation glitches, lip-sync frames, hitboxes, or frame-to-f
 2. A compact floating pill appears at top-center (`REC 14/90 • 30 FPS`). Because it uses `WDA_EXCLUDEFROMCAPTURE`, it is visible to your eyes while **100% invisible inside every captured frame**.
 3. Press **`Shift + PrintScreen`** again or **`Enter`** (or click **Crop All**) to stop recording. (Press **`Esc`** to discard.)
 4. The region selector opens over the recorded sequence:
-   - Scrub through frames with **`Mouse Wheel`** or **`←` / `→`** while keeping your crop box positioned.
-   - Press **`Space`** to play/pause the captured animation live.
-   - Press **`O`** to toggle **Onion-Skin** (blends Frame 1 at 40% so you can verify moving sprites stay inside your selection).
+   - Opens automatically in **`Start+End`** mode (50/50 first+last composite with **Cyan** Start and **Amber** End motion outlines) so you immediately see where moving objects begin and end.
+   - Click **`Alternate`** (or press **`O`** / **`2`**) to blink between full-opacity Start and End frames every `450 ms`, or **`Single`** (`3`) / **`Mouse Wheel`** / **`←` `→`** to scrub individual frames and **`Space`** to play/pause the full sequence.
 5. Drag and release once → **all captured frames** are cropped identically to that exact rectangle and opened together in the Editor!
 
 ### Step-by-Step Multi-Tap (`Ctrl + PrintScreen`)
@@ -56,7 +55,7 @@ Ideal for comparing before/after states or stepping a debugger frame by frame:
 
 | Key | Tool | Usage Notes |
 | :--- | :--- | :--- |
-| **`V`** | Select / Reshape | Click annotation to select, drag to move, drag endpoint/corner handles to resize/reshape (dynamically transforms attached eraser masks!), adjust width/color live, `Delete`/`Backspace` to remove |
+| **`V`** | Select / Marquee | Drag empty canvas (or **`Shift+Drag`** over annotations) to select a rectangular portion of the image so **`Ctrl+C`** / **Copy** copies just that cropped portion with annotations (`Ctrl+A` selects all, `Esc`/`Ctrl+D` clears). Click any annotation to select, move, resize/reshape, live-edit width/color, or `Delete` |
 | **`A`** | Arrow | Drag from tail to tip; hold **`Shift`** to snap to 45° increments |
 | **`P`** | Freehand Pen | Smooth anti-aliased quadratic ink curve |
 | **`H`** | Highlighter | Translucent flat-cap marker that preserves underlying text/art |
@@ -65,22 +64,23 @@ Ideal for comparing before/after states or stepping a debugger frame by frame:
 | **`E`** | Ellipse | Outlined or translucent-filled (`Filled` toggle); hold **`Shift`** for circle |
 | **`T`** | Text | Click canvas to place; type directly; `Enter` inserts newline; `Ctrl+Enter` or click outside commits. Sub-bar controls `A-`/`A+`, `Bold`, and dark readability `Pill BG` |
 | **`N`** | Step Badge | Click to place auto-incrementing numbered callouts (`1`, `2`, `3`...). Deleting a badge in the middle automatically renumbers remaining markers sequentially (`Undo` restores original numbers) |
-| **`B`** | Pixelate / Redact | Drag box to mosaic-blur sensitive tokens, keys, or names; adjust block coarseness (`4–48 px`) via slider, `[` / `]`, or `Alt + Wheel` |
+| **`B`** | Pixelate / Redact | Drag box to mosaic-blur sensitive tokens, keys, or names; adjust block coarseness (`4–48 px`) via slider, `[` / `]`, or `Ctrl + Wheel` |
 | **`X`** | Circular Eraser | Sub-bar cycles between **Selective Mask** (non-destructively masks touched circular areas on any annotation—including freehand Pen/Highlighter splines, Arrows, Shapes, and Text—with zero curve distortion), **Erase Image Pixels** (carves transparent holes in the base screenshot), and **Whole Object** |
 | **`C`** | Crop | Drag a box on canvas and press **`Enter`** (or click **Apply Crop**). In multi-frame captures, toggle **Crop All Frames: ON/OFF** |
 | **`J`** | Jagged Edge Tear | Two modes in one tool — see Section 4 below |
 
 ### General Editor Shortcuts
 - **Undo / Redo**: `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`) — atomically undoes both single-frame edits and multi-frame batch operations
-- **Brush / Eraser Size (Adobe-style)**: **`Alt + Mouse Wheel`**, **`Alt + Right-Drag`** (left/right right over the image), **`[` / `]`**, or drag the continuous **Brush Size Slider (`1–64 px`)** in the sub-toolbar. Shows an exact-scale circular cursor overlay on canvas!
+- **Brush / Control Size**: **`Ctrl + Mouse Wheel`** (only when `Ctrl` is actively held), **`Ctrl + Right-Drag`** (left/right right over the image), **`[` / `]`**, or drag the continuous **Brush Size Slider (`1–64 px`)** in the sub-toolbar. Shows an exact-scale circular cursor overlay on canvas!
 - **Auto-Expanding Canvas**: Drawing, placing, moving, reshaping, or typing any annotation outside the captured image boundaries automatically expands the canvas with transparent padding (without jumping the viewport) so nothing gets clipped; `Ctrl+Z` atomically restores the previous size.
 - **Recent Captures Sidebar**: **`Ctrl+R`** (or clock icon in top-left of toolbar) toggles the asynchronous recent-captures rail backed by local `%LOCALAPPDATA%\FastSnip\thumb_cache\` caching (safe for SMB network shares). Click the header **Folder** icon to open your auto-save folder directly in Explorer, or click a card's bottom-right **Trash** icon to move a capture safely to the Windows Recycle Bin.
 - **Windows Explorer `.fsnip` Previews**: When `.fsnip` association is enabled (during install or via **Settings → General**), FastSnip registers its native per-user `FastSnipShellExt.dll` thumbnail provider (`HKCU\Software\Classes`, zero admin required) so `.fsnip` projects show live preview thumbnails directly in Explorer.
 - **Open File / Settings**: **`Ctrl+O`** opens `.fsnip` layered files or images; **`Ctrl+,`** (or top-right gear icon) opens **FastSnip Settings**.
-- **Zoom**: `Mouse Wheel`, `+` / `-`, `0` (Fit window), `1` (100% 1:1)
+- **Zoom**: `Mouse Wheel` (always zooms the canvas), `+` / `-`, `0` (Fit window), `1` (100% 1:1)
 - **Pan**: `Space + Left-Drag` or **Middle-Mouse Drag**
 - **Pixel Grid**: `G` (automatically renders crisp nearest-neighbor pixels at `>= 300%` and grid lines at `>= 400%`)
-- **Multi-Frame Controls**: `←` / `→` (or `,` / `.`) switch frames, `Shift + Mouse Wheel` steps frames, `Space` plays/pauses flipbook, `O` toggles Onion-Skin
+- **Multi-Frame Controls**: `←` / `→` (or `,` / `.`) switch frames, `Space` plays/pauses flipbook, `O` toggles Onion-Skin (on Frame #1 overlays the End frame)
+- **Appearance Theme**: **Settings (`Ctrl+,`) → General → Appearance** lets you switch live between **`System`** *(default)*, **`Light`**, and **`Dark`** themes without restarting.
 - **Close Editor (back to tray)**: `Esc` (clears captured frame memory immediately while staying pre-warmed in tray)
 
 ---

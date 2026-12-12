@@ -118,6 +118,20 @@ void testContextualSubToolbarControlsPerTool() {
     CHECK(tb.hasColorSwatches());
     CHECK(tb.hasSizeSlider());
     CHECK(!tb.hasButtonAction(ToolbarActionKind::ToggleFilled));
+
+    // 8. Select mode with active image region selection shows Copy/Crop/Clear and NO colors/sliders
+    {
+        ToolbarState st;
+        st.activeTool = ToolKind::Select;
+        st.hasRegionSelection = true;
+        st.regionSelection = {10, 20, 120, 80};
+        tb.layout(1200.0f, st);
+        CHECK(!tb.hasColorSwatches());
+        CHECK(!tb.hasSizeSlider());
+        CHECK(tb.hasButtonAction(ToolbarActionKind::Copy));
+        CHECK(tb.hasButtonAction(ToolbarActionKind::CropToSelection));
+        CHECK(tb.hasButtonAction(ToolbarActionKind::ClearSelection));
+    }
 }
 
 struct Registrar {

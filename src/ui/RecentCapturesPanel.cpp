@@ -62,17 +62,20 @@ void RecentCapturesPanel::render(ID2D1RenderTarget* rt, D2D1_RECT_F bounds) {
     if (!rt) return;
     ensureBitmaps(rt);
 
-    ComPtr<ID2D1SolidColorBrush> bg, border, cardBg, hoverBorder, btnHover, text, muted, badgeBg, accentBg, dangerBg;
-    rt->CreateSolidColorBrush(EditorPalette::kBarBg, &bg);
-    rt->CreateSolidColorBrush(EditorPalette::kBorder, &border);
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.08f, 0.10f, 0.14f, 1.0f), &cardBg);
-    rt->CreateSolidColorBrush(EditorPalette::kAccent, &hoverBorder);
-    rt->CreateSolidColorBrush(EditorPalette::kBtnHover, &btnHover);
-    rt->CreateSolidColorBrush(EditorPalette::kText, &text);
-    rt->CreateSolidColorBrush(EditorPalette::kMutedText, &muted);
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.05f, 0.07f, 0.11f, 0.85f), &badgeBg);
-    rt->CreateSolidColorBrush(EditorPalette::kBtnActive, &accentBg);
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.84f, 0.22f, 0.24f, 0.94f), &dangerBg);
+    const auto& pal = EditorPalette::current();
+    ComPtr<ID2D1SolidColorBrush> bg, border, cardBg, hoverBorder, btnHover, text, muted, badgeBg, badgeFg, accentBg, onAccent, dangerBg;
+    rt->CreateSolidColorBrush(pal.barBg, &bg);
+    rt->CreateSolidColorBrush(pal.border, &border);
+    rt->CreateSolidColorBrush(pal.inputBg, &cardBg);
+    rt->CreateSolidColorBrush(pal.accent, &hoverBorder);
+    rt->CreateSolidColorBrush(pal.btnHover, &btnHover);
+    rt->CreateSolidColorBrush(pal.text, &text);
+    rt->CreateSolidColorBrush(pal.mutedText, &muted);
+    rt->CreateSolidColorBrush(pal.badgeBg, &badgeBg);
+    rt->CreateSolidColorBrush(pal.badgeText, &badgeFg);
+    rt->CreateSolidColorBrush(pal.btnActive, &accentBg);
+    rt->CreateSolidColorBrush(pal.textOnAccent, &onAccent);
+    rt->CreateSolidColorBrush(pal.dangerBg, &dangerBg);
 
     rt->FillRectangle(bounds, bg.Get());
     rt->DrawLine(D2D1::Point2F(bounds.right, bounds.top), D2D1::Point2F(bounds.right, bounds.bottom), border.Get(), 1.0f);
@@ -147,7 +150,7 @@ void RecentCapturesPanel::render(ID2D1RenderTarget* rt, D2D1_RECT_F bounds) {
         const D2D1_RECT_F timePill = D2D1::RectF(card.left + 4.0f, card.bottom - 20.0f, card.left + 68.0f, card.bottom - 4.0f);
         rt->FillRoundedRectangle(D2D1::RoundedRect(timePill, 3.0f, 3.0f), badgeBg.Get());
         if (labelFmt) {
-            rt->DrawTextW(entries_[i].displayTime.c_str(), static_cast<UINT32>(entries_[i].displayTime.size()), labelFmt.Get(), timePill, text.Get());
+            rt->DrawTextW(entries_[i].displayTime.c_str(), static_cast<UINT32>(entries_[i].displayTime.size()), labelFmt.Get(), timePill, badgeFg.Get());
         }
 
         // Delete (Recycle Bin) icon button bottom-right
@@ -157,14 +160,14 @@ void RecentCapturesPanel::render(ID2D1RenderTarget* rt, D2D1_RECT_F bounds) {
         const float dcy = (delRect.top + delRect.bottom) * 0.5f;
         drawVectorIcon(rt, d2d_.d2dFactory(), IconId::Trash,
                        D2D1::RectF(dcx - 5.5f, dcy - 5.5f, dcx + 5.5f, dcy + 5.5f),
-                       (isDelHov || isHov) ? text.Get() : muted.Get());
+                       badgeFg.Get());
 
         // Optional burst/GIF/EDIT badge top-right
         if (!entries_[i].badge.empty()) {
             const D2D1_RECT_F bPill = D2D1::RectF(card.right - 44.0f, card.top + 4.0f, card.right - 4.0f, card.top + 20.0f);
             rt->FillRoundedRectangle(D2D1::RoundedRect(bPill, 3.0f, 3.0f), accentBg.Get());
             if (labelFmt) {
-                rt->DrawTextW(entries_[i].badge.c_str(), static_cast<UINT32>(entries_[i].badge.size()), labelFmt.Get(), bPill, text.Get());
+                rt->DrawTextW(entries_[i].badge.c_str(), static_cast<UINT32>(entries_[i].badge.size()), labelFmt.Get(), bPill, onAccent.Get());
             }
         }
     }
@@ -202,10 +205,11 @@ void RecentCapturesPanel::renderTooltip(ID2D1RenderTarget* rt, D2D1_RECT_F bound
     const float ty = std::max(bounds.top + 4.0f, anchor.top);
     const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(tx, ty, tx + tipW, ty + tipH), 5.0f, 5.0f);
 
+    const auto& pal = EditorPalette::current();
     ComPtr<ID2D1SolidColorBrush> bg, border, fg;
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.05f, 0.07f, 0.11f, 0.96f), &bg);
-    rt->CreateSolidColorBrush(EditorPalette::kAccent, &border);
-    rt->CreateSolidColorBrush(EditorPalette::kText, &fg);
+    rt->CreateSolidColorBrush(pal.tooltipBg, &bg);
+    rt->CreateSolidColorBrush(pal.accent, &border);
+    rt->CreateSolidColorBrush(pal.tooltipText, &fg);
     rt->FillRoundedRectangle(rr, bg.Get());
     rt->DrawRoundedRectangle(rr, border.Get(), 1.0f);
     rt->DrawTextLayout(D2D1::Point2F(tx + 8.0f, ty + 3.0f), layout.Get(), fg.Get());

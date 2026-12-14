@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(FASTSNIP_VERSION "1.7.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
+set(FASTSNIP_VERSION "1.7.1" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
 project(FastSnip VERSION ${FASTSNIP_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -149,11 +149,13 @@ enable_testing()
 
 add_executable(fastsnip_tests
     src/app/AppConfig.cpp
+    src/app/GlobalHotkeyHook.cpp
     src/ui/BurstPreviewComposer.cpp
     src/ui/OverlayHudRenderer.cpp
     src/ui/EditorTheme.cpp
     src/ui/EditorDialogs.cpp
     src/ui/EditorDocumentHistory.cpp
+    src/ui/EditorViewport.cpp
     src/ui/EditorToolbar.cpp
     src/ui/RecentCapturesPanel.cpp
     src/ui/SettingsWidgets.cpp
@@ -179,6 +181,7 @@ add_executable(fastsnip_tests
     tests/test_region_selection.cpp
     tests/test_wheel_and_review_safeguard.cpp
     tests/test_ui_theme.cpp
+    tests/test_viewport_zoom.cpp
 )
 target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine dwmapi shell32 comdlg32 advapi32 shlwapi uxtheme)
 add_dependencies(fastsnip_tests FastSnipShellExt)

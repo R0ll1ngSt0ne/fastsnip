@@ -1,3 +1,4 @@
+#include "app/GlobalHotkeyHook.h"
 #include "model/CaptureDocument.h"
 #include "render/D2DContext.h"
 #include "ui/CanvasToolController.h"
@@ -166,10 +167,64 @@ void testReviewApproveMarkupDetectionAndSummaryFormatting() {
     }
 }
 
+void testGlobalEscCancelsOverlayAndSwallowsKeyUpCleanly() {
+    bool escSwallowed = false;
+
+    // 1. Idle (neither burst nor overlay active): Esc and Enter pass straight through untouched
+    {
+        auto dEsc = GlobalHotkeyHook::evaluateSessionOrOverlayKey(VK_ESCAPE, true, false, false, false, escSwallowed);
+        CHECK(!dEsc.swallow);
+        CHECK(!dEsc.action.has_value());
+        CHECK(!escSwallowed);
+
+        auto dRet = GlobalHotkeyHook::evaluateSessionOrOverlayKey(VK_RETURN, true, false, false, false, escSwallowed);
+        CHECK(!dRet.swallow);
+        CHECK(!dRet.action.has_value());
+    }
+
+    // 2. Active Region Selection overlay: Esc cancels immediately & swallows both key-down and matching key-up
+    {
+        auto dDown = GlobalHotkeyHook::evaluateSessionOrOverlayKey(VK_ESCAPE, true, false, false, true, escSwallowed);
+        CHECK(dDown.swallow);
+        CHECK(dDown.action.has_value() && *dDown.action == HotkeyAction::CancelActiveCapture);
+        CHECK(escSwallowed);
+
+        // Matching key-up is swallowed even after overlayActive flips false so underlying app never gets orphan key-up
+        auto dUp = GlobalHotkeyHook::evaluateSessionOrOverlayKey(VK_ESCAPE, false, true, false, false, escSwallowed);
+        CHECK(dUp.swallow);
+        CHECK(!dUp.action.has_value());
+        CHECK(!escSwallowed);
+
+        // Next Esc passes through normally
+        auto dNext = GlobalHotkeyHook::evaluateSessionOrOverlayKey(VK_ESCAPE, true, false, false, false, escSwallowed);
+        CHECK(!dNext.swallow);
+        CHECK(!dNext.action.has_value());
+    }
+
+    // 3. During overlay fine-tune, Enter is NOT swallowed globally (OverlayWindow handles Enter directly)
+    {
+        auto dRet = GlobalHotkeyHook::evaluateSessionOrOverlayKey(VK_RETURN, true, false, false, true, escSwallowed);
+        CHECK(!dRet.swallow);
+        CHECK(!dRet.action.has_value());
+    }
+
+    // 4. During active burst/multi-tap recording, both Enter (finish) and Esc (cancel) are intercepted globally
+    {
+        auto dRet = GlobalHotkeyHook::evaluateSessionOrOverlayKey(VK_RETURN, true, false, true, false, escSwallowed);
+        CHECK(dRet.swallow);
+        CHECK(dRet.action.has_value() && *dRet.action == HotkeyAction::FinishActiveCapture);
+
+        auto dEsc = GlobalHotkeyHook::evaluateSessionOrOverlayKey(VK_ESCAPE, true, false, true, false, escSwallowed);
+        CHECK(dEsc.swallow);
+        CHECK(dEsc.action.has_value() && *dEsc.action == HotkeyAction::CancelActiveCapture);
+    }
+}
+
 struct WheelAndReviewSafeguardRegistrar {
     WheelAndReviewSafeguardRegistrar() {
         fastsnip_test::registerTest("WheelRouter: plain wheel always zooms, strict live Ctrl-only control sizing", testWheelRoutingStrictCtrlOnlyAndAlwaysZoom);
         fastsnip_test::registerTest("ReviewSafeguard: detects annotations, tile flags & notes before Approve", testReviewApproveMarkupDetectionAndSummaryFormatting);
+        fastsnip_test::registerTest("GlobalHotkeyHook: Esc reliably cancels overlay & swallows orphan key-up", testGlobalEscCancelsOverlayAndSwallowsKeyUpCleanly);
     }
 } g_wheelAndReviewSafeguardRegistrar;
 

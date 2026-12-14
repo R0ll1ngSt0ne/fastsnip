@@ -139,8 +139,9 @@ void testBurstPreviewModesAndHudBarHitTesting() {
     session.frames.push_back(makeSolidFrame(16, 16, 0, 0, 0));
     session.frames.push_back(makeSolidFrame(16, 16, 255, 255, 255));
 
-    const OverlayHudLayout layout = OverlayHudRenderer::computeMultiFrameBarLayout(session, 1920);
+    const OverlayHudLayout layout = OverlayHudRenderer::computeMultiFrameBarLayout(session, 1920, 1080, false);
     CHECK(layout.showHint);
+    CHECK(!layout.dockedAtBottom);
     CHECK(layout.barRect.left >= 0.0f && layout.barRect.right <= 1920.0f);
 
     auto centerHit = [&](D2D1_RECT_F r) {
@@ -152,15 +153,55 @@ void testBurstPreviewModesAndHudBarHitTesting() {
     CHECK(centerHit(layout.prevBtn) == OverlayHudAction::PrevFrame);
     CHECK(centerHit(layout.playBtn) == OverlayHudAction::TogglePlay);
     CHECK(centerHit(layout.nextBtn) == OverlayHudAction::NextFrame);
+    CHECK(centerHit(layout.dockBtn) == OverlayHudAction::ToggleDockEdge);
     CHECK(OverlayHudRenderer::hitTestMultiFrameBar(layout, 5.0f, 5.0f) == OverlayHudAction::None);
+
+    // Bottom-docked Multi-Frame bar sits cleanly near bottom of primary monitor
+    const OverlayHudLayout botLayout = OverlayHudRenderer::computeMultiFrameBarLayout(session, 1920, 1080, true);
+    CHECK(botLayout.dockedAtBottom);
+    CHECK(botLayout.barRect.top > 980.0f && botLayout.barRect.bottom <= 1080.0f);
 
     // Narrow monitor gracefully drops hint text while preserving all interactive buttons
     CaptureSession narrow = session;
     narrow.virtualDesktop = {0, 0, 760, 600};
     narrow.monitors[0].bounds = {0, 0, 760, 600};
-    const OverlayHudLayout narrowLayout = OverlayHudRenderer::computeMultiFrameBarLayout(narrow, 760);
+    const OverlayHudLayout narrowLayout = OverlayHudRenderer::computeMultiFrameBarLayout(narrow, 760, 600, false);
     CHECK(!narrowLayout.showHint);
-    CHECK(narrowLayout.nextBtn.right <= narrowLayout.barRect.right);
+    CHECK(narrowLayout.dockBtn.right <= narrowLayout.barRect.right);
+}
+
+void testHelpPillDodgesCursorAndSelection() {
+    CaptureSession session;
+    session.virtualDesktop = {0, 0, 1920, 1080};
+    session.monitors.push_back({{0, 0, 1920, 1080}, true});
+    const PixelRect emptySel{};
+
+    // 1. Cursor in center of screen -> stays at top
+    const auto p1 = OverlayHudRenderer::computeHelpPillPlacement(session, 1920, 1080, 960.0f, 540.0f, false, emptySel, false);
+    CHECK(p1.visible);
+    CHECK(!p1.atBottom);
+    CHECK(p1.rect.top < 40.0f);
+
+    // 2. Cursor approaches top-center pixels under the bar -> dodges immediately to bottom!
+    const auto p2 = OverlayHudRenderer::computeHelpPillPlacement(session, 1920, 1080, 960.0f, 20.0f, false, emptySel, false);
+    CHECK(p2.visible);
+    CHECK(p2.atBottom);
+    CHECK(p2.rect.top > 1000.0f);
+
+    // 3. Hysteresis: cursor moves to upper-mid screen -> stays calmly at bottom without bouncing
+    const auto p3 = OverlayHudRenderer::computeHelpPillPlacement(session, 1920, 1080, 960.0f, 300.0f, false, emptySel, true);
+    CHECK(p3.visible);
+    CHECK(p3.atBottom);
+
+    // 4. Cursor approaches bottom-center -> dodges back to top!
+    const auto p4 = OverlayHudRenderer::computeHelpPillPlacement(session, 1920, 1080, 960.0f, 1050.0f, false, emptySel, true);
+    CHECK(p4.visible);
+    CHECK(!p4.atBottom);
+
+    // 5. Full-height selection covering BOTH top and bottom slots -> hides completely so zero pixels are covered
+    const PixelRect tallSel{800, 0, 320, 1080};
+    const auto p5 = OverlayHudRenderer::computeHelpPillPlacement(session, 1920, 1080, 960.0f, 540.0f, true, tallSel, false);
+    CHECK(!p5.visible);
 }
 
 struct BurstPreviewTestRegistrar {
@@ -169,6 +210,7 @@ struct BurstPreviewTestRegistrar {
         fastsnip_test::registerTest("BurstPreview: Start Cyan and End Amber motion outlines", testMovingObjectSeparatesStartCyanAndEndAmberOutlines);
         fastsnip_test::registerTest("BurstPreview: isolated speckle ignored and full-pan dampening/downscale", testIsolatedSpeckleIgnoredAndDownscaleDampeningWorks);
         fastsnip_test::registerTest("BurstPreview: mode cycle and multi-frame HUD bar hit-testing", testBurstPreviewModesAndHudBarHitTesting);
+        fastsnip_test::registerTest("OverlayHud: help pill auto-dodges cursor & selection without blocking pixels", testHelpPillDodgesCursorAndSelection);
     }
 } g_burstPreviewTestRegistrar;
 

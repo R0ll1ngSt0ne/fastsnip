@@ -208,6 +208,8 @@ void AppController::shutdown() {
     }
     updater_.shutdown();
     recentsService_.shutdown();
+    hotkeyHook_.setOverlayActive(false);
+    hotkeyHook_.setCaptureSessionActive(false);
     hotkeyHook_.uninstall();
     tray_.destroy();
     burstHud_.destroy();
@@ -396,12 +398,14 @@ void AppController::cancelTap() {
 }
 
 void AppController::openRegionSelector(CaptureSession session) {
+    hotkeyHook_.setOverlayActive(true);
     overlay_.beginSelection(std::move(session), [this](SelectionResult result) {
         onSelectionComplete(std::move(result));
     });
 }
 
 void AppController::onSelectionComplete(SelectionResult result) {
+    hotkeyHook_.setOverlayActive(false);
     if (result.cancelled || result.session.empty() || result.cropRect.isEmpty()) return;
 
     std::vector<FrameBuffer> croppedFrames;
@@ -456,7 +460,8 @@ void AppController::onHotkey(HotkeyAction action) {
             else if (capture_.isTapSessionActive()) finishTapAndSelect();
             break;
         case HotkeyAction::CancelActiveCapture:
-            if (capture_.isBurstActive()) cancelBurst();
+            if (overlay_.isActive()) overlay_.cancel();
+            else if (capture_.isBurstActive()) cancelBurst();
             else if (capture_.isTapSessionActive()) cancelTap();
             break;
     }

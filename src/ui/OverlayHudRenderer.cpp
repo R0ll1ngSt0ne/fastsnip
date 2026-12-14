@@ -14,14 +14,21 @@ OverlayHudRenderer::OverlayHudRenderer(D2DContext& d2d) : d2d_(d2d) {}
 void OverlayHudRenderer::primaryMonitorAnchor(
     const CaptureSession& session,
     int rtW,
+    int rtH,
     float& anchorX,
-    float& anchorW) {
+    float& anchorY,
+    float& anchorW,
+    float& anchorH) noexcept {
     anchorX = 0.0f;
-    anchorW = static_cast<float>(rtW);
+    anchorY = 0.0f;
+    anchorW = static_cast<float>(std::max(1, rtW));
+    anchorH = static_cast<float>(std::max(1, rtH > 0 ? rtH : session.virtualDesktop.height));
     for (const auto& m : session.monitors) {
         if (m.isPrimary) {
             anchorX = static_cast<float>(m.bounds.x - session.virtualDesktop.x);
-            anchorW = static_cast<float>(m.bounds.width);
+            anchorY = static_cast<float>(m.bounds.y - session.virtualDesktop.y);
+            anchorW = static_cast<float>(std::max(1, m.bounds.width));
+            anchorH = static_cast<float>(std::max(1, m.bounds.height));
             break;
         }
     }
@@ -31,26 +38,89 @@ bool OverlayHudRenderer::pointInRect(D2D1_RECT_F r, float x, float y) noexcept {
     return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
 }
 
-OverlayHudLayout OverlayHudRenderer::computeMultiFrameBarLayout(const CaptureSession& session, int rtW) {
-    OverlayHudLayout l{};
-    float anchorX = 0.0f;
-    float anchorW = 0.0f;
-    primaryMonitorAnchor(session, rtW, anchorX, anchorW);
+bool OverlayHudRenderer::rectsIntersect(D2D1_RECT_F a, D2D1_RECT_F b) noexcept {
+    return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
 
-    const bool showHint = (anchorW >= 850.0f);
-    const float desiredW = showHint ? 824.0f : 636.0f;
-    const float barW = std::min(desiredW, std::max(540.0f, anchorW - 24.0f));
+HelpPillPlacement OverlayHudRenderer::computeHelpPillPlacement(
+    const CaptureSession& session,
+    int rtW,
+    int rtH,
+    float cursorX,
+    float cursorY,
+    bool hasSelection,
+    const PixelRect& selection,
+    bool currentlyAtBottom) noexcept {
+    float anchorX = 0.0f, anchorY = 0.0f, anchorW = 0.0f, anchorH = 0.0f;
+    primaryMonitorAnchor(session, rtW, rtH, anchorX, anchorY, anchorW, anchorH);
+
+    const float barW = std::min(580.0f, std::max(260.0f, anchorW - 24.0f));
+    const float barH = 30.0f;
+    const float bx = anchorX + (anchorW - barW) * 0.5f;
+    const float topY = anchorY + 14.0f;
+    const float botY = std::max(topY + barH + 12.0f, anchorY + anchorH - barH - 20.0f);
+
+    const D2D1_RECT_F topRect = D2D1::RectF(bx, topY, bx + barW, topY + barH);
+    const D2D1_RECT_F botRect = D2D1::RectF(bx, botY, bx + barW, botY + barH);
+
+    auto inflate = [](D2D1_RECT_F r, float pad) noexcept {
+        return D2D1::RectF(r.left - pad, r.top - pad, r.right + pad, r.bottom + pad);
+    };
+
+    const bool selValid = hasSelection && !selection.isEmpty();
+    const D2D1_RECT_F selRect = selValid
+        ? D2D1::RectF(
+              static_cast<float>(selection.x),
+              static_cast<float>(selection.y),
+              static_cast<float>(selection.right()),
+              static_cast<float>(selection.bottom()))
+        : D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f);
+
+    auto obstructed = [&](D2D1_RECT_F slot) noexcept {
+        if (pointInRect(inflate(slot, 48.0f), cursorX, cursorY)) return true;
+        if (selValid && rectsIntersect(inflate(slot, 18.0f), selRect)) return true;
+        return false;
+    };
+
+    const bool topBlocked = obstructed(topRect);
+    const bool botBlocked = obstructed(botRect);
+
+    if (!currentlyAtBottom) {
+        if (!topBlocked) return {true, false, topRect};
+        if (!botBlocked) return {true, true, botRect};
+        return {false, true, botRect};
+    }
+    if (!botBlocked) return {true, true, botRect};
+    if (!topBlocked) return {true, false, topRect};
+    return {false, false, topRect};
+}
+
+OverlayHudLayout OverlayHudRenderer::computeMultiFrameBarLayout(
+    const CaptureSession& session,
+    int rtW,
+    int rtH,
+    bool dockBottom) {
+    OverlayHudLayout l{};
+    float anchorX = 0.0f, anchorY = 0.0f, anchorW = 0.0f, anchorH = 0.0f;
+    primaryMonitorAnchor(session, rtW, rtH, anchorX, anchorY, anchorW, anchorH);
+
+    const bool showHint = (anchorW >= 886.0f);
+    const float desiredW = showHint ? 856.0f : 668.0f;
+    const float barW = std::min(desiredW, std::max(572.0f, anchorW - 24.0f));
     const float barH = 44.0f;
     const float bx = anchorX + (anchorW - barW) * 0.5f;
-    const float by = 14.0f;
+    const float topY = anchorY + 14.0f;
+    const float botY = std::max(topY, anchorY + anchorH - barH - 18.0f);
+    const float by = dockBottom ? botY : topY;
     const float btnTop = by + 7.0f;
     const float btnBot = by + barH - 7.0f;
 
     l.barRect = D2D1::RectF(bx, by, bx + barW, by + barH);
-    l.showHint = showHint && (barW >= 800.0f);
+    l.showHint = showHint && (barW >= 832.0f);
+    l.dockedAtBottom = dockBottom;
 
     float x = bx + 12.0f;
-    const float statusW = l.showHint ? 204.0f : std::max(145.0f, barW - 418.0f);
+    const float statusW = l.showHint ? 204.0f : std::max(145.0f, barW - 450.0f);
     l.statusRect = D2D1::RectF(x, by + 4.0f, x + statusW, by + barH - 4.0f);
     x += statusW + 14.0f;
 
@@ -66,7 +136,10 @@ OverlayHudLayout OverlayHudRenderer::computeMultiFrameBarLayout(const CaptureSes
     l.playBtn = D2D1::RectF(x, btnTop, x + 64.0f, btnBot);
     x += 68.0f;
     l.nextBtn = D2D1::RectF(x, btnTop, x + 28.0f, btnBot);
-    x += 40.0f;
+    x += 34.0f;
+
+    l.dockBtn = D2D1::RectF(x, btnTop, x + 28.0f, btnBot);
+    x += 38.0f;
 
     if (l.showHint) {
         l.hintRect = D2D1::RectF(x, by + 4.0f, bx + barW - 10.0f, by + barH - 4.0f);
@@ -82,6 +155,7 @@ OverlayHudAction OverlayHudRenderer::hitTestMultiFrameBar(const OverlayHudLayout
     if (pointInRect(layout.prevBtn, x, y)) return OverlayHudAction::PrevFrame;
     if (pointInRect(layout.playBtn, x, y)) return OverlayHudAction::TogglePlay;
     if (pointInRect(layout.nextBtn, x, y)) return OverlayHudAction::NextFrame;
+    if (pointInRect(layout.dockBtn, x, y)) return OverlayHudAction::ToggleDockEdge;
     return OverlayHudAction::None;
 }
 
@@ -194,14 +268,16 @@ void OverlayHudRenderer::drawMultiFrameBar(
     ID2D1RenderTarget* rt,
     const CaptureSession& session,
     int rtW,
+    int rtH,
     size_t currentFrameIdx,
     BurstPreviewMode previewMode,
     bool playing,
     bool alternateShowEnd,
-    OverlayHudAction hoverAction) const {
+    OverlayHudAction hoverAction,
+    bool dockBottom) const {
     if (!rt) return;
 
-    const OverlayHudLayout l = computeMultiFrameBarLayout(session, rtW);
+    const OverlayHudLayout l = computeMultiFrameBarLayout(session, rtW, rtH, dockBottom);
     const D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(l.barRect, 10.0f, 10.0f);
 
     ComPtr<ID2D1SolidColorBrush> bg, border, sep, fg, muted, btnBg, btnHover;
@@ -362,23 +438,23 @@ void OverlayHudRenderer::drawMultiFrameBar(
         blueFill.Get(),
         border.Get());
     drawButton(l.nextBtn, L">", false, hoverAction == OverlayHudAction::NextFrame, blueFill.Get(), border.Get());
+    drawButton(
+        l.dockBtn,
+        dockBottom ? L"↑" : L"↓",
+        false,
+        hoverAction == OverlayHudAction::ToggleDockEdge,
+        blueFill.Get(),
+        border.Get());
 
     if (l.showHint && hintFmt) {
-        const std::wstring hint = L"O: Mode  •  Drag: Crop All";
+        const std::wstring hint = L"O: Mode  •  Tab: Move Bar";
         rt->DrawTextW(hint.c_str(), static_cast<UINT32>(hint.size()), hintFmt.Get(), l.hintRect, muted.Get());
     }
 }
 
-void OverlayHudRenderer::drawHelpPill(ID2D1RenderTarget* rt, const CaptureSession& session, int rtW) const {
-    if (!rt) return;
-    float anchorX = 0.0f, anchorW = 0.0f;
-    primaryMonitorAnchor(session, rtW, anchorX, anchorW);
-
-    const float barW = 580.0f;
-    const float barH = 30.0f;
-    const float bx = anchorX + (anchorW - barW) * 0.5f;
-    const float by = 14.0f;
-    const D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(D2D1::RectF(bx, by, bx + barW, by + barH), 8.0f, 8.0f);
+void OverlayHudRenderer::drawHelpPill(ID2D1RenderTarget* rt, const HelpPillPlacement& placement) const {
+    if (!rt || !placement.visible) return;
+    const D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(placement.rect, 8.0f, 8.0f);
 
     ComPtr<ID2D1SolidColorBrush> bg, border, fg;
     rt->CreateSolidColorBrush(D2D1::ColorF(0.07f, 0.09f, 0.14f, 0.86f), &bg);

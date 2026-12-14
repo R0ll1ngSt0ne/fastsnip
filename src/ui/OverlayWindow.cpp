@@ -180,6 +180,8 @@ void OverlayWindow::beginSelection(CaptureSession session, std::function<void(Se
     alternateShowEnd_ = false;
     hoverHudAction_ = OverlayHudAction::None;
     hoveringHudBar_ = false;
+    helpPillAtBottom_ = false;
+    multiBarAtBottom_ = false;
     hasSelection_ = false;
     fineTuneMode_ = false;
     dragMode_ = DragMode::None;
@@ -207,8 +209,31 @@ void OverlayWindow::beginSelection(CaptureSession session, std::function<void(Se
     updateHudHover(cursorX_, cursorY_);
 
     ShowWindow(hwnd_, SW_SHOW);
-    SetForegroundWindow(hwnd_);
-    SetFocus(hwnd_);
+    // Reliably acquire Windows foreground + keyboard focus even when triggered from the tray hook
+    // while another application owns foreground, so Esc / O / Space / Enter work on the first keypress!
+    HWND fg = GetForegroundWindow();
+    if (fg && fg != hwnd_) {
+        const DWORD fgThread = GetWindowThreadProcessId(fg, nullptr);
+        const DWORD myThread = GetCurrentThreadId();
+        if (fgThread != 0 && fgThread != myThread) {
+            AttachThreadInput(fgThread, myThread, TRUE);
+            BringWindowToTop(hwnd_);
+            SetForegroundWindow(hwnd_);
+            SetActiveWindow(hwnd_);
+            SetFocus(hwnd_);
+            AttachThreadInput(fgThread, myThread, FALSE);
+        } else {
+            BringWindowToTop(hwnd_);
+            SetForegroundWindow(hwnd_);
+            SetActiveWindow(hwnd_);
+            SetFocus(hwnd_);
+        }
+    } else {
+        BringWindowToTop(hwnd_);
+        SetForegroundWindow(hwnd_);
+        SetActiveWindow(hwnd_);
+        SetFocus(hwnd_);
+    }
     // Immediate synchronous draw for zero-flash instant response!
     render();
 }
@@ -362,7 +387,7 @@ void OverlayWindow::updateHudHover(int mx, int my) {
         hoveringHudBar_ = false;
         return;
     }
-    const OverlayHudLayout layout = OverlayHudRenderer::computeMultiFrameBarLayout(session_, rtW_);
+    const OverlayHudLayout layout = OverlayHudRenderer::computeMultiFrameBarLayout(session_, rtW_, rtH_, multiBarAtBottom_);
     hoveringHudBar_ = OverlayHudRenderer::pointInRect(layout.barRect, static_cast<float>(mx), static_cast<float>(my));
     hoverHudAction_ = hoveringHudBar_
                           ? OverlayHudRenderer::hitTestMultiFrameBar(layout, static_cast<float>(mx), static_cast<float>(my))
@@ -371,7 +396,7 @@ void OverlayWindow::updateHudHover(int mx, int my) {
 
 bool OverlayWindow::handleHudBarClick(int mx, int my) {
     if (session_.frames.size() <= 1) return false;
-    const OverlayHudLayout layout = OverlayHudRenderer::computeMultiFrameBarLayout(session_, rtW_);
+    const OverlayHudLayout layout = OverlayHudRenderer::computeMultiFrameBarLayout(session_, rtW_, rtH_, multiBarAtBottom_);
     if (!OverlayHudRenderer::pointInRect(layout.barRect, static_cast<float>(mx), static_cast<float>(my))) {
         return false;
     }
@@ -384,6 +409,11 @@ bool OverlayWindow::handleHudBarClick(int mx, int my) {
         case OverlayHudAction::TogglePlay: togglePlayback(); break;
         case OverlayHudAction::PrevFrame: stepFrame(-1); break;
         case OverlayHudAction::NextFrame: stepFrame(1); break;
+        case OverlayHudAction::ToggleDockEdge:
+            multiBarAtBottom_ = !multiBarAtBottom_;
+            updateHudHover(mx, my);
+            render();
+            break;
         case OverlayHudAction::None: break;
     }
     return true;
@@ -531,17 +561,50 @@ void OverlayWindow::render() {
             outlineScale_);
     }
     if (isBurst) {
+        // While dragging a selection across the Multi-Frame Bar's edge, auto-dodge it to the opposite edge!
+        if (dragMode_ != DragMode::None) {
+            const auto curBar = OverlayHudRenderer::computeMultiFrameBarLayout(session_, rtW_, rtH_, multiBarAtBottom_).barRect;
+            const auto altBar = OverlayHudRenderer::computeMultiFrameBarLayout(session_, rtW_, rtH_, !multiBarAtBottom_).barRect;
+            auto blocked = [&](D2D1_RECT_F r) {
+                const D2D1_RECT_F zone = D2D1::RectF(r.left - 24.0f, r.top - 24.0f, r.right + 24.0f, r.bottom + 24.0f);
+                if (OverlayHudRenderer::pointInRect(zone, static_cast<float>(cursorX_), static_cast<float>(cursorY_))) return true;
+                if (hasSelection_ && !selection_.isEmpty()) {
+                    const D2D1_RECT_F sr = D2D1::RectF(
+                        static_cast<float>(selection_.x),
+                        static_cast<float>(selection_.y),
+                        static_cast<float>(selection_.right()),
+                        static_cast<float>(selection_.bottom()));
+                    if (OverlayHudRenderer::rectsIntersect(zone, sr)) return true;
+                }
+                return false;
+            };
+            if (blocked(curBar) && !blocked(altBar)) {
+                multiBarAtBottom_ = !multiBarAtBottom_;
+            }
+        }
         hudRenderer_.drawMultiFrameBar(
             rt_.Get(),
             session_,
             rtW_,
+            rtH_,
             currentFrameIdx_,
             previewMode_,
             playing_,
             alternateShowEnd_,
-            hoverHudAction_);
+            hoverHudAction_,
+            multiBarAtBottom_);
     } else {
-        hudRenderer_.drawHelpPill(rt_.Get(), session_, rtW_);
+        const HelpPillPlacement placement = OverlayHudRenderer::computeHelpPillPlacement(
+            session_,
+            rtW_,
+            rtH_,
+            static_cast<float>(cursorX_),
+            static_cast<float>(cursorY_),
+            hasSelection_,
+            selection_,
+            helpPillAtBottom_);
+        helpPillAtBottom_ = placement.atBottom;
+        hudRenderer_.drawHelpPill(rt_.Get(), placement);
     }
 
     if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
@@ -721,6 +784,12 @@ LRESULT OverlayWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             return 0;
         }
+        case WM_SYSKEYDOWN:
+            if (active_ && wParam == VK_ESCAPE) {
+                cancel();
+                return 0;
+            }
+            return DefWindowProcW(hwnd_, msg, wParam, lParam);
         case WM_KEYDOWN: {
             if (!active_) return 0;
             const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
@@ -732,6 +801,13 @@ LRESULT OverlayWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 case VK_RETURN:
                     if (hasSelection_ && !selection_.isEmpty()) {
                         completeSelection(!ctrl);
+                    }
+                    return 0;
+                case VK_TAB:
+                    if (session_.frames.size() > 1) {
+                        multiBarAtBottom_ = !multiBarAtBottom_;
+                        updateHudHover(cursorX_, cursorY_);
+                        render();
                     }
                     return 0;
                 case VK_SPACE:

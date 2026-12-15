@@ -18,6 +18,10 @@ Grab the latest build from [**GitHub Releases**](https://github.com/R0ll1ngSt0ne
 - **Windows Installer (`FastSnip-Setup-*-x64.exe`)** — per-user or all-users Inno Setup installer with Start Menu entry, optional auto-start with Windows, and clean uninstall.
 - **Portable ZIP (`FastSnip-*-win64-portable.zip`)** — standalone statically linked `FastSnip.exe`, run from anywhere.
 
+### Code Signing & Security
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). See [**CODE_SIGNING.md**](CODE_SIGNING.md) for our complete Code Signing Policy, build provenance pipeline, and zero-telemetry privacy disclosure.
+
 ---
 
 ## Key Features

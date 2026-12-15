@@ -145,9 +145,32 @@ void testPrecisionOverlayHudDirect2DRenderSmoke() {
     rt->BeginDraw();
     rt->Clear(D2D1::ColorF(0.1f, 0.1f, 0.1f, 1.0f));
     hud.drawPrecisionCrosshair(rt.Get(), 160.0f, 120.0f);
-    hud.drawMagnifier(rt.Get(), bmp.Get(), fb, 320, 240, 0.0f, 0.0f, nullptr, 0.0f, nullptr, 1, true);
-    hud.drawMagnifier(rt.Get(), bmp.Get(), fb, 320, 240, 160.0f, 120.0f, nullptr, 0.0f, nullptr, 1, true);
+    const PixelRect singlePx{159, 119, 1, 1};
+    hud.drawMagnifier(rt.Get(), bmp.Get(), fb, 320, 240, 0.0f, 0.0f, nullptr, 0.0f, nullptr, 1, true, &singlePx);
+    hud.drawMagnifier(rt.Get(), bmp.Get(), fb, 320, 240, 160.0f, 120.0f, nullptr, 0.0f, nullptr, 1, true, &singlePx);
     CHECK(SUCCEEDED(rt->EndDraw()));
+
+    // Verify 1x1 single-pixel crop produces an exact 1x1 buffer
+    const FrameBuffer onePx = fb.crop(singlePx);
+    CHECK(onePx.isValid() && onePx.width == 1 && onePx.height == 1);
+}
+
+void testLoupeGeometryIsStrictlyPixelCornerBased() {
+    // Interior cursor at pixel corner (100, 200) -> srcRect is [92..108] x [192..208] (zero +0.5px pixel-center shift!)
+    const LoupeGeometry g = OverlayHudRenderer::computeLoupeGeometry(1920, 1080, 1920, 1080, 100.0f, 200.0f, true);
+    CHECK(std::fabs(g.srcRect.left - 92.0f) < 1e-4f);
+    CHECK(std::fabs(g.srcRect.top - 192.0f) < 1e-4f);
+    CHECK(std::fabs(g.srcRect.right - 108.0f) < 1e-4f);
+    CHECK(std::fabs(g.srcRect.bottom - 208.0f) < 1e-4f);
+    CHECK(std::fabs(g.cornerScreenX - (g.loupeRect.left + 64.0f)) < 1e-4f);
+    CHECK(std::fabs(g.cornerScreenY - (g.loupeRect.top + 64.0f)) < 1e-4f);
+
+    // Near top-left screen edge (2, 3) -> corner crosshair still aligns exactly on grid boundary (2, 3)
+    const LoupeGeometry edge = OverlayHudRenderer::computeLoupeGeometry(1920, 1080, 1920, 1080, 2.0f, 3.0f, false);
+    CHECK(std::fabs(edge.srcRect.left - 0.0f) < 1e-4f);
+    CHECK(std::fabs(edge.srcRect.top - 0.0f) < 1e-4f);
+    CHECK(std::fabs(edge.cornerScreenX - (edge.loupeRect.left + 16.0f)) < 1e-4f);
+    CHECK(std::fabs(edge.cornerScreenY - (edge.loupeRect.top + 24.0f)) < 1e-4f);
 }
 
 struct RegisterPrecisionCursorTests {
@@ -156,6 +179,7 @@ struct RegisterPrecisionCursorTests {
         fastsnip_test::registerTest("PrecisionCursor: symmetric 0.2x fractional slowdown and warp-echo suppression", testPrecisionCursorSymmetricFractionalSlowdownAndEchoSuppression);
         fastsnip_test::registerTest("PrecisionCursor: seamless mid-drag Alt engage/disengage with 0px jump", testPrecisionCursorMidDragEngageDisengageAndEdgeClamping);
         fastsnip_test::registerTest("PrecisionCursor: Direct2D precision crosshair and aligned 8x loupe render", testPrecisionOverlayHudDirect2DRenderSmoke);
+        fastsnip_test::registerTest("PrecisionCursor: 8x loupe geometry is strictly pixel-corner based", testLoupeGeometryIsStrictlyPixelCornerBased);
     }
 } gRegisterPrecisionCursorTests;
 

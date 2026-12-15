@@ -2,6 +2,13 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [1.8.1] - 2026-12-15
+
+### Fixed
+- **Restored Pixel-Corner Selection Alignment & `1×1` Single-Pixel Captures**:
+  - Restored `OverlayHudRenderer::drawMagnifier` (`computeLoupeGeometry`) to strict **pixel-corner** centering (`srcRect = [cx-8..cx+8] × [cy-8..cy+8]`, removing the `+0.5 px` pixel-center shift and pixel-overlaying rectangle introduced in `v1.8.0`) and replaced the center square with a crisp grid-line corner crosshair + live cyan selection cut boundary inside the 8× loupe so **zero selected pixels are ever overlaid**.
+  - Aligned the main selection border (`1.0 px` cyan + `1.0 px` outer shadow) strictly outside `[l, r) × [t, b)`, aligned pre-drag guide lines and the `Alt` precision crosshair to exact pixel corners, and lowered the minimum drag/Fine-Tune selection size from `4×4` to **`1×1`** so you can capture a single pixel whenever needed (while 0-drag clicks still cancel cleanly).
+
 ## [1.8.0] - 2026-12-15
 
 ### Added

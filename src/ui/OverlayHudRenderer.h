@@ -40,6 +40,17 @@ struct HelpPillPlacement {
     D2D1_RECT_F rect{};
 };
 
+struct LoupeGeometry {
+    D2D1_RECT_F loupeRect{};
+    D2D1_RECT_F infoRect{};
+    D2D1_RECT_F srcRect{};
+    float scaleX = 8.0f;
+    float scaleY = 8.0f;
+    float cornerScreenX = 0.0f;
+    float cornerScreenY = 0.0f;
+    float totalH = 166.0f;
+};
+
 class OverlayHudRenderer {
 public:
     explicit OverlayHudRenderer(D2DContext& d2d);
@@ -65,6 +76,16 @@ public:
         const PixelRect& selection,
         bool currentlyAtBottom) noexcept;
 
+    // Computes exact pixel-corner-aligned 8x magnifier geometry (zero +0.5px pixel-center shift).
+    static LoupeGeometry computeLoupeGeometry(
+        int fbW,
+        int fbH,
+        int rtW,
+        int rtH,
+        float cx,
+        float cy,
+        bool precisionActive = false) noexcept;
+
     void drawMagnifier(
         ID2D1RenderTarget* rt,
         ID2D1Bitmap* primaryBitmap,
@@ -77,7 +98,8 @@ public:
         float secondaryOpacity = 0.0f,
         ID2D1Bitmap* outlineBitmap = nullptr,
         int outlineScale = 1,
-        bool precisionActive = false) const;
+        bool precisionActive = false,
+        const PixelRect* activeSelection = nullptr) const;
 
     void drawPrecisionCrosshair(ID2D1RenderTarget* rt, float cx, float cy) const;
 

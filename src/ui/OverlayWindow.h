@@ -4,6 +4,7 @@
 #include "render/D2DContext.h"
 #include "ui/BurstPreviewComposer.h"
 #include "ui/OverlayHudRenderer.h"
+#include "ui/PrecisionCursorController.h"
 
 #include <d2d1.h>
 #include <wrl/client.h>
@@ -58,6 +59,8 @@ private:
     void updateTimers();
     bool handleHudBarClick(int mx, int my);
     void updateHudHover(int mx, int my);
+    bool syncPrecisionMode(bool altDown);
+    void updateCursorIcon();
 
     HINSTANCE hInstance_;
     D2DContext& d2d_;
@@ -94,6 +97,7 @@ private:
 
     int cursorX_ = 0;
     int cursorY_ = 0;
+    PrecisionCursorController precision_;
 };
 
 } // namespace fastsnip

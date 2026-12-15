@@ -2,6 +2,14 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [1.8.0] - 2026-12-15
+
+### Added
+- **Precision Slow-Mouse Selection (`Alt` Hold, `PrecisionCursorController`)**:
+  - Hold **`Alt`** anywhere in the capture overlay (before clicking to aim the starting corner, while dragging a selection, or while resizing Fine-Tune handles) to smoothly slow mouse motion down to **`0.2×` (`5:1` precision)** via symmetric sub-pixel fractional accumulation — without ever modifying global Windows pointer speed settings.
+  - Displays a jitter-free Direct2D amber precision crosshair (with open center pixel) and an **`ALT • PRECISION 0.2×`** footer badge + amber border on the 8× magnifier loupe, syncing the OS cursor seamlessly with `0 px` jump on `Alt` press/release.
+  - Also upgraded the 8× magnifier loupe pixel grid and center target rectangle to exact `0.00 px` pixel-center alignment (even right up against monitor edges).
+
 ## [1.7.1] - 2026-12-14
 
 ### Fixed

@@ -204,8 +204,12 @@ void OverlayWindow::beginSelection(CaptureSession session, std::function<void(Se
 
     POINT pt{};
     GetCursorPos(&pt);
-    cursorX_ = pt.x - vr.x;
-    cursorY_ = pt.y - vr.y;
+    cursorX_ = std::clamp(static_cast<int>(pt.x) - vr.x, 0, std::max(0, vr.width - 1));
+    cursorY_ = std::clamp(static_cast<int>(pt.y) - vr.y, 0, std::max(0, vr.height - 1));
+    precision_.reset(cursorX_, cursorY_);
+    if ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0) {
+        precision_.setActive(true, cursorX_, cursorY_);
+    }
     updateHudHover(cursorX_, cursorY_);
 
     ShowWindow(hwnd_, SW_SHOW);
@@ -244,6 +248,7 @@ void OverlayWindow::cancel() {
     playing_ = false;
     hoverHudAction_ = OverlayHudAction::None;
     hoveringHudBar_ = false;
+    precision_.reset(cursorX_, cursorY_);
     updateTimers();
     ReleaseCapture();
     ShowWindow(hwnd_, SW_HIDE);
@@ -267,6 +272,7 @@ void OverlayWindow::completeSelection(bool openEditor) {
     playing_ = false;
     hoverHudAction_ = OverlayHudAction::None;
     hoveringHudBar_ = false;
+    precision_.reset(cursorX_, cursorY_);
     updateTimers();
     ReleaseCapture();
 
@@ -419,6 +425,44 @@ bool OverlayWindow::handleHudBarClick(int mx, int my) {
     return true;
 }
 
+bool OverlayWindow::syncPrecisionMode(bool altDown) {
+    if (!active_) altDown = false;
+    if (!precision_.setActive(altDown, cursorX_, cursorY_)) return false;
+    if (!altDown && active_ && !session_.empty()) {
+        SetCursorPos(session_.virtualDesktop.x + cursorX_, session_.virtualDesktop.y + cursorY_);
+    }
+    updateCursorIcon();
+    return true;
+}
+
+void OverlayWindow::updateCursorIcon() {
+    if (!active_) return;
+    if (precision_.isActive() && !hoveringHudBar_) {
+        SetCursor(nullptr); // Jitter-free Direct2D precision crosshair replaces hardware cursor
+        return;
+    }
+    LPCWSTR cursorId = IDC_CROSS;
+    if (hoverHudAction_ != OverlayHudAction::None) {
+        cursorId = IDC_HAND;
+    } else if (hoveringHudBar_) {
+        cursorId = IDC_ARROW;
+    } else if (fineTuneMode_ && dragMode_ == DragMode::None) {
+        switch (hitTestHandle(cursorX_, cursorY_)) {
+            case DragMode::ResizeTL:
+            case DragMode::ResizeBR: cursorId = IDC_SIZENWSE; break;
+            case DragMode::ResizeTR:
+            case DragMode::ResizeBL: cursorId = IDC_SIZENESW; break;
+            case DragMode::ResizeL:
+            case DragMode::ResizeR: cursorId = IDC_SIZEWE; break;
+            case DragMode::ResizeT:
+            case DragMode::ResizeB: cursorId = IDC_SIZENS; break;
+            case DragMode::Moving: cursorId = IDC_SIZEALL; break;
+            default: cursorId = IDC_CROSS; break;
+        }
+    }
+    SetCursor(LoadCursorW(nullptr, cursorId));
+}
+
 OverlayWindow::DragMode OverlayWindow::hitTestHandle(int mx, int my) const noexcept {
     if (!hasSelection_ || selection_.isEmpty()) return DragMode::None;
     constexpr int kTol = 9;
@@ -546,6 +590,10 @@ void OverlayWindow::render() {
         }
     }
 
+    if (precision_.isActive() && !hoveringHudBar_) {
+        hudRenderer_.drawPrecisionCrosshair(rt_.Get(), static_cast<float>(cursorX_), static_cast<float>(cursorY_));
+    }
+
     if (dragMode_ != DragMode::Moving && !hoveringHudBar_ && loupeFrameIdx < session_.frames.size()) {
         hudRenderer_.drawMagnifier(
             rt_.Get(),
@@ -558,7 +606,8 @@ void OverlayWindow::render() {
             loupeSecondary,
             loupeSecondaryOpacity,
             loupeOutline,
-            outlineScale_);
+            outlineScale_,
+            precision_.isActive());
     }
     if (isBurst) {
         // While dragging a selection across the Multi-Frame Bar's edge, auto-dodge it to the opposite edge!
@@ -630,28 +679,20 @@ LRESULT OverlayWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_ERASEBKGND:
             return 1;
+        case WM_ACTIVATE:
+            if (LOWORD(wParam) == WA_INACTIVE && syncPrecisionMode(false)) {
+                render();
+            }
+            return 0;
+        case WM_SYSCOMMAND:
+            if (active_ && (wParam & 0xFFF0) == SC_KEYMENU) {
+                return 0;
+            }
+            return DefWindowProcW(hwnd_, msg, wParam, lParam);
         case WM_SETCURSOR:
             if (LOWORD(lParam) == HTCLIENT && active_) {
-                LPCWSTR cursorId = IDC_CROSS;
-                if (hoverHudAction_ != OverlayHudAction::None) {
-                    cursorId = IDC_HAND;
-                } else if (hoveringHudBar_) {
-                    cursorId = IDC_ARROW;
-                } else if (fineTuneMode_ && dragMode_ == DragMode::None) {
-                    switch (hitTestHandle(cursorX_, cursorY_)) {
-                        case DragMode::ResizeTL:
-                        case DragMode::ResizeBR: cursorId = IDC_SIZENWSE; break;
-                        case DragMode::ResizeTR:
-                        case DragMode::ResizeBL: cursorId = IDC_SIZENESW; break;
-                        case DragMode::ResizeL:
-                        case DragMode::ResizeR: cursorId = IDC_SIZEWE; break;
-                        case DragMode::ResizeT:
-                        case DragMode::ResizeB: cursorId = IDC_SIZENS; break;
-                        case DragMode::Moving: cursorId = IDC_SIZEALL; break;
-                        default: cursorId = IDC_CROSS; break;
-                    }
-                }
-                SetCursor(LoadCursorW(nullptr, cursorId));
+                syncPrecisionMode((GetAsyncKeyState(VK_MENU) & 0x8000) != 0);
+                updateCursorIcon();
                 return TRUE;
             }
             return DefWindowProcW(hwnd_, msg, wParam, lParam);
@@ -685,8 +726,9 @@ LRESULT OverlayWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         case WM_LBUTTONDBLCLK:
             if (active_) {
-                const int mx = GET_X_LPARAM(lParam);
-                const int my = GET_Y_LPARAM(lParam);
+                syncPrecisionMode((GetAsyncKeyState(VK_MENU) & 0x8000) != 0);
+                const int mx = precision_.isActive() ? precision_.cursorX() : GET_X_LPARAM(lParam);
+                const int my = precision_.isActive() ? precision_.cursorY() : GET_Y_LPARAM(lParam);
                 if (handleHudBarClick(mx, my)) return 0;
                 if (!fineTuneMode_) {
                     selectMonitorAt(mx, my);
@@ -697,8 +739,9 @@ LRESULT OverlayWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         case WM_LBUTTONDOWN: {
             if (!active_) return 0;
-            const int mx = GET_X_LPARAM(lParam);
-            const int my = GET_Y_LPARAM(lParam);
+            syncPrecisionMode((GetAsyncKeyState(VK_MENU) & 0x8000) != 0);
+            const int mx = precision_.isActive() ? precision_.cursorX() : GET_X_LPARAM(lParam);
+            const int my = precision_.isActive() ? precision_.cursorY() : GET_Y_LPARAM(lParam);
             cursorX_ = mx;
             cursorY_ = my;
             if (handleHudBarClick(mx, my)) return 0;
@@ -728,17 +771,30 @@ LRESULT OverlayWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         case WM_MOUSEMOVE: {
             if (!active_) return 0;
-            const int mx = GET_X_LPARAM(lParam);
-            const int my = GET_Y_LPARAM(lParam);
+            const int maxW = std::max(1, session_.virtualDesktop.width);
+            const int maxH = std::max(1, session_.virtualDesktop.height);
+            const bool precisionChanged = syncPrecisionMode((GetAsyncKeyState(VK_MENU) & 0x8000) != 0);
+
+            const PrecisionMoveResult mv = precision_.onOsMouseMove(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam), maxW, maxH);
+            if (mv.shouldWarpOsCursor) {
+                SetCursorPos(session_.virtualDesktop.x + mv.cursorX, session_.virtualDesktop.y + mv.cursorY);
+            }
+            if (!mv.moved && !precisionChanged) {
+                return 0;
+            }
+
+            const int mx = mv.cursorX;
+            const int my = mv.cursorY;
             cursorX_ = mx;
             cursorY_ = my;
             updateHudHover(mx, my);
+            if (precision_.isActive()) {
+                updateCursorIcon();
+            }
 
             if (dragMode_ != DragMode::None) {
                 const int dx = mx - dragStartX_;
                 const int dy = my - dragStartY_;
-                const int maxW = session_.virtualDesktop.width;
-                const int maxH = session_.virtualDesktop.height;
 
                 if (dragMode_ == DragMode::Creating) {
                     selection_ = PixelRect::fromPoints(dragStartX_, dragStartY_, mx, my).clampedTo(maxW, maxH);
@@ -789,9 +845,29 @@ LRESULT OverlayWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 cancel();
                 return 0;
             }
+            if (active_ && wParam == VK_MENU) {
+                if (syncPrecisionMode(true)) render();
+                return 0;
+            }
             return DefWindowProcW(hwnd_, msg, wParam, lParam);
+        case WM_SYSKEYUP:
+            if (active_ && wParam == VK_MENU) {
+                if (syncPrecisionMode(false)) render();
+                return 0;
+            }
+            return DefWindowProcW(hwnd_, msg, wParam, lParam);
+        case WM_KEYUP:
+            if (active_ && wParam == VK_MENU) {
+                if (syncPrecisionMode(false)) render();
+                return 0;
+            }
+            return 0;
         case WM_KEYDOWN: {
             if (!active_) return 0;
+            if (wParam == VK_MENU) {
+                if (syncPrecisionMode(true)) render();
+                return 0;
+            }
             const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
             const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
             switch (wParam) {

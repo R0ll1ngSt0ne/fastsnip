@@ -1,6 +1,7 @@
 #include "ui/OverlayHudRenderer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iomanip>
 #include <sstream>
 #include <wrl/client.h>
@@ -54,7 +55,7 @@ HelpPillPlacement OverlayHudRenderer::computeHelpPillPlacement(
     float anchorX = 0.0f, anchorY = 0.0f, anchorW = 0.0f, anchorH = 0.0f;
     primaryMonitorAnchor(session, rtW, rtH, anchorX, anchorY, anchorW, anchorH);
 
-    const float barW = std::min(580.0f, std::max(260.0f, anchorW - 24.0f));
+    const float barW = std::min(650.0f, std::max(260.0f, anchorW - 24.0f));
     const float barH = 30.0f;
     const float bx = anchorX + (anchorW - barW) * 0.5f;
     const float topY = anchorY + 14.0f;
@@ -170,37 +171,49 @@ void OverlayHudRenderer::drawMagnifier(
     ID2D1Bitmap* secondaryBitmap,
     float secondaryOpacity,
     ID2D1Bitmap* outlineBitmap,
-    int outlineScale) const {
+    int outlineScale,
+    bool precisionActive) const {
     if (!rt || !primaryBitmap || !fb.isValid()) return;
 
     constexpr float kLoupeSize = 128.0f;
     constexpr float kInfoH = 38.0f;
+    constexpr float kPrecisionH = 18.0f;
     constexpr int kZoom = 8;
     constexpr float kHalfSrc = (kLoupeSize / static_cast<float>(kZoom)) * 0.5f;
+    const float totalH = kLoupeSize + kInfoH + (precisionActive ? kPrecisionH : 0.0f);
 
     float lx = cx + 22.0f;
     float ly = cy + 22.0f;
     if (lx + kLoupeSize + 8.0f > static_cast<float>(rtW)) lx = cx - kLoupeSize - 22.0f;
-    if (ly + kLoupeSize + kInfoH + 8.0f > static_cast<float>(rtH)) ly = cy - kLoupeSize - kInfoH - 22.0f;
+    if (ly + totalH + 8.0f > static_cast<float>(rtH)) ly = cy - totalH - 22.0f;
     lx = std::clamp(lx, 6.0f, static_cast<float>(rtW) - kLoupeSize - 6.0f);
-    ly = std::clamp(ly, 6.0f, static_cast<float>(rtH) - kLoupeSize - kInfoH - 6.0f);
+    ly = std::clamp(ly, 6.0f, static_cast<float>(rtH) - totalH - 6.0f);
 
     const D2D1_RECT_F loupeRect = D2D1::RectF(lx, ly, lx + kLoupeSize, ly + kLoupeSize);
     const D2D1_RECT_F infoRect = D2D1::RectF(lx, ly + kLoupeSize, lx + kLoupeSize, ly + kLoupeSize + kInfoH);
 
-    ComPtr<ID2D1SolidColorBrush> bgBrush, borderBrush, whiteBrush, gridBrush, accentBrush;
+    ComPtr<ID2D1SolidColorBrush> bgBrush, borderBrush, whiteBrush, gridBrush, accentBrush, precBgBrush, precFgBrush;
     rt->CreateSolidColorBrush(D2D1::ColorF(0.06f, 0.08f, 0.12f, 0.94f), &bgBrush);
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.22f, 0.78f, 1.0f, 0.95f), &borderBrush);
+    rt->CreateSolidColorBrush(
+        precisionActive ? D2D1::ColorF(0.98f, 0.75f, 0.14f, 0.98f) : D2D1::ColorF(0.22f, 0.78f, 1.0f, 0.95f),
+        &borderBrush);
     rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.97f, 1.0f, 1.0f), &whiteBrush);
     rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f), &gridBrush);
-    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 0.30f, 0.30f, 0.95f), &accentBrush);
+    rt->CreateSolidColorBrush(
+        precisionActive ? D2D1::ColorF(0.98f, 0.75f, 0.14f, 0.98f) : D2D1::ColorF(1.0f, 0.30f, 0.30f, 0.95f),
+        &accentBrush);
+
+    const int px = std::clamp(static_cast<int>(cx), 0, fb.width - 1);
+    const int py = std::clamp(static_cast<int>(cy), 0, fb.height - 1);
+    const float fbW = static_cast<float>(fb.width);
+    const float fbH = static_cast<float>(fb.height);
+    const float srcW = std::min(fbW, kHalfSrc * 2.0f);
+    const float srcH = std::min(fbH, kHalfSrc * 2.0f);
+    const float srcLeft = std::clamp((static_cast<float>(px) + 0.5f) - kHalfSrc, 0.0f, std::max(0.0f, fbW - srcW));
+    const float srcTop = std::clamp((static_cast<float>(py) + 0.5f) - kHalfSrc, 0.0f, std::max(0.0f, fbH - srcH));
+    const D2D1_RECT_F srcRect = D2D1::RectF(srcLeft, srcTop, srcLeft + srcW, srcTop + srcH);
 
     rt->FillRectangle(loupeRect, bgBrush.Get());
-    const D2D1_RECT_F srcRect = D2D1::RectF(
-        std::clamp(cx - kHalfSrc, 0.0f, std::max(0.0f, static_cast<float>(fb.width) - kHalfSrc * 2.0f)),
-        std::clamp(cy - kHalfSrc, 0.0f, std::max(0.0f, static_cast<float>(fb.height) - kHalfSrc * 2.0f)),
-        std::clamp(cx + kHalfSrc, std::min(static_cast<float>(fb.width), kHalfSrc * 2.0f), static_cast<float>(fb.width)),
-        std::clamp(cy + kHalfSrc, std::min(static_cast<float>(fb.height), kHalfSrc * 2.0f), static_cast<float>(fb.height)));
     rt->DrawBitmap(primaryBitmap, loupeRect, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, srcRect);
     if (secondaryBitmap && secondaryOpacity > 0.0f) {
         rt->DrawBitmap(secondaryBitmap, loupeRect, secondaryOpacity, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, srcRect);
@@ -218,21 +231,29 @@ void OverlayHudRenderer::drawMagnifier(
         }
     }
 
-    for (float step = static_cast<float>(kZoom); step < kLoupeSize; step += static_cast<float>(kZoom)) {
-        rt->DrawLine(D2D1::Point2F(lx + step, ly), D2D1::Point2F(lx + step, ly + kLoupeSize), gridBrush.Get(), 0.75f);
-        rt->DrawLine(D2D1::Point2F(lx, ly + step), D2D1::Point2F(lx + kLoupeSize, ly + step), gridBrush.Get(), 0.75f);
+    const float scaleX = (srcW > 0.0f) ? (kLoupeSize / srcW) : static_cast<float>(kZoom);
+    const float scaleY = (srcH > 0.0f) ? (kLoupeSize / srcH) : static_cast<float>(kZoom);
+    const float firstGx = (std::ceil(srcLeft) - srcLeft) * scaleX;
+    for (float step = firstGx; step < kLoupeSize; step += scaleX) {
+        if (step > 0.5f) {
+            rt->DrawLine(D2D1::Point2F(lx + step, ly), D2D1::Point2F(lx + step, ly + kLoupeSize), gridBrush.Get(), 0.75f);
+        }
+    }
+    const float firstGy = (std::ceil(srcTop) - srcTop) * scaleY;
+    for (float step = firstGy; step < kLoupeSize; step += scaleY) {
+        if (step > 0.5f) {
+            rt->DrawLine(D2D1::Point2F(lx, ly + step), D2D1::Point2F(lx + kLoupeSize, ly + step), gridBrush.Get(), 0.75f);
+        }
     }
 
-    const float midX = lx + kLoupeSize * 0.5f;
-    const float midY = ly + kLoupeSize * 0.5f;
+    const float pxLeft = lx + (static_cast<float>(px) - srcLeft) * scaleX;
+    const float pxTop = ly + (static_cast<float>(py) - srcTop) * scaleY;
     rt->DrawRectangle(
-        D2D1::RectF(midX - kZoom * 0.5f, midY - kZoom * 0.5f, midX + kZoom * 0.5f, midY + kZoom * 0.5f),
+        D2D1::RectF(pxLeft, pxTop, pxLeft + scaleX, pxTop + scaleY),
         accentBrush.Get(),
         1.5f);
 
     rt->FillRectangle(infoRect, bgBrush.Get());
-    const int px = std::clamp(static_cast<int>(cx), 0, fb.width - 1);
-    const int py = std::clamp(static_cast<int>(cy), 0, fb.height - 1);
     const uint32_t argb = fb.sampleArgb(px, py);
     const uint8_t r = static_cast<uint8_t>((argb >> 16) & 0xFF);
     const uint8_t g = static_cast<uint8_t>((argb >> 8) & 0xFF);
@@ -261,7 +282,44 @@ void OverlayHudRenderer::drawMagnifier(
             whiteBrush.Get());
     }
 
-    rt->DrawRectangle(D2D1::RectF(lx, ly, lx + kLoupeSize, ly + kLoupeSize + kInfoH), borderBrush.Get(), 1.5f);
+    if (precisionActive) {
+        const D2D1_RECT_F precRect = D2D1::RectF(lx, ly + kLoupeSize + kInfoH, lx + kLoupeSize, ly + totalH);
+        rt->CreateSolidColorBrush(D2D1::ColorF(0.27f, 0.14f, 0.02f, 0.96f), &precBgBrush);
+        rt->CreateSolidColorBrush(D2D1::ColorF(0.99f, 0.84f, 0.32f, 1.0f), &precFgBrush);
+        rt->FillRectangle(precRect, precBgBrush.Get());
+        if (auto pFmt = d2d_.createTextFormat(10.0f, true)) {
+            pFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            pFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            const std::wstring pTxt = L"ALT  •  PRECISION 0.2×";
+            rt->DrawTextW(pTxt.c_str(), static_cast<UINT32>(pTxt.size()), pFmt.Get(), precRect, precFgBrush.Get());
+        }
+    }
+
+    rt->DrawRectangle(
+        D2D1::RectF(lx, ly, lx + kLoupeSize, ly + totalH),
+        borderBrush.Get(),
+        precisionActive ? 2.0f : 1.5f);
+}
+
+void OverlayHudRenderer::drawPrecisionCrosshair(ID2D1RenderTarget* rt, float cx, float cy) const {
+    if (!rt) return;
+    const float x = std::floor(cx) + 0.5f;
+    const float y = std::floor(cy) + 0.5f;
+    constexpr float kGap = 4.0f;
+    constexpr float kArm = 14.0f;
+
+    ComPtr<ID2D1SolidColorBrush> shadowBrush, amberBrush;
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.85f), &shadowBrush);
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.98f, 0.78f, 0.18f, 1.0f), &amberBrush);
+
+    auto drawArms = [&](ID2D1SolidColorBrush* brush, float width) {
+        rt->DrawLine(D2D1::Point2F(x - kArm, y), D2D1::Point2F(x - kGap, y), brush, width);
+        rt->DrawLine(D2D1::Point2F(x + kGap, y), D2D1::Point2F(x + kArm, y), brush, width);
+        rt->DrawLine(D2D1::Point2F(x, y - kArm), D2D1::Point2F(x, y - kGap), brush, width);
+        rt->DrawLine(D2D1::Point2F(x, y + kGap), D2D1::Point2F(x, y + kArm), brush, width);
+    };
+    drawArms(shadowBrush.Get(), 3.0f);
+    drawArms(amberBrush.Get(), 1.25f);
 }
 
 void OverlayHudRenderer::drawMultiFrameBar(
@@ -464,7 +522,7 @@ void OverlayHudRenderer::drawHelpPill(ID2D1RenderTarget* rt, const HelpPillPlace
     rt->DrawRoundedRectangle(pill, border.Get(), 1.0f);
 
     const std::wstring txt =
-        L"Drag to Snip & Edit  •  Ctrl+Release: Copy Only  •  Shift+Release: Fine-Tune  •  Dbl-Click: Monitor  •  Esc: Cancel";
+        L"Drag to Snip  •  Alt: Slow Precision  •  Shift+Release: Fine-Tune  •  Ctrl+Release: Copy Only  •  Esc: Cancel";
     auto fmt = d2d_.createTextFormat(11.5f, false);
     if (fmt) {
         fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);

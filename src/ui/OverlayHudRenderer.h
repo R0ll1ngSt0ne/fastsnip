@@ -76,7 +76,10 @@ public:
         ID2D1Bitmap* secondaryBitmap = nullptr,
         float secondaryOpacity = 0.0f,
         ID2D1Bitmap* outlineBitmap = nullptr,
-        int outlineScale = 1) const;
+        int outlineScale = 1,
+        bool precisionActive = false) const;
+
+    void drawPrecisionCrosshair(ID2D1RenderTarget* rt, float cx, float cy) const;
 
     void drawMultiFrameBar(
         ID2D1RenderTarget* rt,

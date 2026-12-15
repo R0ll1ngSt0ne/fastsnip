@@ -23,7 +23,7 @@ Grab the latest build from [**GitHub Releases**](https://github.com/R0ll1ngSt0ne
 ## Key Features
 
 - **Instant `PrintScreen` Takeover** — intercepts `PrintScreen` via a non-blocking `WH_KEYBOARD_LL` hook before Windows Snipping Tool wakes up.
-- **Multi-Monitor & Per-Monitor DPI V2 Aware** — freezes arbitrary multi-monitor virtual desktops with a live **8× pixel magnifier loupe**, exact `(X, Y)` cursor readout, and `#RRGGBB` color sampler.
+- **Multi-Monitor & Per-Monitor DPI V2 Aware** — freezes arbitrary multi-monitor virtual desktops with a pixel-aligned **8× magnifier loupe**, exact `(X, Y)` cursor readout, `#RRGGBB` color sampler, and **`Alt` Precision Slow-Mouse (`0.2×` / 5:1)** for effortless single-pixel selection.
 - **Capture-First Multi-Frame Burst & Multi-Tap**:
   - **`Shift + PrintScreen`** records a rapid burst via hardware **DXGI Desktop Duplication** (`10 / 15 / 30 / 60 FPS`) with a capture-excluded HUD (`WDA_EXCLUDEFROMCAPTURE` — invisible in screenshots).
   - **`Ctrl + PrintScreen`** snaps manual step-by-step keyframes until you press `Enter`.
@@ -52,6 +52,7 @@ Grab the latest build from [**GitHub Releases**](https://github.com/R0ll1ngSt0ne
 | **`Shift + PrintScreen`** | Start / stop Timed Rapid Burst (`30 FPS` default) → crop all frames in selector |
 | **`Ctrl + PrintScreen`** | Multi-Tap capture (press per keyframe, **`Enter`** to crop all frames) |
 | **`Esc`** *(during Snip/Burst/Tap)* | Cancel active region capture or multi-frame recording |
+| **`Alt`** *(hold during Snip)* | Slow mouse to **`0.2×` (`5:1`)** precision mode for exact single-pixel alignment |
 
 ---
 

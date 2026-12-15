@@ -126,7 +126,7 @@ void testPrecisionOverlayHudDirect2DRenderSmoke() {
     OverlayHudRenderer hud(d2d);
 
     Microsoft::WRL::ComPtr<IWICBitmap> wicBmp;
-    CHECK(SUCCEEDED(d2d.wicFactory()->CreateBitmap(320, 240, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &wicBmp)));
+    CHECK(SUCCEEDED(d2d.wicFactory()->CreateBitmap(640, 480, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &wicBmp)));
     D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
         D2D1_RENDER_TARGET_TYPE_SOFTWARE,
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
@@ -135,19 +135,19 @@ void testPrecisionOverlayHudDirect2DRenderSmoke() {
     CHECK(SUCCEEDED(d2d.d2dFactory()->CreateWicBitmapRenderTarget(wicBmp.Get(), props, &rt)));
 
     FrameBuffer fb;
-    fb.allocate(320, 240);
+    fb.allocate(640, 480);
     fb.clear(40, 80, 120, 255);
     Microsoft::WRL::ComPtr<ID2D1Bitmap> bmp;
     const D2D1_BITMAP_PROPERTIES bmpProps = D2D1::BitmapProperties(
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
-    CHECK(SUCCEEDED(rt->CreateBitmap(D2D1::SizeU(320, 240), fb.pixels.data(), static_cast<UINT32>(fb.stride), bmpProps, &bmp)));
+    CHECK(SUCCEEDED(rt->CreateBitmap(D2D1::SizeU(640, 480), fb.pixels.data(), static_cast<UINT32>(fb.stride), bmpProps, &bmp)));
 
     rt->BeginDraw();
     rt->Clear(D2D1::ColorF(0.1f, 0.1f, 0.1f, 1.0f));
     hud.drawPrecisionCrosshair(rt.Get(), 160.0f, 120.0f);
     const PixelRect singlePx{159, 119, 1, 1};
-    hud.drawMagnifier(rt.Get(), bmp.Get(), fb, 320, 240, 0.0f, 0.0f, nullptr, 0.0f, nullptr, 1, true, &singlePx);
-    hud.drawMagnifier(rt.Get(), bmp.Get(), fb, 320, 240, 160.0f, 120.0f, nullptr, 0.0f, nullptr, 1, true, &singlePx);
+    hud.drawMagnifier(rt.Get(), bmp.Get(), fb, 640, 480, 0.0f, 0.0f, nullptr, 0.0f, nullptr, 1, false, &singlePx);
+    hud.drawMagnifier(rt.Get(), bmp.Get(), fb, 640, 480, 160.0f, 120.0f, nullptr, 0.0f, nullptr, 1, true, &singlePx);
     CHECK(SUCCEEDED(rt->EndDraw()));
 
     // Verify 1x1 single-pixel crop produces an exact 1x1 buffer
@@ -156,21 +156,37 @@ void testPrecisionOverlayHudDirect2DRenderSmoke() {
 }
 
 void testLoupeGeometryIsStrictlyPixelCornerBased() {
-    // Interior cursor at pixel corner (100, 200) -> srcRect is [92..108] x [192..208] (zero +0.5px pixel-center shift!)
-    const LoupeGeometry g = OverlayHudRenderer::computeLoupeGeometry(1920, 1080, 1920, 1080, 100.0f, 200.0f, true);
-    CHECK(std::fabs(g.srcRect.left - 92.0f) < 1e-4f);
-    CHECK(std::fabs(g.srcRect.top - 192.0f) < 1e-4f);
-    CHECK(std::fabs(g.srcRect.right - 108.0f) < 1e-4f);
-    CHECK(std::fabs(g.srcRect.bottom - 208.0f) < 1e-4f);
-    CHECK(std::fabs(g.cornerScreenX - (g.loupeRect.left + 64.0f)) < 1e-4f);
-    CHECK(std::fabs(g.cornerScreenY - (g.loupeRect.top + 64.0f)) < 1e-4f);
+    // 1. Normal mode: 128x128 loupe @ 8x zoom, strictly centered on pixel corner (100, 200)
+    const LoupeGeometry norm = OverlayHudRenderer::computeLoupeGeometry(1920, 1080, 1920, 1080, 100.0f, 200.0f, false);
+    CHECK(std::fabs((norm.loupeRect.right - norm.loupeRect.left) - 128.0f) < 1e-4f);
+    CHECK(std::fabs(norm.scaleX - 8.0f) < 1e-4f);
+    CHECK(std::fabs(norm.scaleY - 8.0f) < 1e-4f);
+    CHECK(std::fabs(norm.srcRect.left - 92.0f) < 1e-4f);
+    CHECK(std::fabs(norm.srcRect.top - 192.0f) < 1e-4f);
+    CHECK(std::fabs(norm.cornerScreenX - (norm.loupeRect.left + 64.0f)) < 1e-4f);
+    CHECK(std::fabs(norm.cornerScreenY - (norm.loupeRect.top + 64.0f)) < 1e-4f);
 
-    // Near top-left screen edge (2, 3) -> corner crosshair still aligns exactly on grid boundary (2, 3)
-    const LoupeGeometry edge = OverlayHudRenderer::computeLoupeGeometry(1920, 1080, 1920, 1080, 2.0f, 3.0f, false);
-    CHECK(std::fabs(edge.srcRect.left - 0.0f) < 1e-4f);
-    CHECK(std::fabs(edge.srcRect.top - 0.0f) < 1e-4f);
-    CHECK(std::fabs(edge.cornerScreenX - (edge.loupeRect.left + 16.0f)) < 1e-4f);
-    CHECK(std::fabs(edge.cornerScreenY - (edge.loupeRect.top + 24.0f)) < 1e-4f);
+    // 2. Precision mode (Alt): expands to 256x256 loupe @ 16x zoom while keeping exact same 16x16 pixel corner FOV
+    const LoupeGeometry prec = OverlayHudRenderer::computeLoupeGeometry(1920, 1080, 1920, 1080, 100.0f, 200.0f, true);
+    CHECK(std::fabs((prec.loupeRect.right - prec.loupeRect.left) - 256.0f) < 1e-4f);
+    CHECK(std::fabs((prec.loupeRect.bottom - prec.loupeRect.top) - 256.0f) < 1e-4f);
+    CHECK(std::fabs(prec.scaleX - 16.0f) < 1e-4f);
+    CHECK(std::fabs(prec.scaleY - 16.0f) < 1e-4f);
+    CHECK(std::fabs(prec.srcRect.left - 92.0f) < 1e-4f);
+    CHECK(std::fabs(prec.srcRect.top - 192.0f) < 1e-4f);
+    CHECK(std::fabs(prec.cornerScreenX - (prec.loupeRect.left + 128.0f)) < 1e-4f);
+    CHECK(std::fabs(prec.cornerScreenY - (prec.loupeRect.top + 128.0f)) < 1e-4f);
+
+    // 3. Near top-left screen edge (2, 3) -> corner crosshair aligns strictly on grid boundary in both 8x and 16x
+    const LoupeGeometry edgeNorm = OverlayHudRenderer::computeLoupeGeometry(1920, 1080, 1920, 1080, 2.0f, 3.0f, false);
+    CHECK(std::fabs(edgeNorm.srcRect.left - 0.0f) < 1e-4f);
+    CHECK(std::fabs(edgeNorm.srcRect.top - 0.0f) < 1e-4f);
+    CHECK(std::fabs(edgeNorm.cornerScreenX - (edgeNorm.loupeRect.left + 16.0f)) < 1e-4f);
+    CHECK(std::fabs(edgeNorm.cornerScreenY - (edgeNorm.loupeRect.top + 24.0f)) < 1e-4f);
+
+    const LoupeGeometry edgePrec = OverlayHudRenderer::computeLoupeGeometry(1920, 1080, 1920, 1080, 2.0f, 3.0f, true);
+    CHECK(std::fabs(edgePrec.cornerScreenX - (edgePrec.loupeRect.left + 32.0f)) < 1e-4f);
+    CHECK(std::fabs(edgePrec.cornerScreenY - (edgePrec.loupeRect.top + 48.0f)) < 1e-4f);
 }
 
 struct RegisterPrecisionCursorTests {

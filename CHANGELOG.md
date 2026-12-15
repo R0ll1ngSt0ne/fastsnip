@@ -2,6 +2,12 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [1.9.0] - 2026-12-15
+
+### Added
+- **Expanded `16×` Magnifier Loupe in `Alt` Precision Mode (`256×256`)**:
+  - Holding **`Alt`** during region selection now dynamically expands the pixel-corner magnifier window from `128×128` at `8×` to **`256×256` at `16×` magnification** while keeping the exact same `16×16` source-pixel field of view around the cursor corner (rendering each source pixel as a crisp `16×16` block with zero disorientation on toggle), accompanied by an **`ALT • PRECISION 0.2× • 16× ZOOM`** footer badge and proportionally scaled grid-line corner crosshair.
+
 ## [1.8.1] - 2026-12-15
 
 ### Fixed

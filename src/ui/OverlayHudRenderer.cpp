@@ -168,14 +168,14 @@ LoupeGeometry OverlayHudRenderer::computeLoupeGeometry(
     float cx,
     float cy,
     bool precisionActive) noexcept {
-    constexpr float kLoupeSize = 128.0f;
+    const float kLoupeSize = precisionActive ? 256.0f : 128.0f;
     constexpr float kInfoH = 38.0f;
-    constexpr float kPrecisionH = 18.0f;
-    constexpr int kZoom = 8;
-    constexpr float kHalfSrc = (kLoupeSize / static_cast<float>(kZoom)) * 0.5f;
+    const float kPrecisionH = precisionActive ? 20.0f : 0.0f;
+    const int kZoom = precisionActive ? 16 : 8;
+    const float kHalfSrc = (kLoupeSize / static_cast<float>(kZoom)) * 0.5f; // 8px radius -> 16x16 source pixels
 
     LoupeGeometry g{};
-    g.totalH = kLoupeSize + kInfoH + (precisionActive ? kPrecisionH : 0.0f);
+    g.totalH = kLoupeSize + kInfoH + kPrecisionH;
 
     float lx = cx + 22.0f;
     float ly = cy + 22.0f;
@@ -278,11 +278,11 @@ void OverlayHudRenderer::drawMagnifier(
         const float st = ly + (static_cast<float>(activeSelection->y) - g.srcRect.top) * g.scaleY;
         const float sr = lx + (static_cast<float>(activeSelection->right()) - g.srcRect.left) * g.scaleX;
         const float sb = ly + (static_cast<float>(activeSelection->bottom()) - g.srcRect.top) * g.scaleY;
-        rt->DrawRectangle(D2D1::RectF(sl, st, sr, sb), selBrush.Get(), 1.5f);
+        rt->DrawRectangle(D2D1::RectF(sl, st, sr, sb), selBrush.Get(), precisionActive ? 2.0f : 1.5f);
     }
 
     // Pixel-corner crosshair strictly on the grid boundary intersection (never overlays pixel interiors!)
-    constexpr float kCrossArm = 20.0f;
+    const float kCrossArm = precisionActive ? 32.0f : 20.0f;
     rt->DrawLine(
         D2D1::Point2F(g.cornerScreenX - kCrossArm, g.cornerScreenY),
         D2D1::Point2F(g.cornerScreenX + kCrossArm, g.cornerScreenY),
@@ -341,10 +341,10 @@ void OverlayHudRenderer::drawMagnifier(
         rt->CreateSolidColorBrush(D2D1::ColorF(0.27f, 0.14f, 0.02f, 0.96f), &precBgBrush);
         rt->CreateSolidColorBrush(D2D1::ColorF(0.99f, 0.84f, 0.32f, 1.0f), &precFgBrush);
         rt->FillRectangle(precRect, precBgBrush.Get());
-        if (auto pFmt = d2d_.createTextFormat(10.0f, true)) {
+        if (auto pFmt = d2d_.createTextFormat(10.5f, true)) {
             pFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             pFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            const std::wstring pTxt = L"ALT  •  PRECISION 0.2×";
+            const std::wstring pTxt = L"ALT  •  PRECISION 0.2×  •  16× ZOOM";
             rt->DrawTextW(pTxt.c_str(), static_cast<UINT32>(pTxt.size()), pFmt.Get(), precRect, precFgBrush.Get());
         }
     }

@@ -2,6 +2,19 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [1.7.1] - 2026-12-14
+
+### Fixed
+- **Reliable `Esc` Cancel During Screenshot Taking**:
+  - Extended `GlobalHotkeyHook` (`setOverlayActive`) to intercept `VK_ESCAPE` globally while the region-selection overlay is open—cancelling capture cleanly even over foreground-locked or elevated windows and mid-drag—and swallow the matching orphan `Esc` key-up so underlying applications never receive a stray `Esc`.
+  - Added reliable `AttachThreadInput` foreground/focus handoff and `WM_SYSKEYDOWN` `Esc` handling in `OverlayWindow::beginSelection()`.
+- **Auto-Dodging `"Drag to Snip & Edit"` Pill & Movable Multi-Frame Burst Bar**:
+  - Updated `OverlayHudRenderer` (`computeHelpPillPlacement`) so the single-capture help pill automatically moves between the top and bottom of the primary monitor whenever the cursor (`48 px` buffer) or active selection (`18 px` buffer) approaches it—and hides completely if both edges are covered—so pixels under the bar are always freely selectable.
+  - Added opposite-edge auto-dodging during burst drags plus a 1-click **`↓`/`↑`** dock toggle button (`Tab` shortcut) on the Multi-Frame Burst HUD bar.
+- **Guaranteed 100% or Fit-to-Area Initial Editor Zoom (No More Random ~30% Zoom)**:
+  - Fixed the root cause where minimizing the Editor (`IsIconic` / `WM_SIZE` with `SIZE_MINIMIZED`) left `clientW_` / `clientH_` at `1×1` and `presentDocumentWindow()` / `restoreDocumentSnapshot()` measured a `0×0` client rect before `ShowWindow(SW_RESTORE)`, collapsing `zoomToFit` to ~10–35% inside a full-sized window.
+  - Guarded `EditorViewport::zoomToFit()` against degenerate (`<= 64 px`) viewports, added crisp 1:1 **100%** display whenever a capture fits comfortably inside the canvas (or smooth zoom-out to fit when larger), armed camera-owned auto-fit across deferred `WM_SIZE` / `SW_RESTORE` / `WM_DPICHANGED` / Recents-panel toggles (automatically disarmed by any manual zoom or pan), and used `AdjustWindowRectExForDpi` for exact high-DPI initial window sizing.
+
 ## [1.7.0] - 2026-12-12
 
 ### Added

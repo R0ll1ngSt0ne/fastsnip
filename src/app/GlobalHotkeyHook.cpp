@@ -4,7 +4,9 @@ namespace fastsnip {
 
 std::atomic<HWND> GlobalHotkeyHook::sTargetHwnd_{nullptr};
 std::atomic<bool> GlobalHotkeyHook::sCaptureSessionActive_{false};
+std::atomic<bool> GlobalHotkeyHook::sOverlayActive_{false};
 std::atomic<bool> GlobalHotkeyHook::sPrtScHeld_{false};
+std::atomic<bool> GlobalHotkeyHook::sEscSwallowed_{false};
 
 GlobalHotkeyHook::~GlobalHotkeyHook() {
     uninstall();
@@ -13,7 +15,10 @@ GlobalHotkeyHook::~GlobalHotkeyHook() {
 bool GlobalHotkeyHook::install(HWND targetWindow) {
     if (hook_) return true;
     sTargetHwnd_.store(targetWindow, std::memory_order_release);
+    sCaptureSessionActive_.store(false, std::memory_order_release);
+    sOverlayActive_.store(false, std::memory_order_release);
     sPrtScHeld_.store(false, std::memory_order_release);
+    sEscSwallowed_.store(false, std::memory_order_release);
     hook_ = SetWindowsHookExW(WH_KEYBOARD_LL, lowLevelKeyboardProc, GetModuleHandleW(nullptr), 0);
     return hook_ != nullptr;
 }
@@ -23,11 +28,46 @@ void GlobalHotkeyHook::uninstall() {
         UnhookWindowsHookEx(hook_);
         hook_ = nullptr;
     }
+    sCaptureSessionActive_.store(false, std::memory_order_release);
+    sOverlayActive_.store(false, std::memory_order_release);
+    sEscSwallowed_.store(false, std::memory_order_release);
     sTargetHwnd_.store(nullptr, std::memory_order_release);
 }
 
 void GlobalHotkeyHook::setCaptureSessionActive(bool active) noexcept {
     sCaptureSessionActive_.store(active, std::memory_order_release);
+}
+
+void GlobalHotkeyHook::setOverlayActive(bool active) noexcept {
+    sOverlayActive_.store(active, std::memory_order_release);
+}
+
+GlobalKeyDecision GlobalHotkeyHook::evaluateSessionOrOverlayKey(
+    DWORD vkCode,
+    bool isKeyDown,
+    bool isKeyUp,
+    bool captureSessionActive,
+    bool overlayActive,
+    bool& escSwallowed) noexcept {
+    GlobalKeyDecision d;
+    if (vkCode == VK_ESCAPE) {
+        if (isKeyUp && escSwallowed) {
+            escSwallowed = false;
+            d.swallow = true;
+            return d;
+        }
+        if (isKeyDown && (overlayActive || captureSessionActive)) {
+            escSwallowed = true;
+            d.swallow = true;
+            d.action = HotkeyAction::CancelActiveCapture;
+            return d;
+        }
+    } else if (vkCode == VK_RETURN && isKeyDown && captureSessionActive && !overlayActive) {
+        d.swallow = true;
+        d.action = HotkeyAction::FinishActiveCapture;
+        return d;
+    }
+    return d;
 }
 
 LRESULT CALLBACK GlobalHotkeyHook::lowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
@@ -62,13 +102,20 @@ LRESULT CALLBACK GlobalHotkeyHook::lowLevelKeyboardProc(int nCode, WPARAM wParam
                 }
                 return 1; // Intercept PrintScreen before Windows Snipping Tool!
             }
-        } else if (isKeyDown && sCaptureSessionActive_.load(std::memory_order_acquire) && target) {
-            if (kb->vkCode == VK_RETURN) {
-                PostMessageW(target, WM_FASTSNIP_HOTKEY, static_cast<WPARAM>(HotkeyAction::FinishActiveCapture), 0);
-                return 1;
+        } else if (target && (kb->vkCode == VK_ESCAPE || kb->vkCode == VK_RETURN)) {
+            bool escSwallowed = sEscSwallowed_.load(std::memory_order_acquire);
+            const GlobalKeyDecision dec = evaluateSessionOrOverlayKey(
+                kb->vkCode,
+                isKeyDown,
+                isKeyUp,
+                sCaptureSessionActive_.load(std::memory_order_acquire),
+                sOverlayActive_.load(std::memory_order_acquire),
+                escSwallowed);
+            sEscSwallowed_.store(escSwallowed, std::memory_order_release);
+            if (dec.action.has_value()) {
+                PostMessageW(target, WM_FASTSNIP_HOTKEY, static_cast<WPARAM>(*dec.action), 0);
             }
-            if (kb->vkCode == VK_ESCAPE) {
-                PostMessageW(target, WM_FASTSNIP_HOTKEY, static_cast<WPARAM>(HotkeyAction::CancelActiveCapture), 0);
+            if (dec.swallow) {
                 return 1;
             }
         }

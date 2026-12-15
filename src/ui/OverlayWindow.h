@@ -81,6 +81,8 @@ private:
     bool alternateShowEnd_ = false;
     OverlayHudAction hoverHudAction_ = OverlayHudAction::None;
     bool hoveringHudBar_ = false;
+    bool helpPillAtBottom_ = false;
+    bool multiBarAtBottom_ = false;
 
     bool hasSelection_ = false;
     bool fineTuneMode_ = false;

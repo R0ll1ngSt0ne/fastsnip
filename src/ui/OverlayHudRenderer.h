@@ -16,6 +16,7 @@ enum class OverlayHudAction {
     TogglePlay,
     PrevFrame,
     NextFrame,
+    ToggleDockEdge,
 };
 
 struct OverlayHudLayout {
@@ -27,17 +28,42 @@ struct OverlayHudLayout {
     D2D1_RECT_F prevBtn{};
     D2D1_RECT_F playBtn{};
     D2D1_RECT_F nextBtn{};
+    D2D1_RECT_F dockBtn{};
     D2D1_RECT_F hintRect{};
     bool showHint = false;
+    bool dockedAtBottom = false;
+};
+
+struct HelpPillPlacement {
+    bool visible = false;
+    bool atBottom = false;
+    D2D1_RECT_F rect{};
 };
 
 class OverlayHudRenderer {
 public:
     explicit OverlayHudRenderer(D2DContext& d2d);
 
-    static OverlayHudLayout computeMultiFrameBarLayout(const CaptureSession& session, int rtW);
+    static OverlayHudLayout computeMultiFrameBarLayout(
+        const CaptureSession& session,
+        int rtW,
+        int rtH = 0,
+        bool dockBottom = false);
     static OverlayHudAction hitTestMultiFrameBar(const OverlayHudLayout& layout, float x, float y) noexcept;
     static bool pointInRect(D2D1_RECT_F r, float x, float y) noexcept;
+    static bool rectsIntersect(D2D1_RECT_F a, D2D1_RECT_F b) noexcept;
+
+    // Computes a non-obstructing top/bottom placement for the single-frame help pill with hysteresis.
+    // Moves smoothly to the opposite edge whenever cursor or selection approaches it, or hides if both are covered.
+    static HelpPillPlacement computeHelpPillPlacement(
+        const CaptureSession& session,
+        int rtW,
+        int rtH,
+        float cursorX,
+        float cursorY,
+        bool hasSelection,
+        const PixelRect& selection,
+        bool currentlyAtBottom) noexcept;
 
     void drawMagnifier(
         ID2D1RenderTarget* rt,
@@ -56,16 +82,25 @@ public:
         ID2D1RenderTarget* rt,
         const CaptureSession& session,
         int rtW,
+        int rtH,
         size_t currentFrameIdx,
         BurstPreviewMode previewMode,
         bool playing,
         bool alternateShowEnd,
-        OverlayHudAction hoverAction) const;
+        OverlayHudAction hoverAction,
+        bool dockBottom = false) const;
 
-    void drawHelpPill(ID2D1RenderTarget* rt, const CaptureSession& session, int rtW) const;
+    void drawHelpPill(ID2D1RenderTarget* rt, const HelpPillPlacement& placement) const;
 
 private:
-    static void primaryMonitorAnchor(const CaptureSession& session, int rtW, float& anchorX, float& anchorW);
+    static void primaryMonitorAnchor(
+        const CaptureSession& session,
+        int rtW,
+        int rtH,
+        float& anchorX,
+        float& anchorY,
+        float& anchorW,
+        float& anchorH) noexcept;
     D2DContext& d2d_;
 };
 

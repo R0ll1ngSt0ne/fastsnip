@@ -51,7 +51,7 @@ Grab the latest build from [**GitHub Releases**](https://github.com/R0ll1ngSt0ne
 | **`PrintScreen`** | Instant region capture → auto-copy + open Editor |
 | **`Shift + PrintScreen`** | Start / stop Timed Rapid Burst (`30 FPS` default) → crop all frames in selector |
 | **`Ctrl + PrintScreen`** | Multi-Tap capture (press per keyframe, **`Enter`** to crop all frames) |
-| **`Esc`** *(during Burst/Tap)* | Cancel active multi-frame recording |
+| **`Esc`** *(during Snip/Burst/Tap)* | Cancel active region capture or multi-frame recording |
 
 ---
 

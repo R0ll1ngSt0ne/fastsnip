@@ -145,6 +145,7 @@ void EditorWindow::hideAndReleaseMemory() {
     doc_.clear();
     backedFilePath_.clear();
     viewport_.resetTransient();
+    viewport_.setAutoFitActive(false);
     tools_.resetForNewDocument();
     invalidateBitmapCache();
     filmstrip_.clearCache();
@@ -203,16 +204,26 @@ void EditorWindow::restoreDocumentSnapshot(EditorDocumentSnapshot snap, const st
     tools_.resetForNewDocument();
     isPlaying_ = false;
     onionSkin_ = false;
+    viewport_.setAutoFitActive(true);
     invalidateBitmapCache();
     filmstrip_.clearCache();
     updatePlaybackTimer();
 
+    updateWindowTitle();
+    focusWindowReliably();
+
+    RECT rc{};
+    if (GetClientRect(hwnd_, &rc) && (rc.right - rc.left) > 0 && (rc.bottom - rc.top) > 0) {
+        clientW_ = static_cast<int>(rc.right - rc.left);
+        clientH_ = static_cast<int>(rc.bottom - rc.top);
+    }
+    ensureRenderTarget();
+    if (rt_) rt_->Resize(D2D1::SizeU(static_cast<UINT32>(clientW_), static_cast<UINT32>(clientH_)));
+
     const auto& img = doc_.activeFrame().image();
     viewport_.zoomToFit(canvasViewport(), img.width, img.height);
-    updateWindowTitle();
     if (!toastMsg.empty()) showToast(toastMsg);
-    focusWindowReliably();
-    render();
+    else render();
 }
 
 bool EditorWindow::tryUndoDocumentSwap() {
@@ -251,16 +262,20 @@ bool EditorWindow::tryResumePausedReview() {
 void EditorWindow::openBrowserOnly() {
     if (!hwnd_) return;
     showRecentsPanel_ = true;
-    if (!IsWindowVisible(hwnd_)) {
+    const bool wasHidden = !IsWindowVisible(hwnd_);
+    if (IsIconic(hwnd_)) {
+        ShowWindow(hwnd_, SW_RESTORE);
+    }
+    if (wasHidden && !IsZoomed(hwnd_)) {
         POINT pt{};
         GetCursorPos(&pt);
         HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
         MONITORINFO mi{sizeof(mi)};
         GetMonitorInfoW(mon, &mi);
-        const int workW = mi.rcWork.right - mi.rcWork.left;
-        const int workH = mi.rcWork.bottom - mi.rcWork.top;
-        const int w = std::min(1080, workW - 80);
-        const int h = std::min(700, workH - 80);
+        const int workW = std::max(320, static_cast<int>(mi.rcWork.right - mi.rcWork.left));
+        const int workH = std::max(240, static_cast<int>(mi.rcWork.bottom - mi.rcWork.top));
+        const int w = std::min(1080, std::max(320, workW - 80));
+        const int h = std::min(700, std::max(240, workH - 80));
         SetWindowPos(hwnd_, nullptr, mi.rcWork.left + (workW - w) / 2, mi.rcWork.top + (workH - h) / 2, w, h, SWP_NOZORDER);
     }
     updateWindowTitle();
@@ -275,40 +290,74 @@ void EditorWindow::presentDocumentWindow(bool allowResizeIfVisible, const std::w
     tools_.resetForNewDocument();
     isPlaying_ = false;
     onionSkin_ = false;
+    viewport_.setAutoFitActive(true);
     invalidateBitmapCache();
     filmstrip_.clearCache();
     updatePlaybackTimer();
+
+    const bool wasHidden = !IsWindowVisible(hwnd_);
+    const bool wasIconic = IsIconic(hwnd_) != FALSE;
+    if (wasIconic) {
+        // Restore iconic windows BEFORE checking IsZoomed / sizing / reading GetClientRect,
+        // otherwise Windows returns a 0x0 client rect and zoomToFit collapses to ~10-35%!
+        ShowWindow(hwnd_, SW_RESTORE);
+    }
 
     POINT pt{};
     GetCursorPos(&pt);
     HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi{sizeof(mi)};
     GetMonitorInfoW(mon, &mi);
-    const int workW = mi.rcWork.right - mi.rcWork.left;
-    const int workH = mi.rcWork.bottom - mi.rcWork.top;
+    const int workW = std::max(320, static_cast<int>(mi.rcWork.right - mi.rcWork.left));
+    const int workH = std::max(240, static_cast<int>(mi.rcWork.bottom - mi.rcWork.top));
 
     const auto& img = doc_.activeFrame().image();
-    const int extraW = static_cast<int>(showRecentsPanel_ ? RecentCapturesPanel::kWidth : 0.0f) + 110;
-    const int extraH = static_cast<int>(EditorToolbar::kTotalH + review_.bannerHeight(activePausedReview()) + kStatusBarH + (doc_.frameCount() > 1 ? FilmstripBar::kHeight : 0.0f) + 90.0f);
-    const int desiredW = std::clamp(img.width + extraW, review_.isActive() ? 1120 : 1020, workW - 44);
-    const int desiredH = std::clamp(img.height + extraH, review_.isActive() ? 680 : 620, workH - 44);
-    if (!IsZoomed(hwnd_) && (allowResizeIfVisible || !IsWindowVisible(hwnd_))) {
-        SetWindowPos(hwnd_, nullptr, mi.rcWork.left + (workW - desiredW) / 2, mi.rcWork.top + (workH - desiredH) / 2, desiredW, desiredH, SWP_NOZORDER);
+    RECT frameRc{0, 0, 0, 0};
+    const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_STYLE));
+    const DWORD exStyle = static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_EXSTYLE));
+    const UINT dpi = std::max(96u, GetDpiForWindow(hwnd_));
+    AdjustWindowRectExForDpi(&frameRc, style, FALSE, exStyle, dpi);
+
+    EditorWindowSizingInput sizing;
+    sizing.imgW = img.width;
+    sizing.imgH = img.height;
+    sizing.workW = workW;
+    sizing.workH = workH;
+    sizing.nonClientW = frameRc.right - frameRc.left;
+    sizing.nonClientH = frameRc.bottom - frameRc.top;
+    sizing.chromeW = showRecentsPanel_ ? RecentCapturesPanel::kWidth : 0.0f;
+    sizing.chromeH = EditorToolbar::kTotalH +
+                     review_.bannerHeight(activePausedReview()) +
+                     kStatusBarH +
+                     (doc_.frameCount() > 1 ? FilmstripBar::kHeight : 0.0f);
+    sizing.isReview = review_.isActive();
+    const EditorWindowSize desired = EditorViewport::computeInitialWindowSize(sizing);
+
+    if (!IsZoomed(hwnd_) && (allowResizeIfVisible || wasHidden)) {
+        SetWindowPos(
+            hwnd_,
+            nullptr,
+            mi.rcWork.left + (workW - desired.width) / 2,
+            mi.rcWork.top + (workH - desired.height) / 2,
+            desired.width,
+            desired.height,
+            SWP_NOZORDER);
     }
 
+    updateWindowTitle();
+    focusWindowReliably();
+
     RECT rc{};
-    GetClientRect(hwnd_, &rc);
-    clientW_ = std::max(1, static_cast<int>(rc.right - rc.left));
-    clientH_ = std::max(1, static_cast<int>(rc.bottom - rc.top));
+    if (GetClientRect(hwnd_, &rc) && (rc.right - rc.left) > 0 && (rc.bottom - rc.top) > 0) {
+        clientW_ = static_cast<int>(rc.right - rc.left);
+        clientH_ = static_cast<int>(rc.bottom - rc.top);
+    }
     ensureRenderTarget();
     if (rt_) rt_->Resize(D2D1::SizeU(static_cast<UINT32>(clientW_), static_cast<UINT32>(clientH_)));
 
     viewport_.zoomToFit(canvasViewport(), img.width, img.height);
-    updateWindowTitle();
     if (!toastMsg.empty()) showToast(toastMsg);
-
-    focusWindowReliably();
-    render();
+    else render();
 }
 
 void EditorWindow::openDocument(CaptureDocument doc, bool autoCopiedToast, std::wstring backedPath) {
@@ -497,11 +546,13 @@ void EditorWindow::setRecentEntries(std::vector<RecentCaptureEntry> entries, boo
 }
 
 void EditorWindow::ensureRenderTarget() {
-    if (rt_ || !hwnd_ || !d2d_.d2dFactory()) return;
+    if (rt_ || !hwnd_ || !d2d_.d2dFactory() || IsIconic(hwnd_)) return;
     RECT rc{};
-    GetClientRect(hwnd_, &rc);
-    clientW_ = std::max(1, static_cast<int>(rc.right - rc.left));
-    clientH_ = std::max(1, static_cast<int>(rc.bottom - rc.top));
+    if (GetClientRect(hwnd_, &rc) && (rc.right - rc.left) > 0 && (rc.bottom - rc.top) > 0) {
+        clientW_ = static_cast<int>(rc.right - rc.left);
+        clientH_ = static_cast<int>(rc.bottom - rc.top);
+    }
+    if (clientW_ <= 0 || clientH_ <= 0) return;
 
     D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
         D2D1_RENDER_TARGET_TYPE_DEFAULT,
@@ -698,6 +749,7 @@ void EditorWindow::updatePlaybackTimer() {
 }
 
 void EditorWindow::render() {
+    if (!hwnd_ || IsIconic(hwnd_)) return;
     ensureRenderTarget();
     if (!rt_) return;
 
@@ -848,6 +900,10 @@ EditorChromeState EditorWindow::buildChromeState() const noexcept {
 
 bool EditorWindow::toggleRecentsPanel() {
     showRecentsPanel_ = !showRecentsPanel_;
+    if (!doc_.empty()) {
+        const auto& img = doc_.activeFrame().image();
+        viewport_.onViewportResized(canvasViewport(), img.width, img.height);
+    }
     if (showRecentsPanel_ && onRequestRecentsRefresh_) onRequestRecentsRefresh_();
     render();
     return showRecentsPanel_;
@@ -947,12 +1003,35 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return baseHit;
         }
         case WM_ERASEBKGND: return 1;
-        case WM_SIZE:
-            clientW_ = std::max(1, static_cast<int>(LOWORD(lParam)));
-            clientH_ = std::max(1, static_cast<int>(HIWORD(lParam)));
+        case WM_DPICHANGED: {
+            const auto* suggested = reinterpret_cast<const RECT*>(lParam);
+            if (suggested) {
+                SetWindowPos(
+                    hwnd_,
+                    nullptr,
+                    suggested->left,
+                    suggested->top,
+                    suggested->right - suggested->left,
+                    suggested->bottom - suggested->top,
+                    SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            return 0;
+        }
+        case WM_SIZE: {
+            if (wParam == SIZE_MINIMIZED) return 0;
+            const int newW = static_cast<int>(LOWORD(lParam));
+            const int newH = static_cast<int>(HIWORD(lParam));
+            if (newW <= 0 || newH <= 0) return 0;
+            clientW_ = newW;
+            clientH_ = newH;
             if (rt_) rt_->Resize(D2D1::SizeU(static_cast<UINT32>(clientW_), static_cast<UINT32>(clientH_)));
+            if (!doc_.empty()) {
+                const auto& img = doc_.activeFrame().image();
+                viewport_.onViewportResized(canvasViewport(), img.width, img.height);
+            }
             render();
             return 0;
+        }
         case WM_PAINT: {
             PAINTSTRUCT ps{};
             BeginPaint(hwnd_, &ps);

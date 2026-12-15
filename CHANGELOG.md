@@ -2,6 +2,15 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [1.10.0] - 2026-12-15
+
+### Added
+- **Capture Over Administrator Windows (`Run Elevated` + Silent Task Scheduler Auto-Start, `ElevationService`)**:
+  - Added a **`Capture over Administrator windows (Run Elevated)`** toggle in **Settings → General & Capture → Behavior & File Association** so `PrintScreen` works even when elevated High-integrity windows (Task Manager, Raspberry Pi Imager, Admin terminals, installers, Device Manager) have foreground focus.
+  - Seamlessly elevates via UAC once (`--replace-instance` mutex handoff), cleanly drops back to standard Medium integrity via desktop shell token duplication when turned off, and migrates **Start FastSnip with Windows** to a silent per-user Windows Task Scheduler logon task (`FastSnipElevatedAutoStart`, `RunLevel=HighestAvailable`, `ExecutionTimeLimit=PT0S`) so rebooting never shows a UAC prompt.
+  - Added `ChangeWindowMessageFilterEx(WM_COPYDATA, MSGFLT_ALLOW)` on `FastSnipHost` so double-clicking `.fsnip` files in unelevated Windows Explorer and forwarding `--review` / `--url` CLI requests continue to work seamlessly while running elevated.
+  - Displays a clear **`Admin`** indicator in the Settings sidebar and tray tooltip when elevated.
+
 ## [1.9.0] - 2026-12-15
 
 ### Added

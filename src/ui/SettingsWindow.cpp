@@ -87,12 +87,14 @@ void SettingsWindow::open(
     bool fsnipAssociated,
     const std::wstring& appVersion,
     const std::wstring& availableUpdateVersion,
-    SettingsCategory initialCategory) {
+    SettingsCategory initialCategory,
+    bool isElevated) {
     if (!hwnd_) return;
 
     config_ = config;
     autoStartEnabled_ = autoStartEnabled;
     fsnipAssociated_ = fsnipAssociated;
+    isElevated_ = isElevated;
     appVersion_ = appVersion;
     availableUpdateVersion_ = availableUpdateVersion;
     activeCategory_ = initialCategory;
@@ -124,10 +126,12 @@ void SettingsWindow::syncState(
     bool autoStartEnabled,
     bool fsnipAssociated,
     const std::wstring& availableUpdateVersion,
-    const std::wstring& statusBanner) {
+    const std::wstring& statusBanner,
+    bool isElevated) {
     config_ = config;
     autoStartEnabled_ = autoStartEnabled;
     fsnipAssociated_ = fsnipAssociated;
+    isElevated_ = isElevated;
     availableUpdateVersion_ = availableUpdateVersion;
     refreshFolderStats();
     if (!statusBanner.empty()) {
@@ -144,10 +148,12 @@ void SettingsWindow::setStateForPreview(
     const std::wstring& appVersion,
     const std::wstring& availableUpdateVersion,
     SettingsCategory category,
-    const FolderUsageStats& stats) {
+    const FolderUsageStats& stats,
+    bool isElevated) {
     config_ = config;
     autoStartEnabled_ = autoStartEnabled;
     fsnipAssociated_ = fsnipAssociated;
+    isElevated_ = isElevated;
     appVersion_ = appVersion;
     availableUpdateVersion_ = availableUpdateVersion;
     activeCategory_ = category;
@@ -195,6 +201,7 @@ SettingsPageContext SettingsWindow::buildPageContext() {
     ctx.config = &config_;
     ctx.autoStartEnabled = &autoStartEnabled_;
     ctx.fsnipAssociated = &fsnipAssociated_;
+    ctx.isElevated = isElevated_;
     ctx.appVersion = &appVersion_;
     ctx.availableUpdateVersion = &availableUpdateVersion_;
     ctx.folderStats = &folderStats_;
@@ -252,7 +259,7 @@ void SettingsWindow::renderSidebar(ID2D1RenderTarget* rt, float h) {
         rt->DrawTextW(L"FastSnip", 8, titleFmt.Get(), D2D1::RectF(kTextRailX, 18.0f, kSidebarW - kSidePadX, 40.0f), text.Get());
     }
     if (auto verFmt = d2d_.createTextFormat(11.5f, false, L"Consolas")) {
-        const std::wstring v = L"v" + appVersion_ + L"  •  Settings";
+        const std::wstring v = L"v" + appVersion_ + (isElevated_ ? L"  •  Admin" : L"  •  Settings");
         rt->DrawTextW(v.c_str(), static_cast<UINT32>(v.size()), verFmt.Get(),
                       D2D1::RectF(kTextRailX, 41.0f, kSidebarW - kSidePadX, 57.0f), muted.Get());
     }

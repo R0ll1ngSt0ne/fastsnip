@@ -41,7 +41,9 @@ public:
         bool startImmediateCapture = false,
         const std::wstring& initialFileToOpen = L"",
         const std::wstring& initialUrlToOpen = L"",
-        const std::wstring& initialReviewManifest = L"");
+        const std::wstring& initialReviewManifest = L"",
+        bool openSettingsOnStart = false,
+        bool syncElevatedAutoStart = false);
     int runMessageLoop();
     void shutdown();
 
@@ -65,6 +67,7 @@ private:
     void onHotkey(HotkeyAction action);
     void onTrayCommand(UINT cmd);
     void openSettingsWindow(SettingsCategory cat = SettingsCategory::GeneralCapture);
+    void handleRunElevatedToggle(bool enable);
     void applyThemeGlobally();
     void openAutoSaveFolder();
     void openFileAsync(const std::wstring& path, bool isDirectory);

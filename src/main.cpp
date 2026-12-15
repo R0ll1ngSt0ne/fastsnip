@@ -1,4 +1,5 @@
 #include "app/AppController.h"
+#include "app/ElevationService.h"
 #include "review/ReviewSession.h"
 
 #include <windows.h>
@@ -12,6 +13,10 @@ namespace {
 
 struct ParsedLaunchArgs {
     bool immediateCapture = false;
+    bool replaceInstance = false;
+    bool openSettings = false;
+    bool syncElevatedAutoStart = false;
+    bool noElevate = false;
     std::wstring filePath;
     std::wstring urlTarget;
     std::wstring reviewManifest;
@@ -26,6 +31,14 @@ ParsedLaunchArgs parseCommandLine() {
         const std::wstring arg(argv[i]);
         if (arg == L"--capture") {
             out.immediateCapture = true;
+        } else if (arg == L"--replace-instance") {
+            out.replaceInstance = true;
+        } else if (arg == L"--open-settings") {
+            out.openSettings = true;
+        } else if (arg == L"--sync-elevated-autostart") {
+            out.syncElevatedAutoStart = true;
+        } else if (arg == L"--no-elevate") {
+            out.noElevate = true;
         } else if ((arg == L"--review" || arg == L"--review-manifest") && i + 1 < argc) {
             out.reviewManifest = argv[++i];
         } else if (arg == L"--url" && i + 1 < argc) {
@@ -82,13 +95,42 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
     const ParsedLaunchArgs args = parseCommandLine();
+    constexpr wchar_t kSingleInstanceMutex[] = L"Local\\FastSnipSingleInstanceMutex";
+
+    if (args.replaceInstance) {
+        fastsnip::ElevationService::waitForInstanceHandoff(kSingleInstanceMutex, 5000);
+    }
 
     // Single-instance guard: if FastSnip is already resident in tray, forward files/URLs/review sessions instantaneously via WM_COPYDATA!
-    HANDLE hMutex = CreateMutexW(nullptr, TRUE, L"Local\\FastSnipSingleInstanceMutex");
+    HANDLE hMutex = CreateMutexW(nullptr, TRUE, kSingleInstanceMutex);
     if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
         const bool accepted = forwardArgsToRunningInstance(args);
         CloseHandle(hMutex);
         return accepted ? 0 : 2;
+    }
+
+    // If the user enabled Run Elevated and manually launched an unelevated copy, offer UAC elevation once
+    // (falling back cleanly to standard mode if UAC is cancelled).
+    if (!args.noElevate && !fastsnip::ElevationService::isProcessElevated()) {
+        const fastsnip::AppConfig bootCfg = fastsnip::AppConfig::load();
+        if (bootCfg.runElevated) {
+            if (hMutex) {
+                ReleaseMutex(hMutex);
+                CloseHandle(hMutex);
+                hMutex = nullptr;
+            }
+            std::wstring fwdArgs = L"--no-elevate";
+            if (args.immediateCapture) fwdArgs += L" --capture";
+            if (args.openSettings) fwdArgs += L" --open-settings";
+            if (!args.reviewManifest.empty()) fwdArgs += L" --review \"" + args.reviewManifest + L"\"";
+            else if (!args.urlTarget.empty()) fwdArgs += L" --url \"" + args.urlTarget + L"\"";
+            else if (!args.filePath.empty()) fwdArgs += L" \"" + args.filePath + L"\"";
+            if (fastsnip::ElevationService::relaunchElevated(fastsnip::ElevationService::currentExecutablePath(), fwdArgs)) {
+                return 0;
+            }
+            // UAC cancelled — re-acquire mutex and continue cleanly in standard mode
+            hMutex = CreateMutexW(nullptr, TRUE, kSingleInstanceMutex);
+        }
     }
 
     const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -97,7 +139,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     int exitCode = 0;
     {
         fastsnip::AppController app(hInstance);
-        if (app.initialize(args.immediateCapture, args.filePath, args.urlTarget, args.reviewManifest)) {
+        if (app.initialize(
+                args.immediateCapture,
+                args.filePath,
+                args.urlTarget,
+                args.reviewManifest,
+                args.openSettings,
+                args.syncElevatedAutoStart)) {
             exitCode = app.runMessageLoop();
         }
         app.shutdown();

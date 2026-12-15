@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(FASTSNIP_VERSION "1.9.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
+set(FASTSNIP_VERSION "1.10.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
 project(FastSnip VERSION ${FASTSNIP_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -73,6 +73,7 @@ configure_file(
 add_executable(FastSnip WIN32
     src/main.cpp
     src/app/AppConfig.cpp
+    src/app/ElevationService.cpp
     src/app/GlobalHotkeyHook.cpp
     src/app/TrayIcon.cpp
     src/app/UpdateChecker.cpp
@@ -149,6 +150,7 @@ enable_testing()
 
 add_executable(fastsnip_tests
     src/app/AppConfig.cpp
+    src/app/ElevationService.cpp
     src/app/GlobalHotkeyHook.cpp
     src/ui/BurstPreviewComposer.cpp
     src/ui/OverlayHudRenderer.cpp
@@ -183,6 +185,7 @@ add_executable(fastsnip_tests
     tests/test_ui_theme.cpp
     tests/test_viewport_zoom.cpp
     tests/test_precision_cursor.cpp
+    tests/test_elevation_service.cpp
 )
 target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine dwmapi shell32 comdlg32 advapi32 shlwapi uxtheme)
 add_dependencies(fastsnip_tests FastSnipShellExt)

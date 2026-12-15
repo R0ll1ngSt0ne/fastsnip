@@ -26,7 +26,7 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
 
 ## Key Features
 
-- **Instant `PrintScreen` Takeover** — intercepts `PrintScreen` via a non-blocking `WH_KEYBOARD_LL` hook before Windows Snipping Tool wakes up.
+- **Instant `PrintScreen` Takeover (With Optional Elevated Admin-Window Mode)** — intercepts `PrintScreen` via a non-blocking `WH_KEYBOARD_LL` hook before Windows Snipping Tool wakes up; optional **Run Elevated** toggle in **Settings → General** (backed by a silent per-user Task Scheduler logon task with zero UAC prompts on reboot) lets `PrintScreen` trigger even when Administrator windows (Task Manager, installers, disk imagers) have focus.
 - **Multi-Monitor & Per-Monitor DPI V2 Aware** — freezes arbitrary multi-monitor virtual desktops with a pixel-corner **8× magnifier loupe**, exact `(X, Y)` cursor readout, `#RRGGBB` color sampler, and **`Alt` Precision Mode (`0.2×` slow-mouse + expanded `256×256` `16×` zoom loupe)** for effortless single-pixel selection.
 - **Capture-First Multi-Frame Burst & Multi-Tap**:
   - **`Shift + PrintScreen`** records a rapid burst via hardware **DXGI Desktop Duplication** (`10 / 15 / 30 / 60 FPS`) with a capture-excluded HUD (`WDA_EXCLUDEFROMCAPTURE` — invisible in screenshots).

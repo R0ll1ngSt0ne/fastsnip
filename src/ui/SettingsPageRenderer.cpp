@@ -96,11 +96,28 @@ float SettingsPageRenderer::renderGeneralCards(
         float cy = iy;
         cy = widgets_.drawToggleRow(t, ix, cy, iw, 100,
                                     L"Start FastSnip with Windows",
-                                    L"Launch silently into the system tray when signing in",
+                                    ctx.isElevated
+                                        ? L"Uses a silent elevated Task Scheduler logon task (no UAC prompt on reboot)"
+                                        : L"Launch silently into the system tray when signing in",
                                     *ctx.autoStartEnabled, [ctx]() {
                                         *ctx.autoStartEnabled = !(*ctx.autoStartEnabled);
                                         if (ctx.callbacks->onAutoStartToggled) ctx.callbacks->onAutoStartToggled(*ctx.autoStartEnabled);
                                         ctx.showToast(*ctx.autoStartEnabled ? L"Auto-start enabled" : L"Auto-start disabled");
+                                    });
+        cy = widgets_.drawDivider(t, ix, cy, iw);
+        cy = widgets_.drawToggleRow(t, ix, cy, iw, 104,
+                                    L"Capture over Administrator windows (Run Elevated)",
+                                    ctx.isElevated
+                                        ? L"Running as Administrator — PrintScreen works over Task Manager & Admin apps"
+                                        : L"Relaunches elevated (UAC once) so PrintScreen works over Admin apps",
+                                    ctx.config->runElevated || ctx.isElevated, [ctx]() {
+                                        const bool wantElevated = !(ctx.config->runElevated || ctx.isElevated);
+                                        ctx.config->runElevated = wantElevated;
+                                        if (ctx.callbacks->onRunElevatedToggled) {
+                                            ctx.callbacks->onRunElevatedToggled(wantElevated);
+                                        } else {
+                                            ctx.commitConfigChange(wantElevated ? L"Run elevated enabled" : L"Run elevated disabled");
+                                        }
                                     });
         cy = widgets_.drawDivider(t, ix, cy, iw);
         cy = widgets_.drawToggleRow(t, ix, cy, iw, 103,

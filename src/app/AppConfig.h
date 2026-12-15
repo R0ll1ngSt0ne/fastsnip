@@ -14,6 +14,7 @@ struct AppConfig {
     int maxBurstFrames = 90;
     bool autoCopyOnSelect = true;
     bool openEditorByDefault = true;
+    bool runElevated = false;
 
     // Background auto-save queue & retention settings
     AutoSaveConfig autoSave{};
@@ -28,8 +29,9 @@ struct AppConfig {
     static AppConfig load();
     void save() const;
 
-    static bool isAutoStartEnabled();
-    static bool setAutoStartEnabled(bool enable);
+    static bool isRunKeyAutoStartEnabled();
+    static bool isAutoStartEnabled(bool checkElevatedTask = true);
+    static bool setAutoStartEnabled(bool enable, bool useElevatedTask = false);
 
     // Per-user (HKEY_CURRENT_USER\Software\Classes) .fsnip shell file association — zero admin required!
     static bool isFsnipAssociated();

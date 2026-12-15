@@ -1,4 +1,5 @@
 #include "app/AppConfig.h"
+#include "app/ElevationService.h"
 #include "shellext/FsnipShellExtGuids.h"
 
 #include <algorithm>
@@ -132,6 +133,8 @@ AppConfig AppConfig::load() {
         GetPrivateProfileIntW(L"Capture", L"AutoCopyOnSelect", 1, path.c_str()) != 0;
     cfg.openEditorByDefault =
         GetPrivateProfileIntW(L"Capture", L"OpenEditorByDefault", 1, path.c_str()) != 0;
+    cfg.runElevated =
+        GetPrivateProfileIntW(L"Behavior", L"RunElevated", 0, path.c_str()) != 0;
 
     // Background Auto-Save Queue settings
     cfg.autoSave.enabled =
@@ -191,6 +194,7 @@ void AppConfig::save() const {
     WritePrivateProfileStringW(L"Capture", L"MaxBurstFrames", std::to_wstring(maxBurstFrames).c_str(), path.c_str());
     WritePrivateProfileStringW(L"Capture", L"AutoCopyOnSelect", autoCopyOnSelect ? L"1" : L"0", path.c_str());
     WritePrivateProfileStringW(L"Capture", L"OpenEditorByDefault", openEditorByDefault ? L"1" : L"0", path.c_str());
+    WritePrivateProfileStringW(L"Behavior", L"RunElevated", runElevated ? L"1" : L"0", path.c_str());
 
     WritePrivateProfileStringW(L"AutoSave", L"Enabled", autoSave.enabled ? L"1" : L"0", path.c_str());
     WritePrivateProfileStringW(L"AutoSave", L"SaveEditedOnClose", autoSave.saveEditedOnClose ? L"1" : L"0", path.c_str());
@@ -207,7 +211,7 @@ void AppConfig::save() const {
     WritePrivateProfileStringW(L"Updates", L"LastNotifiedVersion", lastNotifiedVersion.c_str(), path.c_str());
 }
 
-bool AppConfig::isAutoStartEnabled() {
+bool AppConfig::isRunKeyAutoStartEnabled() {
     HKEY hKey = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunRegPath, 0, KEY_READ, &hKey) != ERROR_SUCCESS) {
         return false;
@@ -219,29 +223,53 @@ bool AppConfig::isAutoStartEnabled() {
     return rc == ERROR_SUCCESS && type == REG_SZ && size > 2;
 }
 
-bool AppConfig::setAutoStartEnabled(bool enable) {
-    HKEY hKey = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunRegPath, 0, KEY_WRITE, &hKey) != ERROR_SUCCESS) {
-        return false;
+bool AppConfig::isAutoStartEnabled(bool checkElevatedTask) {
+    if (isRunKeyAutoStartEnabled()) return true;
+    return checkElevatedTask && ElevationService::isElevatedAutoStartTaskPresent();
+}
+
+bool AppConfig::setAutoStartEnabled(bool enable, bool useElevatedTask) {
+    auto writeRunKey = [](bool set) -> bool {
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunRegPath, 0, KEY_WRITE, &hKey) != ERROR_SUCCESS) {
+            return false;
+        }
+        LONG rc = ERROR_SUCCESS;
+        if (set) {
+            const std::wstring exePath = ElevationService::currentExecutablePath();
+            const std::wstring cmd = L"\"" + exePath + L"\"";
+            rc = RegSetValueExW(
+                hKey,
+                kRunValueName,
+                0,
+                REG_SZ,
+                reinterpret_cast<const BYTE*>(cmd.c_str()),
+                static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t)));
+        } else {
+            rc = RegDeleteValueW(hKey, kRunValueName);
+            if (rc == ERROR_FILE_NOT_FOUND) rc = ERROR_SUCCESS;
+        }
+        RegCloseKey(hKey);
+        return rc == ERROR_SUCCESS;
+    };
+
+    if (!enable) {
+        const bool rk = writeRunKey(false);
+        if (ElevationService::isProcessElevated()) {
+            ElevationService::removeElevatedAutoStartTask();
+        }
+        return rk;
     }
-    LONG rc = ERROR_SUCCESS;
-    if (enable) {
-        wchar_t exePath[MAX_PATH] = {};
-        GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-        const std::wstring cmd = std::wstring(L"\"") + exePath + L"\"";
-        rc = RegSetValueExW(
-            hKey,
-            kRunValueName,
-            0,
-            REG_SZ,
-            reinterpret_cast<const BYTE*>(cmd.c_str()),
-            static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t)));
-    } else {
-        rc = RegDeleteValueW(hKey, kRunValueName);
-        if (rc == ERROR_FILE_NOT_FOUND) rc = ERROR_SUCCESS;
+
+    if (useElevatedTask && ElevationService::isProcessElevated()) {
+        writeRunKey(false); // Avoid duplicate logon launch alongside scheduled task
+        return ElevationService::installElevatedAutoStartTask(ElevationService::currentExecutablePath());
     }
-    RegCloseKey(hKey);
-    return rc == ERROR_SUCCESS;
+
+    if (ElevationService::isProcessElevated()) {
+        ElevationService::removeElevatedAutoStartTask();
+    }
+    return writeRunKey(true);
 }
 
 bool AppConfig::isFsnipAssociated() {

@@ -22,6 +22,7 @@ enum class SettingsCategory : int {
 struct SettingsCallbacks {
     std::function<void(const AppConfig&)> onConfigChanged;
     std::function<void(bool)> onAutoStartToggled;
+    std::function<void(bool)> onRunElevatedToggled;
     std::function<void(bool)> onFileAssocToggled;
     std::function<void()> onRunCleanupNow;
     std::function<void()> onCheckUpdatesNow;
@@ -36,6 +37,7 @@ struct SettingsPageContext {
     AppConfig* config = nullptr;
     bool* autoStartEnabled = nullptr;
     bool* fsnipAssociated = nullptr;
+    bool isElevated = false;
     const std::wstring* appVersion = nullptr;
     const std::wstring* availableUpdateVersion = nullptr;
     const FolderUsageStats* folderStats = nullptr;

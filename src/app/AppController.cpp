@@ -1,4 +1,5 @@
 #include "app/AppController.h"
+#include "app/ElevationService.h"
 
 #include <cwctype>
 #include <filesystem>
@@ -47,10 +48,16 @@ bool AppController::initialize(
     bool startImmediateCapture,
     const std::wstring& initialFileToOpen,
     const std::wstring& initialUrlToOpen,
-    const std::wstring& initialReviewManifest) {
+    const std::wstring& initialReviewManifest,
+    bool openSettingsOnStart,
+    bool syncElevatedAutoStart) {
     config_ = AppConfig::load();
     EditorPalette::setActiveThemeMode(config_.themeMode);
     AppConfig::ensureFsnipShellRegistrationSynced(compiledAppVersion().toString());
+    const bool elevated = ElevationService::isProcessElevated();
+    if (syncElevatedAutoStart && elevated && AppConfig::isAutoStartEnabled()) {
+        AppConfig::setAutoStartEnabled(true, true);
+    }
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -64,6 +71,9 @@ bool AppController::initialize(
         0, kFastSnipMsgClassName, kFastSnipMsgWindowTitle, WS_OVERLAPPED,
         0, 0, 0, 0, nullptr, nullptr, hInstance_, this);
     if (!msgHwnd_) return false;
+    // Allow unelevated Explorer / CLI processes to forward .fsnip files, URLs, and --review sessions
+    // even when FastSnip runs elevated as Administrator!
+    ChangeWindowMessageFilterEx(msgHwnd_, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
 
     if (!d2d_.initialize()) return false;
 
@@ -130,7 +140,10 @@ bool AppController::initialize(
         }
         if (folderChanged) triggerRecentsRefresh();
     };
-    sc.onAutoStartToggled = [](bool enable) { AppConfig::setAutoStartEnabled(enable); };
+    sc.onAutoStartToggled = [this](bool enable) {
+        AppConfig::setAutoStartEnabled(enable, config_.runElevated && ElevationService::isProcessElevated());
+    };
+    sc.onRunElevatedToggled = [this](bool enable) { handleRunElevatedToggle(enable); };
     sc.onFileAssocToggled = [](bool enable) { AppConfig::setFsnipAssociated(enable); };
     sc.onRunCleanupNow = [this]() { triggerManualCleanup(); };
     sc.onCheckUpdatesNow = [this]() { triggerUpdateCheck(true); };
@@ -147,7 +160,13 @@ bool AppController::initialize(
         config_ = fresh;
         config_.save();
         applyThemeGlobally();
-        settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Restored default settings");
+        settingsWin_.syncState(
+            config_,
+            AppConfig::isAutoStartEnabled(),
+            AppConfig::isFsnipAssociated(),
+            availableUpdateVersion_,
+            L"Restored default settings",
+            ElevationService::isProcessElevated());
         triggerRecentsRefresh();
     };
     settingsWin_.setCallbacks(std::move(sc));
@@ -155,12 +174,12 @@ bool AppController::initialize(
     autoSaveQueue_.start();
     recentsService_.start();
 
-    tray_.create(msgHwnd_);
+    tray_.create(msgHwnd_, elevated);
     hotkeyHook_.install(msgHwnd_);
 
-    if (initialReviewManifest.empty() && initialUrlToOpen.empty() && initialFileToOpen.empty()) {
+    if (!openSettingsOnStart && initialReviewManifest.empty() && initialUrlToOpen.empty() && initialFileToOpen.empty()) {
         tray_.showBalloon(
-            L"FastSnip Ready (Resident)",
+            elevated ? L"FastSnip Ready (Admin)" : L"FastSnip Ready (Resident)",
             L"PrintScreen: Snip  •  Shift+PrintScreen: Rapid Burst  •  Ctrl+PrintScreen: Multi-Tap");
     }
 
@@ -174,7 +193,18 @@ bool AppController::initialize(
         SetTimer(msgHwnd_, kTimerPeriodicUpdate, kPeriodicCheckTimerMs, nullptr);
     }
 
-    if (!initialReviewManifest.empty()) {
+    if (openSettingsOnStart) {
+        openSettingsWindow(SettingsCategory::GeneralCapture);
+        settingsWin_.syncState(
+            config_,
+            AppConfig::isAutoStartEnabled(),
+            AppConfig::isFsnipAssociated(),
+            availableUpdateVersion_,
+            elevated
+                ? L"Running elevated (Admin) — PrintScreen works over Admin windows"
+                : L"Running in standard mode",
+            elevated);
+    } else if (!initialReviewManifest.empty()) {
         openReviewManifestAsync(initialReviewManifest);
     } else if (!initialUrlToOpen.empty()) {
         openUrlTargetAsync(initialUrlToOpen);
@@ -231,7 +261,78 @@ void AppController::openSettingsWindow(SettingsCategory cat) {
         AppConfig::isFsnipAssociated(),
         compiledAppVersion().toString(),
         availableUpdateVersion_,
-        cat);
+        cat,
+        ElevationService::isProcessElevated());
+}
+
+void AppController::handleRunElevatedToggle(bool enable) {
+    const bool currentlyElevated = ElevationService::isProcessElevated();
+    const std::wstring exePath = ElevationService::currentExecutablePath();
+
+    if (enable) {
+        config_.runElevated = true;
+        config_.save();
+        if (currentlyElevated) {
+            if (AppConfig::isAutoStartEnabled()) {
+                AppConfig::setAutoStartEnabled(true, true);
+            }
+            settingsWin_.syncState(
+                config_,
+                AppConfig::isAutoStartEnabled(),
+                AppConfig::isFsnipAssociated(),
+                availableUpdateVersion_,
+                L"Running elevated (Admin)",
+                true);
+            return;
+        }
+        if (ElevationService::relaunchElevated(
+                exePath,
+                L"--replace-instance --open-settings --sync-elevated-autostart --no-elevate",
+                settingsWin_.hwnd())) {
+            PostQuitMessage(0);
+            return;
+        }
+        // User declined UAC — revert cleanly without disrupting the running session
+        config_.runElevated = false;
+        config_.save();
+        settingsWin_.syncState(
+            config_,
+            AppConfig::isAutoStartEnabled(),
+            AppConfig::isFsnipAssociated(),
+            availableUpdateVersion_,
+            L"Elevation cancelled — staying in standard mode",
+            false);
+        return;
+    }
+
+    const bool hadAutoStart = AppConfig::isAutoStartEnabled();
+    config_.runElevated = false;
+    config_.save();
+    if (currentlyElevated) {
+        ElevationService::removeElevatedAutoStartTask();
+        if (hadAutoStart) {
+            AppConfig::setAutoStartEnabled(true, false);
+        }
+        if (ElevationService::relaunchUnelevated(exePath, L"--replace-instance --open-settings --no-elevate")) {
+            PostQuitMessage(0);
+            return;
+        }
+        settingsWin_.syncState(
+            config_,
+            AppConfig::isAutoStartEnabled(),
+            AppConfig::isFsnipAssociated(),
+            availableUpdateVersion_,
+            L"Elevated mode disabled (takes effect on next restart)",
+            true);
+        return;
+    }
+    settingsWin_.syncState(
+        config_,
+        AppConfig::isAutoStartEnabled(),
+        AppConfig::isFsnipAssociated(),
+        availableUpdateVersion_,
+        L"Standard mode active",
+        false);
 }
 
 void AppController::applyThemeGlobally() {
@@ -495,7 +596,7 @@ void AppController::onUpdateCheckDone(const UpdateCheckResult& result) {
         if (result.isManual) {
             balloonClickOpensUpdate_ = false;
             tray_.showBalloon(L"Update Check Failed", L"Could not reach GitHub Releases. Please check your connection.");
-            settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Update check failed (offline)");
+            settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Update check failed (offline)", ElevationService::isProcessElevated());
         }
         return;
     }
@@ -513,12 +614,12 @@ void AppController::onUpdateCheckDone(const UpdateCheckResult& result) {
             const std::wstring title = L"FastSnip v" + latestStr + L" Available";
             tray_.showBalloon(title.c_str(), L"Click here or open Settings to download the new release.");
         }
-        settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Update v" + latestStr + L" available!");
+        settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Update v" + latestStr + L" available!", ElevationService::isProcessElevated());
     } else if (result.isManual) {
         balloonClickOpensUpdate_ = false;
         const std::wstring body = L"You are running the latest version (v" + result.currentVersion.toString() + L").";
         tray_.showBalloon(L"FastSnip Is Up to Date", body.c_str());
-        settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Up to date (v" + result.currentVersion.toString() + L")");
+        settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Up to date (v" + result.currentVersion.toString() + L")", ElevationService::isProcessElevated());
     }
     config_.save();
 }
@@ -634,7 +735,7 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (res.success) {
                 if (editor_.isVisible()) triggerRecentsRefresh();
                 if (settingsWin_.isVisible()) {
-                    settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_);
+                    settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"", ElevationService::isProcessElevated());
                 }
             }
             return 0;
@@ -685,7 +786,7 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 editor_.showStatusToast(L"Moved capture to Recycle Bin");
                 triggerRecentsRefresh();
                 if (settingsWin_.isVisible()) {
-                    settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_);
+                    settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"", ElevationService::isProcessElevated());
                 }
             } else {
                 editor_.showStatusToast(L"Could not delete capture");

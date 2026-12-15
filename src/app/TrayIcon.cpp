@@ -79,7 +79,7 @@ HICON TrayIcon::createProgrammaticIcon() {
     return hIcon ? hIcon : LoadIconW(nullptr, IDI_APPLICATION);
 }
 
-bool TrayIcon::create(HWND ownerHwnd) {
+bool TrayIcon::create(HWND ownerHwnd, bool elevated) {
     if (added_) return true;
     hIcon_ = createProgrammaticIcon();
 
@@ -90,7 +90,11 @@ bool TrayIcon::create(HWND ownerHwnd) {
     nid_.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid_.uCallbackMessage = WM_FASTSNIP_TRAY;
     nid_.hIcon = hIcon_;
-    wcscpy_s(nid_.szTip, L"FastSnip — PrtSc: Snip | Shift+PrtSc: Burst | Ctrl+PrtSc: Multi-Tap");
+    wcscpy_s(
+        nid_.szTip,
+        elevated
+            ? L"FastSnip (Admin) — PrtSc: Snip | Shift+PrtSc: Burst | Ctrl+PrtSc: Multi-Tap"
+            : L"FastSnip — PrtSc: Snip | Shift+PrtSc: Burst | Ctrl+PrtSc: Multi-Tap");
 
     added_ = Shell_NotifyIconW(NIM_ADD, &nid_) != FALSE;
     return added_;

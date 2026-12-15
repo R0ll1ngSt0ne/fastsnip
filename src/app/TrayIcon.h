@@ -31,7 +31,7 @@ public:
     TrayIcon(const TrayIcon&) = delete;
     TrayIcon& operator=(const TrayIcon&) = delete;
 
-    bool create(HWND ownerHwnd);
+    bool create(HWND ownerHwnd, bool elevated = false);
     void destroy();
     void showBalloon(const wchar_t* title, const wchar_t* body);
     void showContextMenu(

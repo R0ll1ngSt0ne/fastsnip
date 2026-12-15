@@ -36,19 +36,22 @@ public:
         bool fsnipAssociated,
         const std::wstring& appVersion,
         const std::wstring& availableUpdateVersion,
-        SettingsCategory initialCategory = SettingsCategory::GeneralCapture);
+        SettingsCategory initialCategory = SettingsCategory::GeneralCapture,
+        bool isElevated = false);
 
     void syncState(
         const AppConfig& config,
         bool autoStartEnabled,
         bool fsnipAssociated,
         const std::wstring& availableUpdateVersion,
-        const std::wstring& statusBanner = L"");
+        const std::wstring& statusBanner = L"",
+        bool isElevated = false);
 
     void refreshFolderStats();
     void applyTheme();
     void hide();
     bool isVisible() const noexcept;
+    HWND hwnd() const noexcept { return hwnd_; }
 
     void renderToTarget(ID2D1RenderTarget* rt, int width, int height, bool isMaximized = false);
 
@@ -59,7 +62,8 @@ public:
         const std::wstring& appVersion,
         const std::wstring& availableUpdateVersion,
         SettingsCategory category,
-        const FolderUsageStats& stats);
+        const FolderUsageStats& stats,
+        bool isElevated = false);
 
 private:
     static constexpr float kSidebarW = 212.0f;
@@ -99,6 +103,7 @@ private:
     AppConfig config_{};
     bool autoStartEnabled_ = false;
     bool fsnipAssociated_ = false;
+    bool isElevated_ = false;
     std::wstring appVersion_ = L"1.3.2";
     std::wstring availableUpdateVersion_;
     FolderUsageStats folderStats_{};

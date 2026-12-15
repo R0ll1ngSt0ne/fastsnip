@@ -137,6 +137,50 @@ jobs:
         run: |
           ctest --test-dir build --output-on-failure -V
 
+      - name: Detect SignPath code-signing configuration
+        id: signpath_cfg
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORG_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+        run: |
+          $enabled = (-not [string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN)) -and (-not [string]::IsNullOrWhiteSpace($env:SIGNPATH_ORG_ID))
+          if ($enabled) {
+            echo "enabled=true" >> $env:GITHUB_OUTPUT
+            Write-Host "SignPath code signing is ENABLED (Organization configured)."
+          } else {
+            echo "enabled=false" >> $env:GITHUB_OUTPUT
+            Write-Host "SignPath code signing not configured yet (SIGNPATH_ORGANIZATION_ID / SIGNPATH_API_TOKEN unset) — publishing unsigned release artifacts."
+          }
+
+      - name: Upload unsigned inner binaries for SignPath (Stage 1)
+        if: steps.signpath_cfg.outputs.enabled == 'true'
+        id: upload_unsigned_binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: fastsnip-unsigned-binaries-${{ needs.semantic-version.outputs.version }}
+          path: |
+            build/FastSnip.exe
+            build/FastSnipShellExt.dll
+          retention-days: 1
+
+      - name: Sign inner binaries via SignPath (Stage 1)
+        if: steps.signpath_cfg.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: "${{ vars.SIGNPATH_PROJECT_SLUG || 'fastsnip' }}"
+          signing-policy-slug: "${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}"
+          artifact-configuration-slug: "${{ vars.SIGNPATH_BINARIES_ARTIFACT_CONFIG || 'fastsnip-binaries' }}"
+          github-artifact-id: ${{ steps.upload_unsigned_binaries.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-binaries
+
+      - name: Verify & apply signed inner binaries (Stage 1)
+        if: steps.signpath_cfg.outputs.enabled == 'true'
+        run: |
+          pwsh -File scripts/apply_signed_artifacts.ps1 -Stage Binaries -SignedDir signed-binaries -TargetDir build
+
       - name: Ensure Inno Setup 6 is available
         run: |
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
@@ -147,6 +191,33 @@ jobs:
       - name: Package Windows Installer & Portable ZIP
         run: |
           pwsh -File scripts/package_release.ps1 -Version "${{ needs.semantic-version.outputs.version }}" -BuildDir build -OutputDir dist -RequireInstaller
+
+      - name: Upload unsigned installer for SignPath (Stage 2)
+        if: steps.signpath_cfg.outputs.enabled == 'true'
+        id: upload_unsigned_installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: fastsnip-unsigned-installer-${{ needs.semantic-version.outputs.version }}
+          path: dist/FastSnip-Setup-${{ needs.semantic-version.outputs.version }}-x64.exe
+          retention-days: 1
+
+      - name: Sign Windows Installer via SignPath (Stage 2)
+        if: steps.signpath_cfg.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: "${{ vars.SIGNPATH_PROJECT_SLUG || 'fastsnip' }}"
+          signing-policy-slug: "${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}"
+          artifact-configuration-slug: "${{ vars.SIGNPATH_INSTALLER_ARTIFACT_CONFIG || 'fastsnip-installer' }}"
+          github-artifact-id: ${{ steps.upload_unsigned_installer.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-installer
+
+      - name: Verify & apply signed installer + update SHA256SUMS (Stage 2)
+        if: steps.signpath_cfg.outputs.enabled == 'true'
+        run: |
+          pwsh -File scripts/apply_signed_artifacts.ps1 -Stage Installer -SignedDir signed-installer -TargetDir dist -Version "${{ needs.semantic-version.outputs.version }}"
 
       - name: Publish GitHub Release (${{ needs.semantic-version.outputs.tag }})
         uses: softprops/action-gh-release@v2

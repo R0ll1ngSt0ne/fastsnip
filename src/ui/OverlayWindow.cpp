@@ -263,7 +263,7 @@ void OverlayWindow::cancel() {
 void OverlayWindow::completeSelection(bool openEditor) {
     if (!active_) return;
     PixelRect crop = selection_.clampedTo(session_.virtualDesktop.width, session_.virtualDesktop.height);
-    if (crop.width < 4 || crop.height < 4) {
+    if (crop.width < 1 || crop.height < 1) {
         cancel();
         return;
     }
@@ -540,9 +540,9 @@ void OverlayWindow::render() {
         rt_->FillRectangle(D2D1::RectF(0.0f, t, l, b), dimBrush.Get());
         rt_->FillRectangle(D2D1::RectF(r, t, w, b), dimBrush.Get());
 
-        // Crisp 2-tone border
+        // Crisp 2-tone border strictly OUTSIDE [l, r) x [t, b) so zero selected pixels are overlaid
         rt_->DrawRectangle(D2D1::RectF(l - 1.5f, t - 1.5f, r + 1.5f, b + 1.5f), shadowBrush.Get(), 1.0f);
-        rt_->DrawRectangle(D2D1::RectF(l - 0.5f, t - 0.5f, r + 0.5f, b + 0.5f), accentBrush.Get(), 1.5f);
+        rt_->DrawRectangle(D2D1::RectF(l - 0.5f, t - 0.5f, r + 0.5f, b + 0.5f), accentBrush.Get(), 1.0f);
 
         if (fineTuneMode_) {
             const float hs = 4.0f;
@@ -585,8 +585,9 @@ void OverlayWindow::render() {
         if (!hoveringHudBar_) {
             ComPtr<ID2D1SolidColorBrush> guideBrush;
             rt_->CreateSolidColorBrush(D2D1::ColorF(0.18f, 0.78f, 1.0f, 0.35f), &guideBrush);
-            rt_->DrawLine(D2D1::Point2F(static_cast<float>(cursorX_) + 0.5f, 0.0f), D2D1::Point2F(static_cast<float>(cursorX_) + 0.5f, h), guideBrush.Get(), 1.0f);
-            rt_->DrawLine(D2D1::Point2F(0.0f, static_cast<float>(cursorY_) + 0.5f), D2D1::Point2F(w, static_cast<float>(cursorY_) + 0.5f), guideBrush.Get(), 1.0f);
+            // Align pre-drag guides directly outside pixel corner (cursorX_, cursorY_) matching selection border
+            rt_->DrawLine(D2D1::Point2F(static_cast<float>(cursorX_) - 0.5f, 0.0f), D2D1::Point2F(static_cast<float>(cursorX_) - 0.5f, h), guideBrush.Get(), 1.0f);
+            rt_->DrawLine(D2D1::Point2F(0.0f, static_cast<float>(cursorY_) - 0.5f), D2D1::Point2F(w, static_cast<float>(cursorY_) - 0.5f), guideBrush.Get(), 1.0f);
         }
     }
 
@@ -595,6 +596,7 @@ void OverlayWindow::render() {
     }
 
     if (dragMode_ != DragMode::Moving && !hoveringHudBar_ && loupeFrameIdx < session_.frames.size()) {
+        const PixelRect* activeSel = (hasSelection_ && !selection_.isEmpty()) ? &selection_ : nullptr;
         hudRenderer_.drawMagnifier(
             rt_.Get(),
             loupePrimary,
@@ -607,7 +609,8 @@ void OverlayWindow::render() {
             loupeSecondaryOpacity,
             loupeOutline,
             outlineScale_,
-            precision_.isActive());
+            precision_.isActive(),
+            activeSel);
     }
     if (isBurst) {
         // While dragging a selection across the Multi-Frame Bar's edge, auto-dodge it to the opposite edge!
@@ -823,7 +826,7 @@ LRESULT OverlayWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             const DragMode finishedMode = dragMode_;
             dragMode_ = DragMode::None;
 
-            if (selection_.width < 4 || selection_.height < 4) {
+            if (selection_.width < 1 || selection_.height < 1) {
                 hasSelection_ = false;
                 fineTuneMode_ = false;
                 render();
@@ -916,7 +919,7 @@ LRESULT OverlayWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                     return 0;
                 case VK_LEFT:
                     if (fineTuneMode_ && hasSelection_) {
-                        if (shift) selection_.width = std::max(4, selection_.width - 1);
+                        if (shift) selection_.width = std::max(1, selection_.width - 1);
                         else selection_.x = std::max(0, selection_.x - 1);
                         render();
                     } else {
@@ -934,7 +937,7 @@ LRESULT OverlayWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                     return 0;
                 case VK_UP:
                     if (fineTuneMode_ && hasSelection_) {
-                        if (shift) selection_.height = std::max(4, selection_.height - 1);
+                        if (shift) selection_.height = std::max(1, selection_.height - 1);
                         else selection_.y = std::max(0, selection_.y - 1);
                         render();
                     }

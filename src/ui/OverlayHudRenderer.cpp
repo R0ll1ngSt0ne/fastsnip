@@ -160,6 +160,51 @@ OverlayHudAction OverlayHudRenderer::hitTestMultiFrameBar(const OverlayHudLayout
     return OverlayHudAction::None;
 }
 
+LoupeGeometry OverlayHudRenderer::computeLoupeGeometry(
+    int fbWInt,
+    int fbHInt,
+    int rtW,
+    int rtH,
+    float cx,
+    float cy,
+    bool precisionActive) noexcept {
+    constexpr float kLoupeSize = 128.0f;
+    constexpr float kInfoH = 38.0f;
+    constexpr float kPrecisionH = 18.0f;
+    constexpr int kZoom = 8;
+    constexpr float kHalfSrc = (kLoupeSize / static_cast<float>(kZoom)) * 0.5f;
+
+    LoupeGeometry g{};
+    g.totalH = kLoupeSize + kInfoH + (precisionActive ? kPrecisionH : 0.0f);
+
+    float lx = cx + 22.0f;
+    float ly = cy + 22.0f;
+    if (lx + kLoupeSize + 8.0f > static_cast<float>(rtW)) lx = cx - kLoupeSize - 22.0f;
+    if (ly + g.totalH + 8.0f > static_cast<float>(rtH)) ly = cy - g.totalH - 22.0f;
+    lx = std::clamp(lx, 6.0f, std::max(6.0f, static_cast<float>(rtW) - kLoupeSize - 6.0f));
+    ly = std::clamp(ly, 6.0f, std::max(6.0f, static_cast<float>(rtH) - g.totalH - 6.0f));
+
+    g.loupeRect = D2D1::RectF(lx, ly, lx + kLoupeSize, ly + kLoupeSize);
+    g.infoRect = D2D1::RectF(lx, ly + kLoupeSize, lx + kLoupeSize, ly + kLoupeSize + kInfoH);
+
+    const float fbW = static_cast<float>(std::max(1, fbWInt));
+    const float fbH = static_cast<float>(std::max(1, fbHInt));
+    const float cornerX = std::clamp(std::floor(cx), 0.0f, fbW);
+    const float cornerY = std::clamp(std::floor(cy), 0.0f, fbH);
+    const float srcW = std::min(fbW, kHalfSrc * 2.0f);
+    const float srcH = std::min(fbH, kHalfSrc * 2.0f);
+    // Center strictly on pixel corner (cornerX, cornerY) — zero +0.5px pixel-center shift —
+    // so grid lines and the target crosshair sit exactly on the pixel cut boundary.
+    const float srcLeft = std::clamp(cornerX - kHalfSrc, 0.0f, std::max(0.0f, fbW - srcW));
+    const float srcTop = std::clamp(cornerY - kHalfSrc, 0.0f, std::max(0.0f, fbH - srcH));
+    g.srcRect = D2D1::RectF(srcLeft, srcTop, srcLeft + srcW, srcTop + srcH);
+    g.scaleX = (srcW > 0.0f) ? (kLoupeSize / srcW) : static_cast<float>(kZoom);
+    g.scaleY = (srcH > 0.0f) ? (kLoupeSize / srcH) : static_cast<float>(kZoom);
+    g.cornerScreenX = lx + (cornerX - srcLeft) * g.scaleX;
+    g.cornerScreenY = ly + (cornerY - srcTop) * g.scaleY;
+    return g;
+}
+
 void OverlayHudRenderer::drawMagnifier(
     ID2D1RenderTarget* rt,
     ID2D1Bitmap* primaryBitmap,
@@ -172,27 +217,18 @@ void OverlayHudRenderer::drawMagnifier(
     float secondaryOpacity,
     ID2D1Bitmap* outlineBitmap,
     int outlineScale,
-    bool precisionActive) const {
+    bool precisionActive,
+    const PixelRect* activeSelection) const {
     if (!rt || !primaryBitmap || !fb.isValid()) return;
 
-    constexpr float kLoupeSize = 128.0f;
-    constexpr float kInfoH = 38.0f;
-    constexpr float kPrecisionH = 18.0f;
-    constexpr int kZoom = 8;
-    constexpr float kHalfSrc = (kLoupeSize / static_cast<float>(kZoom)) * 0.5f;
-    const float totalH = kLoupeSize + kInfoH + (precisionActive ? kPrecisionH : 0.0f);
+    const LoupeGeometry g = computeLoupeGeometry(fb.width, fb.height, rtW, rtH, cx, cy, precisionActive);
+    const float lx = g.loupeRect.left;
+    const float ly = g.loupeRect.top;
+    const float kLoupeSize = g.loupeRect.right - g.loupeRect.left;
+    const float kInfoH = g.infoRect.bottom - g.infoRect.top;
 
-    float lx = cx + 22.0f;
-    float ly = cy + 22.0f;
-    if (lx + kLoupeSize + 8.0f > static_cast<float>(rtW)) lx = cx - kLoupeSize - 22.0f;
-    if (ly + totalH + 8.0f > static_cast<float>(rtH)) ly = cy - totalH - 22.0f;
-    lx = std::clamp(lx, 6.0f, static_cast<float>(rtW) - kLoupeSize - 6.0f);
-    ly = std::clamp(ly, 6.0f, static_cast<float>(rtH) - totalH - 6.0f);
-
-    const D2D1_RECT_F loupeRect = D2D1::RectF(lx, ly, lx + kLoupeSize, ly + kLoupeSize);
-    const D2D1_RECT_F infoRect = D2D1::RectF(lx, ly + kLoupeSize, lx + kLoupeSize, ly + kLoupeSize + kInfoH);
-
-    ComPtr<ID2D1SolidColorBrush> bgBrush, borderBrush, whiteBrush, gridBrush, accentBrush, precBgBrush, precFgBrush;
+    ComPtr<ID2D1SolidColorBrush> bgBrush, borderBrush, whiteBrush, gridBrush, accentBrush, shadowBrush, selBrush;
+    ComPtr<ID2D1SolidColorBrush> precBgBrush, precFgBrush;
     rt->CreateSolidColorBrush(D2D1::ColorF(0.06f, 0.08f, 0.12f, 0.94f), &bgBrush);
     rt->CreateSolidColorBrush(
         precisionActive ? D2D1::ColorF(0.98f, 0.75f, 0.14f, 0.98f) : D2D1::ColorF(0.22f, 0.78f, 1.0f, 0.95f),
@@ -202,65 +238,83 @@ void OverlayHudRenderer::drawMagnifier(
     rt->CreateSolidColorBrush(
         precisionActive ? D2D1::ColorF(0.98f, 0.75f, 0.14f, 0.98f) : D2D1::ColorF(1.0f, 0.30f, 0.30f, 0.95f),
         &accentBrush);
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.80f), &shadowBrush);
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.18f, 0.78f, 1.0f, 0.95f), &selBrush);
 
-    const int px = std::clamp(static_cast<int>(cx), 0, fb.width - 1);
-    const int py = std::clamp(static_cast<int>(cy), 0, fb.height - 1);
-    const float fbW = static_cast<float>(fb.width);
-    const float fbH = static_cast<float>(fb.height);
-    const float srcW = std::min(fbW, kHalfSrc * 2.0f);
-    const float srcH = std::min(fbH, kHalfSrc * 2.0f);
-    const float srcLeft = std::clamp((static_cast<float>(px) + 0.5f) - kHalfSrc, 0.0f, std::max(0.0f, fbW - srcW));
-    const float srcTop = std::clamp((static_cast<float>(py) + 0.5f) - kHalfSrc, 0.0f, std::max(0.0f, fbH - srcH));
-    const D2D1_RECT_F srcRect = D2D1::RectF(srcLeft, srcTop, srcLeft + srcW, srcTop + srcH);
-
-    rt->FillRectangle(loupeRect, bgBrush.Get());
-    rt->DrawBitmap(primaryBitmap, loupeRect, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, srcRect);
+    rt->FillRectangle(g.loupeRect, bgBrush.Get());
+    rt->DrawBitmap(primaryBitmap, g.loupeRect, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, g.srcRect);
     if (secondaryBitmap && secondaryOpacity > 0.0f) {
-        rt->DrawBitmap(secondaryBitmap, loupeRect, secondaryOpacity, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, srcRect);
+        rt->DrawBitmap(secondaryBitmap, g.loupeRect, secondaryOpacity, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, g.srcRect);
     }
     if (outlineBitmap) {
         const float invScale = 1.0f / static_cast<float>(std::max(1, outlineScale));
         const auto bmpSz = outlineBitmap->GetPixelSize();
         const D2D1_RECT_F oSrc = D2D1::RectF(
-            std::clamp(srcRect.left * invScale, 0.0f, static_cast<float>(bmpSz.width)),
-            std::clamp(srcRect.top * invScale, 0.0f, static_cast<float>(bmpSz.height)),
-            std::clamp(srcRect.right * invScale, 0.0f, static_cast<float>(bmpSz.width)),
-            std::clamp(srcRect.bottom * invScale, 0.0f, static_cast<float>(bmpSz.height)));
+            std::clamp(g.srcRect.left * invScale, 0.0f, static_cast<float>(bmpSz.width)),
+            std::clamp(g.srcRect.top * invScale, 0.0f, static_cast<float>(bmpSz.height)),
+            std::clamp(g.srcRect.right * invScale, 0.0f, static_cast<float>(bmpSz.width)),
+            std::clamp(g.srcRect.bottom * invScale, 0.0f, static_cast<float>(bmpSz.height)));
         if (oSrc.right > oSrc.left && oSrc.bottom > oSrc.top) {
-            rt->DrawBitmap(outlineBitmap, loupeRect, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, oSrc);
+            rt->DrawBitmap(outlineBitmap, g.loupeRect, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, oSrc);
         }
     }
 
-    const float scaleX = (srcW > 0.0f) ? (kLoupeSize / srcW) : static_cast<float>(kZoom);
-    const float scaleY = (srcH > 0.0f) ? (kLoupeSize / srcH) : static_cast<float>(kZoom);
-    const float firstGx = (std::ceil(srcLeft) - srcLeft) * scaleX;
-    for (float step = firstGx; step < kLoupeSize; step += scaleX) {
+    const float firstGx = (std::ceil(g.srcRect.left) - g.srcRect.left) * g.scaleX;
+    for (float step = firstGx; step < kLoupeSize; step += g.scaleX) {
         if (step > 0.5f) {
             rt->DrawLine(D2D1::Point2F(lx + step, ly), D2D1::Point2F(lx + step, ly + kLoupeSize), gridBrush.Get(), 0.75f);
         }
     }
-    const float firstGy = (std::ceil(srcTop) - srcTop) * scaleY;
-    for (float step = firstGy; step < kLoupeSize; step += scaleY) {
+    const float firstGy = (std::ceil(g.srcRect.top) - g.srcRect.top) * g.scaleY;
+    for (float step = firstGy; step < kLoupeSize; step += g.scaleY) {
         if (step > 0.5f) {
             rt->DrawLine(D2D1::Point2F(lx, ly + step), D2D1::Point2F(lx + kLoupeSize, ly + step), gridBrush.Get(), 0.75f);
         }
     }
 
-    const float pxLeft = lx + (static_cast<float>(px) - srcLeft) * scaleX;
-    const float pxTop = ly + (static_cast<float>(py) - srcTop) * scaleY;
-    rt->DrawRectangle(
-        D2D1::RectF(pxLeft, pxTop, pxLeft + scaleX, pxTop + scaleY),
+    rt->PushAxisAlignedClip(g.loupeRect, D2D1_ANTIALIAS_MODE_ALIASED);
+    if (activeSelection && !activeSelection->isEmpty()) {
+        const float sl = lx + (static_cast<float>(activeSelection->x) - g.srcRect.left) * g.scaleX;
+        const float st = ly + (static_cast<float>(activeSelection->y) - g.srcRect.top) * g.scaleY;
+        const float sr = lx + (static_cast<float>(activeSelection->right()) - g.srcRect.left) * g.scaleX;
+        const float sb = ly + (static_cast<float>(activeSelection->bottom()) - g.srcRect.top) * g.scaleY;
+        rt->DrawRectangle(D2D1::RectF(sl, st, sr, sb), selBrush.Get(), 1.5f);
+    }
+
+    // Pixel-corner crosshair strictly on the grid boundary intersection (never overlays pixel interiors!)
+    constexpr float kCrossArm = 20.0f;
+    rt->DrawLine(
+        D2D1::Point2F(g.cornerScreenX - kCrossArm, g.cornerScreenY),
+        D2D1::Point2F(g.cornerScreenX + kCrossArm, g.cornerScreenY),
+        shadowBrush.Get(),
+        3.0f);
+    rt->DrawLine(
+        D2D1::Point2F(g.cornerScreenX, g.cornerScreenY - kCrossArm),
+        D2D1::Point2F(g.cornerScreenX, g.cornerScreenY + kCrossArm),
+        shadowBrush.Get(),
+        3.0f);
+    rt->DrawLine(
+        D2D1::Point2F(g.cornerScreenX - kCrossArm, g.cornerScreenY),
+        D2D1::Point2F(g.cornerScreenX + kCrossArm, g.cornerScreenY),
         accentBrush.Get(),
         1.5f);
+    rt->DrawLine(
+        D2D1::Point2F(g.cornerScreenX, g.cornerScreenY - kCrossArm),
+        D2D1::Point2F(g.cornerScreenX, g.cornerScreenY + kCrossArm),
+        accentBrush.Get(),
+        1.5f);
+    rt->PopAxisAlignedClip();
 
-    rt->FillRectangle(infoRect, bgBrush.Get());
+    rt->FillRectangle(g.infoRect, bgBrush.Get());
+    const int px = std::clamp(static_cast<int>(cx), 0, fb.width - 1);
+    const int py = std::clamp(static_cast<int>(cy), 0, fb.height - 1);
     const uint32_t argb = fb.sampleArgb(px, py);
     const uint8_t r = static_cast<uint8_t>((argb >> 16) & 0xFF);
-    const uint8_t g = static_cast<uint8_t>((argb >> 8) & 0xFF);
+    const uint8_t gChan = static_cast<uint8_t>((argb >> 8) & 0xFF);
     const uint8_t b = static_cast<uint8_t>(argb & 0xFF);
 
     ComPtr<ID2D1SolidColorBrush> swatchBrush;
-    rt->CreateSolidColorBrush(D2D1::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, 1.0f), &swatchBrush);
+    rt->CreateSolidColorBrush(D2D1::ColorF(r / 255.0f, gChan / 255.0f, b / 255.0f, 1.0f), &swatchBrush);
     const D2D1_RECT_F swatchRect = D2D1::RectF(lx + 8.0f, ly + kLoupeSize + 10.0f, lx + 24.0f, ly + kLoupeSize + 26.0f);
     rt->FillRectangle(swatchRect, swatchBrush.Get());
     rt->DrawRectangle(swatchRect, whiteBrush.Get(), 1.0f);
@@ -269,7 +323,7 @@ void OverlayHudRenderer::drawMagnifier(
     oss << L"(" << px << L", " << py << L")\n#"
         << std::uppercase << std::hex << std::setfill(L'0')
         << std::setw(2) << static_cast<int>(r)
-        << std::setw(2) << static_cast<int>(g)
+        << std::setw(2) << static_cast<int>(gChan)
         << std::setw(2) << static_cast<int>(b);
     const std::wstring info = oss.str();
     auto fmt = d2d_.createTextFormat(11.0f, false, L"Consolas");
@@ -283,7 +337,7 @@ void OverlayHudRenderer::drawMagnifier(
     }
 
     if (precisionActive) {
-        const D2D1_RECT_F precRect = D2D1::RectF(lx, ly + kLoupeSize + kInfoH, lx + kLoupeSize, ly + totalH);
+        const D2D1_RECT_F precRect = D2D1::RectF(lx, ly + kLoupeSize + kInfoH, lx + kLoupeSize, ly + g.totalH);
         rt->CreateSolidColorBrush(D2D1::ColorF(0.27f, 0.14f, 0.02f, 0.96f), &precBgBrush);
         rt->CreateSolidColorBrush(D2D1::ColorF(0.99f, 0.84f, 0.32f, 1.0f), &precFgBrush);
         rt->FillRectangle(precRect, precBgBrush.Get());
@@ -296,15 +350,16 @@ void OverlayHudRenderer::drawMagnifier(
     }
 
     rt->DrawRectangle(
-        D2D1::RectF(lx, ly, lx + kLoupeSize, ly + totalH),
+        D2D1::RectF(lx, ly, lx + kLoupeSize, ly + g.totalH),
         borderBrush.Get(),
         precisionActive ? 2.0f : 1.5f);
 }
 
 void OverlayHudRenderer::drawPrecisionCrosshair(ID2D1RenderTarget* rt, float cx, float cy) const {
     if (!rt) return;
-    const float x = std::floor(cx) + 0.5f;
-    const float y = std::floor(cy) + 0.5f;
+    // Align strictly to the pixel corner (floor(cx), floor(cy)) so the 4 adjacent pixels stay unobscured.
+    const float x = std::floor(cx);
+    const float y = std::floor(cy);
     constexpr float kGap = 4.0f;
     constexpr float kArm = 14.0f;
 

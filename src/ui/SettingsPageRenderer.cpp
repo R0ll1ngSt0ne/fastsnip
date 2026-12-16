@@ -43,7 +43,7 @@ void SettingsPageRenderer::renderPageHeader(
             widgets_.drawPageHeader(rt, x, y, w, L"General & Capture", L"Configure theme appearance, startup behavior, file associations, and burst defaults.");
             break;
         case SettingsCategory::Toolbar:
-            widgets_.drawPageHeader(rt, x, y, w, L"Toolbar Icons", L"Choose which annotation, transform, and quick-action icons appear on the Editor toolbar. All actions remain in the top menu bar.");
+            widgets_.drawPageHeader(rt, x, y, w, L"Toolbar Icons", L"Choose which tools and action buttons appear on the Editor toolbar (all remain in menus).");
             break;
         case SettingsCategory::AutoSaveQueue:
             widgets_.drawPageHeader(rt, x, y, w, L"Auto-Save Queue", L"Persist screenshots asynchronously on a dedicated background thread with zero UI delay.");
@@ -215,13 +215,14 @@ float SettingsPageRenderer::renderToolbarCards(
     float w,
     const SettingsPageContext& ctx) const {
     auto addToggle = [&](ID2D1RenderTarget* t, float ix, float cy, float iw, int hitId,
+                         const std::vector<IconId>& icons,
                          const wchar_t* title, const wchar_t* sub, bool ToolbarConfig::* member, bool withDiv) -> float {
         if (withDiv) cy = widgets_.drawDivider(t, ix, cy, iw);
         const bool current = ctx.config->toolbar.*member;
         return widgets_.drawToggleRow(t, ix, cy, iw, hitId, title, sub, current, [ctx, member]() {
             ctx.config->toolbar.*member = !(ctx.config->toolbar.*member);
             ctx.commitConfigChange(L"Toolbar updated");
-        });
+        }, icons);
     };
 
     y = widgets_.drawCard(rt, x, y, w, L"QUICK PRESETS", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
@@ -240,41 +241,41 @@ float SettingsPageRenderer::renderToolbarCards(
 
     y = widgets_.drawCard(rt, x, y, w, L"TRANSFORMS & IMAGE EDITING", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
         float cy = iy;
-        cy = addToggle(t, ix, cy, iw, 510, L"Visual Free Transform (Q / Ctrl+T)", L"Interactive on-canvas rotate, translate, and scale handles with editable value boxes", &ToolbarConfig::showFreeTransform, false);
-        cy = addToggle(t, ix, cy, iw, 511, L"Clone Stamp Tool (S)", L"Non-destructive Alt+Click pixel cloning brush", &ToolbarConfig::showCloneStamp, true);
-        cy = addToggle(t, ix, cy, iw, 512, L"Crop Canvas (C)", L"Interactive canvas cropping tool", &ToolbarConfig::showCrop, true);
-        cy = addToggle(t, ix, cy, iw, 513, L"Jagged Edge Tear (J)", L"Torn paper border and horizontal/vertical split-cut tool", &ToolbarConfig::showTear, true);
-        cy = addToggle(t, ix, cy, iw, 514, L"Resize Image Button (Ctrl+Alt+I)", L"Quick non-destructive Resize dialog with scale drag bar", &ToolbarConfig::showResizeBtn, true);
-        cy = addToggle(t, ix, cy, iw, 515, L"Rotate 90° ↻ & ↺ Buttons", L"One-click non-destructive clockwise and counter-clockwise rotation", &ToolbarConfig::showRotateButtons, true);
-        cy = addToggle(t, ix, cy, iw, 516, L"Flip Horizontal & Vertical Buttons", L"One-click non-destructive horizontal and vertical mirror buttons", &ToolbarConfig::showFlipButtons, true);
-        cy = addToggle(t, ix, cy, iw, 517, L"Reset Image Transforms Button", L"Restores the untouched original lossless image layer in one click", &ToolbarConfig::showResetTransformBtn, true);
+        cy = addToggle(t, ix, cy, iw, 510, {IconId::TransformRegion}, L"Visual Free Transform (Q / Ctrl+T)", L"Interactive on-canvas rotate, translate, and scale handles with editable value boxes", &ToolbarConfig::showFreeTransform, false);
+        cy = addToggle(t, ix, cy, iw, 511, {IconId::CloneStamp}, L"Clone Stamp Tool (S)", L"Non-destructive Alt+Click pixel cloning brush", &ToolbarConfig::showCloneStamp, true);
+        cy = addToggle(t, ix, cy, iw, 512, {IconId::Crop}, L"Crop Canvas (C)", L"Interactive canvas cropping tool", &ToolbarConfig::showCrop, true);
+        cy = addToggle(t, ix, cy, iw, 513, {IconId::Tear}, L"Jagged Edge Tear (J)", L"Torn paper border and horizontal/vertical split-cut tool", &ToolbarConfig::showTear, true);
+        cy = addToggle(t, ix, cy, iw, 514, {IconId::Resize}, L"Resize Image Button (Ctrl+Alt+I)", L"Quick non-destructive Resize dialog with scale drag bar", &ToolbarConfig::showResizeBtn, true);
+        cy = addToggle(t, ix, cy, iw, 515, {IconId::RotateCCW, IconId::RotateCW}, L"Rotate 90° ↺ & ↻ Buttons", L"One-click non-destructive counter-clockwise and clockwise rotation", &ToolbarConfig::showRotateButtons, true);
+        cy = addToggle(t, ix, cy, iw, 516, {IconId::FlipH, IconId::FlipV}, L"Flip Horizontal & Vertical Buttons", L"One-click non-destructive horizontal and vertical mirror buttons", &ToolbarConfig::showFlipButtons, true);
+        cy = addToggle(t, ix, cy, iw, 517, {IconId::ResetTransform}, L"Reset Image Transforms Button", L"Restores the untouched original lossless image layer in one click", &ToolbarConfig::showResetTransformBtn, true);
         return cy;
     });
 
     y = widgets_.drawCard(rt, x, y, w, L"ANNOTATION TOOLS", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
         float cy = iy;
-        cy = addToggle(t, ix, cy, iw, 520, L"Select / Region Copy (V)", L"Select annotations or drag a region to copy, crop, or transform", &ToolbarConfig::showSelect, false);
-        cy = addToggle(t, ix, cy, iw, 521, L"Arrow (A)", L"Crisp directional callout arrow", &ToolbarConfig::showArrow, true);
-        cy = addToggle(t, ix, cy, iw, 522, L"Freehand Pen (P)", L"Smooth pressure-clean freehand drawing brush", &ToolbarConfig::showPen, true);
-        cy = addToggle(t, ix, cy, iw, 523, L"Highlighter (H)", L"Translucent marker highlight stroke", &ToolbarConfig::showHighlighter, true);
-        cy = addToggle(t, ix, cy, iw, 524, L"Line (L)", L"Straight vector line", &ToolbarConfig::showLine, true);
-        cy = addToggle(t, ix, cy, iw, 525, L"Rectangle (R)", L"Outlined or translucent-filled rectangle", &ToolbarConfig::showRect, true);
-        cy = addToggle(t, ix, cy, iw, 526, L"Ellipse (E)", L"Outlined or translucent-filled ellipse", &ToolbarConfig::showEllipse, true);
-        cy = addToggle(t, ix, cy, iw, 527, L"Text Label (T)", L"Inline editable text callout with optional backdrop pill", &ToolbarConfig::showText, true);
-        cy = addToggle(t, ix, cy, iw, 528, L"Step Number Badge (N)", L"Auto-incrementing numbered badges with auto-renumbering on delete", &ToolbarConfig::showStepBadge, true);
-        cy = addToggle(t, ix, cy, iw, 529, L"Pixelate / Redact (B)", L"Mosaic blur redaction box with adjustable block size", &ToolbarConfig::showPixelate, true);
-        cy = addToggle(t, ix, cy, iw, 530, L"Circular Eraser (X)", L"Selective annotation mask, pixel eraser, or whole-object delete", &ToolbarConfig::showEraser, true);
+        cy = addToggle(t, ix, cy, iw, 520, {IconId::Select}, L"Select / Region Copy (V)", L"Select annotations or drag a region to copy, crop, or transform", &ToolbarConfig::showSelect, false);
+        cy = addToggle(t, ix, cy, iw, 521, {IconId::Arrow}, L"Arrow (A)", L"Crisp directional callout arrow", &ToolbarConfig::showArrow, true);
+        cy = addToggle(t, ix, cy, iw, 522, {IconId::Pen}, L"Freehand Pen (P)", L"Smooth pressure-clean freehand drawing brush", &ToolbarConfig::showPen, true);
+        cy = addToggle(t, ix, cy, iw, 523, {IconId::Highlighter}, L"Highlighter (H)", L"Translucent marker highlight stroke", &ToolbarConfig::showHighlighter, true);
+        cy = addToggle(t, ix, cy, iw, 524, {IconId::Line}, L"Line (L)", L"Straight vector line", &ToolbarConfig::showLine, true);
+        cy = addToggle(t, ix, cy, iw, 525, {IconId::Rect}, L"Rectangle (R)", L"Outlined or translucent-filled rectangle", &ToolbarConfig::showRect, true);
+        cy = addToggle(t, ix, cy, iw, 526, {IconId::Ellipse}, L"Ellipse (E)", L"Outlined or translucent-filled ellipse", &ToolbarConfig::showEllipse, true);
+        cy = addToggle(t, ix, cy, iw, 527, {IconId::Text}, L"Text Label (T)", L"Inline editable text callout with optional backdrop pill", &ToolbarConfig::showText, true);
+        cy = addToggle(t, ix, cy, iw, 528, {IconId::StepBadge}, L"Step Number Badge (N)", L"Auto-incrementing numbered badges with auto-renumbering on delete", &ToolbarConfig::showStepBadge, true);
+        cy = addToggle(t, ix, cy, iw, 529, {IconId::Pixelate}, L"Pixelate / Redact (B)", L"Mosaic blur redaction box with adjustable block size", &ToolbarConfig::showPixelate, true);
+        cy = addToggle(t, ix, cy, iw, 530, {IconId::Eraser}, L"Circular Eraser (X)", L"Selective annotation mask, pixel eraser, or whole-object delete", &ToolbarConfig::showEraser, true);
         return cy;
     });
 
     y = widgets_.drawCard(rt, x, y, w, L"QUICK ACTIONS & VIEWER", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
         float cy = iy;
-        cy = addToggle(t, ix, cy, iw, 540, L"Recent Captures Sidebar Button (Ctrl+R)", L"Toggle recent captures thumbnail strip", &ToolbarConfig::showRecentsBtn, false);
-        cy = addToggle(t, ix, cy, iw, 541, L"Undo & Redo Buttons (Ctrl+Z / Ctrl+Y)", L"Quick history buttons on the toolbar", &ToolbarConfig::showUndoRedo, true);
-        cy = addToggle(t, ix, cy, iw, 542, L"Paste Image Button (Ctrl+V)", L"Open an image directly from the Windows clipboard", &ToolbarConfig::showPasteBtn, true);
-        cy = addToggle(t, ix, cy, iw, 543, L"Print Button (Ctrl+P)", L"Print the composited image via Windows Print Dialog", &ToolbarConfig::showPrintBtn, true);
-        cy = addToggle(t, ix, cy, iw, 544, L"Image Info & EXIF Button (Alt+Enter)", L"View dimensions, lossless layer info, and EXIF camera metadata", &ToolbarConfig::showImageInfoBtn, true);
-        cy = addToggle(t, ix, cy, iw, 545, L"Fullscreen Viewer Button (F11)", L"Toggle borderless distraction-free image viewer mode", &ToolbarConfig::showFullscreenBtn, true);
+        cy = addToggle(t, ix, cy, iw, 540, {IconId::Recents}, L"Recent Captures Sidebar Button (Ctrl+R)", L"Toggle recent captures thumbnail strip", &ToolbarConfig::showRecentsBtn, false);
+        cy = addToggle(t, ix, cy, iw, 541, {IconId::Undo, IconId::Redo}, L"Undo & Redo Buttons (Ctrl+Z / Ctrl+Y)", L"Quick history buttons on the toolbar", &ToolbarConfig::showUndoRedo, true);
+        cy = addToggle(t, ix, cy, iw, 542, {IconId::Paste}, L"Paste Image Button (Ctrl+V)", L"Open an image directly from the Windows clipboard", &ToolbarConfig::showPasteBtn, true);
+        cy = addToggle(t, ix, cy, iw, 543, {IconId::Print}, L"Print Button (Ctrl+P)", L"Print the composited image via Windows Print Dialog", &ToolbarConfig::showPrintBtn, true);
+        cy = addToggle(t, ix, cy, iw, 544, {IconId::Info}, L"Image Info & EXIF Button (Alt+Enter)", L"View dimensions, lossless layer info, and EXIF camera metadata", &ToolbarConfig::showImageInfoBtn, true);
+        cy = addToggle(t, ix, cy, iw, 545, {IconId::Fullscreen}, L"Fullscreen Viewer Button (F11)", L"Toggle borderless distraction-free image viewer mode", &ToolbarConfig::showFullscreenBtn, true);
         return cy;
     });
     return y;

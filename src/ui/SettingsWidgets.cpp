@@ -125,7 +125,8 @@ float SettingsWidgets::drawToggleRow(
     const std::wstring& title,
     const std::wstring& subtitle,
     bool checked,
-    std::function<void()> onToggle) {
+    std::function<void()> onToggle,
+    const std::vector<IconId>& leadingIcons) {
     const float rowH = subtitle.empty() ? 32.0f : 40.0f;
     if (!rt) return y + rowH;
 
@@ -147,6 +148,55 @@ float SettingsWidgets::drawToggleRow(
     rt->CreateSolidColorBrush(pal.toggleTrackOff, &trackOff);
     rt->CreateSolidColorBrush(pal.toggleThumb, &thumb);
 
+    float textLeft = x;
+    if (!leadingIcons.empty()) {
+        constexpr float kChipW = 46.0f;
+        constexpr float kChipH = 30.0f;
+        const float chipY = y + (rowH - kChipH) * 0.5f;
+        const D2D1_RECT_F chipRect = D2D1::RectF(x, chipY, x + kChipW, chipY + kChipH);
+        const D2D1_ROUNDED_RECT chipRR = D2D1::RoundedRect(chipRect, 7.0f, 7.0f);
+
+        ComPtr<ID2D1SolidColorBrush> chipBg, chipBorder, divLine;
+        const D2D1_COLOR_F bgCol = checked
+                                       ? D2D1::ColorF(pal.accent.r, pal.accent.g, pal.accent.b, pal.isDark ? 0.16f : 0.10f)
+                                       : pal.pillBg;
+        const D2D1_COLOR_F borderCol = checked
+                                           ? D2D1::ColorF(pal.accent.r, pal.accent.g, pal.accent.b, pal.isDark ? 0.48f : 0.36f)
+                                           : pal.border;
+        rt->CreateSolidColorBrush(bgCol, &chipBg);
+        rt->CreateSolidColorBrush(borderCol, &chipBorder);
+        rt->CreateSolidColorBrush(pal.subtleLine, &divLine);
+
+        rt->FillRoundedRectangle(chipRR, chipBg.Get());
+        rt->DrawRoundedRectangle(chipRR, chipBorder.Get(), 1.0f);
+
+        ID2D1SolidColorBrush* iconBrush = checked ? fg.Get() : muted.Get();
+        const float cy = chipY + kChipH * 0.5f;
+        if (leadingIcons.size() == 1) {
+            const float cx = x + kChipW * 0.5f;
+            drawVectorIcon(
+                rt, d2d_.d2dFactory(), leadingIcons[0],
+                D2D1::RectF(cx - 9.0f, cy - 9.0f, cx + 9.0f, cy + 9.0f),
+                iconBrush);
+        } else {
+            const float cx1 = x + 12.5f;
+            const float cx2 = x + kChipW - 12.5f;
+            drawVectorIcon(
+                rt, d2d_.d2dFactory(), leadingIcons[0],
+                D2D1::RectF(cx1 - 8.0f, cy - 8.0f, cx1 + 8.0f, cy + 8.0f),
+                iconBrush);
+            rt->DrawLine(
+                D2D1::Point2F(x + kChipW * 0.5f, chipY + 6.0f),
+                D2D1::Point2F(x + kChipW * 0.5f, chipY + kChipH - 6.0f),
+                divLine.Get(), 1.0f);
+            drawVectorIcon(
+                rt, d2d_.d2dFactory(), leadingIcons[1],
+                D2D1::RectF(cx2 - 8.0f, cy - 8.0f, cx2 + 8.0f, cy + 8.0f),
+                iconBrush);
+        }
+        textLeft = x + kChipW + 12.0f;
+    }
+
     const float swW = 42.0f;
     const float swH = 22.0f;
     const float swX = x + w - swW;
@@ -159,7 +209,7 @@ float SettingsWidgets::drawToggleRow(
             title.c_str(),
             static_cast<UINT32>(title.size()),
             fmt.Get(),
-            D2D1::RectF(x, subtitle.empty() ? y : y + 1.0f, textRight, subtitle.empty() ? y + rowH : y + 20.0f),
+            D2D1::RectF(textLeft, subtitle.empty() ? y : y + 1.0f, textRight, subtitle.empty() ? y + rowH : y + 20.0f),
             fg.Get());
     }
     if (!subtitle.empty()) {
@@ -168,7 +218,7 @@ float SettingsWidgets::drawToggleRow(
                 subtitle.c_str(),
                 static_cast<UINT32>(subtitle.size()),
                 subFmt.Get(),
-                D2D1::RectF(x, y + 20.5f, textRight, y + rowH),
+                D2D1::RectF(textLeft, y + 20.5f, textRight, y + rowH),
                 muted.Get());
         }
     }

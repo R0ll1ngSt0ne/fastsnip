@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/D2DContext.h"
+#include "ui/EditorTheme.h"
 
 #include <d2d1.h>
 #include <functional>
@@ -53,7 +54,8 @@ public:
     // Draws a subtle hairline separator inside a card. Returns next Y.
     float drawDivider(ID2D1RenderTarget* rt, float x, float y, float w) const;
 
-    // Draws a labeled row with a modern pill toggle switch aligned flush to [x .. x + w]. Returns exact bottom Y.
+    // Draws a labeled row with an optional leading toolbar icon preview chip (1 or 2 paired icons)
+    // and a modern pill toggle switch aligned flush to [x .. x + w]. Returns exact bottom Y.
     float drawToggleRow(
         ID2D1RenderTarget* rt,
         float x,
@@ -63,7 +65,8 @@ public:
         const std::wstring& title,
         const std::wstring& subtitle,
         bool checked,
-        std::function<void()> onToggle);
+        std::function<void()> onToggle,
+        const std::vector<IconId>& leadingIcons = {});
 
     // Draws a labeled horizontal/grid segmented option group aligned flush to [x .. x + w]. Returns exact bottom Y.
     float drawSegmentedRow(

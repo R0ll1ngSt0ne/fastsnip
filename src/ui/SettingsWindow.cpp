@@ -410,6 +410,26 @@ void SettingsWindow::renderToast(ID2D1RenderTarget* rt, float clientW, float cli
     rt->DrawTextLayout(D2D1::Point2F(x + 13.0f, y + 6.0f), layout.Get(), fg.Get());
 }
 
+bool SettingsWindow::dispatchClickAt(float mx, float my) {
+    std::function<void()> action;
+    for (const auto& item : hits_) {
+        if (mx >= item.rect.left && mx <= item.rect.right && my >= item.rect.top && my <= item.rect.bottom) {
+            action = item.onClick;
+            break;
+        }
+    }
+    if (!action) return false;
+    action();
+    return true;
+}
+
+std::optional<D2D1_RECT_F> SettingsWindow::hitRectForId(int hitId) const noexcept {
+    for (const auto& item : hits_) {
+        if (item.id == hitId) return item.rect;
+    }
+    return std::nullopt;
+}
+
 LRESULT CALLBACK SettingsWindow::wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     SettingsWindow* self = nullptr;
     if (msg == WM_NCCREATE) {
@@ -510,12 +530,7 @@ LRESULT SettingsWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_LBUTTONUP: {
             const float mx = static_cast<float>(GET_X_LPARAM(lParam));
             const float my = static_cast<float>(GET_Y_LPARAM(lParam));
-            for (const auto& item : hits_) {
-                if (mx >= item.rect.left && mx <= item.rect.right && my >= item.rect.top && my <= item.rect.bottom) {
-                    if (item.onClick) item.onClick();
-                    break;
-                }
-            }
+            dispatchClickAt(mx, my);
             return 0;
         }
         case WM_KEYDOWN:

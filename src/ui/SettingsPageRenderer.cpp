@@ -147,7 +147,7 @@ float SettingsPageRenderer::renderGeneralCards(
                     if (ctx.callbacks->onViewerRegistryToggled) ctx.callbacks->onViewerRegistryToggled(true);
                 }
                 if (ctx.callbacks->onOpenDefaultAppsSettings) ctx.callbacks->onOpenDefaultAppsSettings();
-                ctx.showToast(L"Opened Windows Default Apps — select FastSnip");
+                ctx.showToast(L"Opened Windows Default Apps — select FastSnip to set defaults");
             });
             cy += 36.0f;
             cy = widgets_.drawDivider(t, ix, cy, iw);

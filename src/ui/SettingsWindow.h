@@ -9,6 +9,7 @@
 #include <d2d1.h>
 #include <wrl/client.h>
 
+#include <optional>
 #include <string>
 #include <vector>
 #include <windows.h>
@@ -56,6 +57,13 @@ public:
     HWND hwnd() const noexcept { return hwnd_; }
 
     void renderToTarget(ID2D1RenderTarget* rt, int width, int height, bool isMaximized = false);
+
+    // Copies the matching hit callback out of `hits_` before invoking so re-entrant paints
+    // (e.g. ShellExecuteW / modal pickers / showToast) can never destroy the active closure.
+    bool dispatchClickAt(float mx, float my);
+
+    // Inspection helper for hit-test & re-entrancy regression tests.
+    std::optional<D2D1_RECT_F> hitRectForId(int hitId) const noexcept;
 
     void setStateForPreview(
         const AppConfig& config,

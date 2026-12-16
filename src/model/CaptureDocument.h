@@ -50,6 +50,9 @@ public:
     bool resetTransformActiveOrAll(bool applyToAll);
     void copyAnnotationsFromActiveToAll();
     bool deleteFrame(size_t idx);
+    // Permanently removes a completed review sheet without recording an undo snapshot that
+    // could resurrect it, while cleanly remapping single-frame undo/redo entries for remaining sheets.
+    bool removeFrameForReview(size_t idx);
 
 private:
     struct UndoEntry {

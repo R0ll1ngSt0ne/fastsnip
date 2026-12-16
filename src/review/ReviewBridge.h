@@ -47,6 +47,20 @@ public:
         const CaptureDocument& doc,
         const std::vector<TileFlag>& flags) const;
 
+    // Renders & saves a single review sheet (`<stem>_f<origFrameIndex>.png`) when closed progressively.
+    std::wstring saveSingleReviewSheetPng(
+        const ReviewSessionConfig& cfg,
+        int origFrameIndex,
+        const FrameDocument& frame,
+        const std::vector<TileFlag>& flags) const;
+
+    // Finalizes a per-sheet multi-sheet review: copies primary PNG to annotatedImagePath,
+    // atomically writes result.json with `sheetResults`, and signals cfg.doneEventName.
+    ReviewSubmitResult submitMultiSheetReviewResult(
+        const ReviewSessionConfig& cfg,
+        ReviewVerdict overallVerdict,
+        std::vector<ReviewSheetResult> completedSheets) const;
+
     // Helper: draws crisp tile-flag borders & corner badges onto any Direct2D render target
     // (shared between live canvas preview and exported annotated.png!).
     static void renderTileFlags(

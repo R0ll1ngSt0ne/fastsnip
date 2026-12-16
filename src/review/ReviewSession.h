@@ -53,12 +53,22 @@ struct TileFlag {
     std::wstring note;
 };
 
+struct ReviewSheetResult {
+    int frameIndex = 0; // Stable original 0-based sheet index from session manifest
+    std::wstring frameLabel;
+    ReviewVerdict verdict = ReviewVerdict::Approve;
+    std::wstring note;
+    std::wstring annotatedImagePath;
+    std::vector<TileFlag> tileFlags;
+    std::vector<Annotation> annotations;
+};
+
 struct ReviewSessionConfig {
     int schemaVersion = 1;
     std::wstring sessionId;
     std::wstring title = L"Visual Review";
     std::wstring subtitle;
-    std::wstring mode = L"single"; // "single", "grid", "compare"
+    std::wstring mode = L"single"; // "single", "grid", "compare", "sheets"
     std::vector<std::wstring> images;
     std::vector<std::wstring> frameLabels;
     std::wstring resultPath;
@@ -69,7 +79,12 @@ struct ReviewSessionConfig {
     std::vector<TileFlag> preFlags;
 
     bool hasGrid() const noexcept { return grid.has_value() && grid->valid(); }
-    bool isCompareMode() const noexcept { return mode == L"compare" || images.size() == 2; }
+    bool isCompareMode() const noexcept {
+        return mode == L"compare" || (mode != L"sheets" && images.size() == 2);
+    }
+    bool isPerSheetMode() const noexcept {
+        return (mode == L"sheets" && images.size() >= 2) || (mode != L"compare" && images.size() >= 3);
+    }
     std::wstring frameLabelFor(size_t idx) const;
 };
 
@@ -100,5 +115,14 @@ std::string serializeReviewResultJson(
     const std::vector<TileFlag>& flags,
     const std::wstring& annotatedImagePath,
     const std::vector<std::wstring>& annotatedFramePaths);
+
+// Serializes multi-sheet per-sheet review feedback (`result.json`), preserving original stable
+// sheet indices, per-sheet verdicts/notes/annotated PNGs, aggregated summaryComment, and
+// top-level annotations/tileFlags for full backwards compatibility.
+std::string serializeMultiSheetReviewResultJson(
+    const ReviewSessionConfig& cfg,
+    ReviewVerdict overallVerdict,
+    std::vector<ReviewSheetResult> completedSheets,
+    const std::wstring& primaryAnnotatedImagePath);
 
 } // namespace fastsnip

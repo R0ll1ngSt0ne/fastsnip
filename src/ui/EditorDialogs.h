@@ -32,9 +32,13 @@ public:
         const std::wstring& initialText,
         const std::vector<std::wstring>& presetTags = {});
 
-    // Safeguard confirmation dialog shown when approving a review that already contains markup/notes.
+    // Safeguard confirmation dialog shown when approving a review (or individual sheet) that already contains markup/notes.
     // Defaults focus to Cancel so accidental Enter/Esc never silently approves.
-    static ApproveMarkupChoice confirmApproveWithMarkup(HWND owner, const std::wstring& feedbackSummary);
+    static ApproveMarkupChoice confirmApproveWithMarkup(
+        HWND owner,
+        const std::wstring& feedbackSummary,
+        const std::wstring& sheetLabel = L"",
+        bool isMultiSheetStep = false);
 
     // Pure line-ending helpers between LF (\n) domain strings and Win32 EDIT CRLF (\r\n).
     static std::wstring toEditCrLf(const std::wstring& lfText);

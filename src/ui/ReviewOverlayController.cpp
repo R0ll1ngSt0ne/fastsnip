@@ -11,9 +11,30 @@ namespace fastsnip {
 
 using Microsoft::WRL::ComPtr;
 
+namespace {
+bool hasNonWhitespaceNote(const std::wstring& s) noexcept {
+    for (wchar_t ch : s) {
+        if (ch != L' ' && ch != L'\t' && ch != L'\r' && ch != L'\n') return true;
+    }
+    return false;
+}
+
+int countUserFlaggedTiles(const std::vector<TileFlag>& flags) noexcept {
+    int count = 0;
+    for (const auto& f : flags) {
+        if (f.status == TileFlagStatus::Fix || f.status == TileFlagStatus::Minor) {
+            ++count;
+        } else if (f.status != TileFlagStatus::AiFlag && hasNonWhitespaceNote(f.note)) {
+            ++count;
+        }
+    }
+    return count;
+}
+} // namespace
+
 ReviewOverlayController::ReviewOverlayController(D2DContext& d2d) : d2d_(d2d) {}
 
-void ReviewOverlayController::startSession(ReviewSessionConfig cfg) {
+void ReviewOverlayController::startSession(ReviewSessionConfig cfg, size_t initialFrameCount) {
     tileFlags_ = cfg.preFlags;
     summaryComment_.clear();
     hoveredTile_.reset();
@@ -23,6 +44,21 @@ void ReviewOverlayController::startSession(ReviewSessionConfig cfg) {
     splitWipeRatio_ = 0.5f;
     draggingWipe_ = false;
     hoverBannerIdx_ = -1;
+
+    const size_t effectiveCount = !cfg.images.empty() ? cfg.images.size() : initialFrameCount;
+    const size_t initCount = (initialFrameCount > 0) ? initialFrameCount : cfg.images.size();
+    perSheetMode_ = (cfg.mode == L"sheets" && effectiveCount >= 2) ||
+                    (cfg.mode != L"compare" && effectiveCount >= 3);
+    openSheetIndices_.clear();
+    openSheetNotes_.clear();
+    completedSheets_.clear();
+    if (perSheetMode_) {
+        openSheetIndices_.reserve(initCount);
+        for (size_t i = 0; i < initCount; ++i) {
+            openSheetIndices_.push_back(static_cast<int>(i));
+        }
+        openSheetNotes_.assign(initCount, L"");
+    }
     session_ = std::move(cfg);
 }
 
@@ -30,6 +66,10 @@ void ReviewOverlayController::clearSession() {
     session_.reset();
     tileFlags_.clear();
     summaryComment_.clear();
+    perSheetMode_ = false;
+    openSheetIndices_.clear();
+    openSheetNotes_.clear();
+    completedSheets_.clear();
     tileFlagMode_ = false;
     hoveredTile_.reset();
     lastTouchedTile_.reset();
@@ -52,6 +92,10 @@ std::optional<ReviewSessionSnapshot> ReviewOverlayController::captureSnapshot() 
     snap.tileFlagMode = tileFlagMode_;
     snap.splitWipeActive = splitWipeActive_;
     snap.splitWipeRatio = splitWipeRatio_;
+    snap.perSheetMode = perSheetMode_;
+    snap.openSheetIndices = openSheetIndices_;
+    snap.openSheetNotes = openSheetNotes_;
+    snap.completedSheets = completedSheets_;
     return snap;
 }
 
@@ -62,10 +106,70 @@ void ReviewOverlayController::restoreSnapshot(const ReviewSessionSnapshot& snap)
     tileFlagMode_ = snap.tileFlagMode;
     splitWipeActive_ = snap.splitWipeActive;
     splitWipeRatio_ = snap.splitWipeRatio;
+    perSheetMode_ = snap.perSheetMode;
+    openSheetIndices_ = snap.openSheetIndices;
+    openSheetNotes_ = snap.openSheetNotes;
+    completedSheets_ = snap.completedSheets;
+    if (perSheetMode_ && openSheetNotes_.size() != openSheetIndices_.size()) {
+        openSheetNotes_.resize(openSheetIndices_.size());
+    }
     hoveredTile_.reset();
     lastTouchedTile_.reset();
     draggingWipe_ = false;
     hoverBannerIdx_ = -1;
+}
+
+size_t ReviewOverlayController::totalSheetCount() const noexcept {
+    if (!session_) return 0;
+    if (perSheetMode_) return openSheetIndices_.size() + completedSheets_.size();
+    return std::max<size_t>(1u, session_->images.size());
+}
+
+size_t ReviewOverlayController::remainingSheetCount() const noexcept {
+    if (!session_) return 0;
+    return perSheetMode_ ? openSheetIndices_.size() : 1u;
+}
+
+int ReviewOverlayController::sheetOrigIndexAt(size_t liveIdx) const noexcept {
+    if (perSheetMode_ && liveIdx < openSheetIndices_.size()) {
+        return openSheetIndices_[liveIdx];
+    }
+    return static_cast<int>(liveIdx);
+}
+
+std::wstring ReviewOverlayController::sheetLabelAt(size_t liveIdx) const {
+    if (!session_) return L"Frame " + std::to_wstring(liveIdx + 1);
+    const int origIdx = sheetOrigIndexAt(liveIdx);
+    return session_->frameLabelFor(static_cast<size_t>(std::max(0, origIdx)));
+}
+
+bool ReviewOverlayController::hasGridForFrame(size_t liveIdx) const noexcept {
+    if (!hasGrid()) return false;
+    return sheetOrigIndexAt(liveIdx) == 0;
+}
+
+std::wstring ReviewOverlayController::sheetNoteAt(size_t liveIdx) const {
+    if (perSheetMode_) {
+        return (liveIdx < openSheetNotes_.size()) ? openSheetNotes_[liveIdx] : L"";
+    }
+    return summaryComment_;
+}
+
+void ReviewOverlayController::setSheetNoteAt(size_t liveIdx, std::wstring note) {
+    if (perSheetMode_) {
+        if (liveIdx < openSheetNotes_.size()) {
+            openSheetNotes_[liveIdx] = std::move(note);
+        }
+        return;
+    }
+    summaryComment_ = std::move(note);
+}
+
+bool ReviewOverlayController::hasSheetNoteAt(size_t liveIdx) const noexcept {
+    if (perSheetMode_) {
+        return liveIdx < openSheetNotes_.size() && hasNonWhitespaceNote(openSheetNotes_[liveIdx]);
+    }
+    return hasNonWhitespaceNote(summaryComment_);
 }
 
 void ReviewOverlayController::setSplitWipeActive(bool on, size_t frameCount) noexcept {
@@ -158,8 +262,16 @@ void ReviewOverlayController::setTileNote(int tileIndex, const std::wstring& not
     }
 }
 
-std::wstring ReviewOverlayController::applyPresetTag(const std::wstring& tag) {
+std::wstring ReviewOverlayController::applyPresetTag(const std::wstring& tag, size_t activeFrameIdx) {
     if (tag.empty()) return L"";
+    if (isPerSheetMode()) {
+        if (activeFrameIdx < openSheetNotes_.size()) {
+            auto& dst = openSheetNotes_[activeFrameIdx];
+            if (dst.empty()) dst = tag;
+            else if (dst.find(tag) == std::wstring::npos) dst += L", " + tag;
+        }
+        return sheetLabelAt(activeFrameIdx) + L" note";
+    }
     if (lastTouchedTile_.has_value() && hasGrid()) {
         TileFlag* f = findFlag(*lastTouchedTile_);
         if (f && f->status != TileFlagStatus::None) {
@@ -175,31 +287,29 @@ std::wstring ReviewOverlayController::applyPresetTag(const std::wstring& tag) {
 
 ReviewFeedbackSummary ReviewOverlayController::summarizeFeedback(const CaptureDocument& doc) const noexcept {
     ReviewFeedbackSummary s;
-    for (wchar_t ch : summaryComment_) {
-        if (ch != L' ' && ch != L'\t' && ch != L'\r' && ch != L'\n') {
-            s.hasSummaryNote = true;
-            break;
-        }
-    }
-    for (const auto& f : tileFlags_) {
-        if (f.status == TileFlagStatus::Fix || f.status == TileFlagStatus::Minor) {
-            ++s.flaggedTileCount;
-        } else if (f.status != TileFlagStatus::AiFlag && !f.note.empty()) {
-            for (wchar_t ch : f.note) {
-                if (ch != L' ' && ch != L'\t' && ch != L'\r' && ch != L'\n') {
-                    ++s.flaggedTileCount;
-                    break;
-                }
-            }
-        }
-    }
+    s.hasSummaryNote = hasNonWhitespaceNote(summaryComment_);
+    s.flaggedTileCount = countUserFlaggedTiles(tileFlags_);
     for (size_t i = 0; i < doc.frameCount(); ++i) {
         s.annotationCount += static_cast<int>(doc.frameAt(i).annotations().size());
     }
     return s;
 }
 
-std::wstring ReviewOverlayController::formatFeedbackSummary(const ReviewFeedbackSummary& s) {
+ReviewFeedbackSummary ReviewOverlayController::summarizeSheetFeedback(
+    const CaptureDocument& doc,
+    size_t liveIdx) const noexcept {
+    ReviewFeedbackSummary s;
+    s.hasSummaryNote = hasSheetNoteAt(liveIdx);
+    if (hasGridForFrame(liveIdx)) {
+        s.flaggedTileCount = countUserFlaggedTiles(tileFlags_);
+    }
+    if (liveIdx < doc.frameCount()) {
+        s.annotationCount = static_cast<int>(doc.frameAt(liveIdx).annotations().size());
+    }
+    return s;
+}
+
+std::wstring ReviewOverlayController::formatFeedbackSummary(const ReviewFeedbackSummary& s, bool sheetScoped) {
     std::vector<std::wstring> parts;
     if (s.annotationCount > 0) {
         parts.push_back(std::to_wstring(s.annotationCount) + (s.annotationCount == 1 ? L" annotation" : L" annotations"));
@@ -208,7 +318,7 @@ std::wstring ReviewOverlayController::formatFeedbackSummary(const ReviewFeedback
         parts.push_back(std::to_wstring(s.flaggedTileCount) + (s.flaggedTileCount == 1 ? L" flagged tile" : L" flagged tiles"));
     }
     if (s.hasSummaryNote) {
-        parts.push_back(L"a summary note");
+        parts.push_back(sheetScoped ? L"a sheet note" : L"a summary note");
     }
     if (parts.empty()) return L"markup";
     if (parts.size() == 1) return parts[0];
@@ -220,35 +330,64 @@ bool ReviewOverlayController::hasAnyFeedback(const CaptureDocument& doc) const n
     return summarizeFeedback(doc).any();
 }
 
-void ReviewOverlayController::layoutBanner(D2D1_RECT_F r, size_t frameCount, const ReviewSessionSnapshot* pausedReview) {
+bool ReviewOverlayController::hasSheetFeedback(const CaptureDocument& doc, size_t liveIdx) const noexcept {
+    return summarizeSheetFeedback(doc, liveIdx).any();
+}
+
+bool ReviewOverlayController::completeActiveSheet(
+    size_t liveIdx,
+    ReviewVerdict verdict,
+    std::wstring annotatedPath,
+    std::vector<Annotation> annotations,
+    std::vector<TileFlag> sheetFlags) {
+    if (!isPerSheetMode() || liveIdx >= openSheetIndices_.size()) return false;
+
+    const int origIdx = openSheetIndices_[liveIdx];
+    ReviewSheetResult res;
+    res.frameIndex = origIdx;
+    res.frameLabel = sheetLabelAt(liveIdx);
+    res.verdict = verdict;
+    res.note = (liveIdx < openSheetNotes_.size()) ? openSheetNotes_[liveIdx] : L"";
+    res.annotatedImagePath = std::move(annotatedPath);
+    res.tileFlags = std::move(sheetFlags);
+    res.annotations = std::move(annotations);
+    completedSheets_.push_back(std::move(res));
+
+    openSheetIndices_.erase(openSheetIndices_.begin() + static_cast<ptrdiff_t>(liveIdx));
+    if (liveIdx < openSheetNotes_.size()) {
+        openSheetNotes_.erase(openSheetNotes_.begin() + static_cast<ptrdiff_t>(liveIdx));
+    }
+    if (origIdx == 0) {
+        tileFlagMode_ = false;
+        hoveredTile_.reset();
+        lastTouchedTile_.reset();
+    }
+    return openSheetIndices_.empty();
+}
+
+ReviewVerdict ReviewOverlayController::computeCompletedOverallVerdict() const noexcept {
+    for (const auto& s : completedSheets_) {
+        if (s.verdict == ReviewVerdict::NeedsFix) return ReviewVerdict::NeedsFix;
+    }
+    return ReviewVerdict::Approve;
+}
+
+std::vector<ReviewSheetResult> ReviewOverlayController::takeCompletedSheets() {
+    std::vector<ReviewSheetResult> out = std::move(completedSheets_);
+    completedSheets_.clear();
+    return out;
+}
+
+void ReviewOverlayController::layoutBanner(
+    D2D1_RECT_F r,
+    size_t frameCount,
+    size_t activeFrameIdx,
+    const ReviewSessionSnapshot* pausedReview) {
     bannerItems_.clear();
     const auto& pal = EditorPalette::current();
     const float btnH = 26.0f;
     const float btnY = r.top + (r.bottom - r.top - btnH) * 0.5f;
 
-    // Paused review return strip (shown only when a live --review session was suspended by a snapshot/doc swap)
-    if (!session_) {
-        if (!pausedReview) return;
-        float rx = r.right - 10.0f;
-        auto addPausedBtn = [&](float w, const wchar_t* lbl, ReviewBannerActionKind kind, D2D1_COLOR_F bg, D2D1_COLOR_F hover, D2D1_COLOR_F fgCol) {
-            BannerItem it;
-            it.rect = D2D1::RectF(rx - w, btnY, rx, btnY + btnH);
-            it.action = {kind};
-            it.label = lbl;
-            it.bg = bg;
-            it.bgHover = hover;
-            it.fg = fgCol;
-            bannerItems_.push_back(std::move(it));
-            rx -= (w + 6.0f);
-        };
-        addPausedBtn(106.0f, L"Cancel Review", ReviewBannerActionKind::CancelPausedReview,
-                     pal.reviewNeutralBtn, pal.reviewCancelHover, pal.text);
-        addPausedBtn(176.0f, L"Resume Review (Ctrl+Z)", ReviewBannerActionKind::ResumePausedReview,
-                     pal.primaryBtn, pal.primaryBtnHover, pal.textOnAccent);
-        return;
-    }
-
-    // Right-anchored primary actions: [Cancel] [Send to Agent] [Approve] [Note]
     float rx = r.right - 10.0f;
     auto addRight = [&](float w, const wchar_t* lbl, ReviewBannerActionKind kind, D2D1_COLOR_F bg, D2D1_COLOR_F hover, D2D1_COLOR_F fgCol) {
         BannerItem it;
@@ -262,43 +401,53 @@ void ReviewOverlayController::layoutBanner(D2D1_RECT_F r, size_t frameCount, con
         rx -= (w + 6.0f);
     };
 
+    // Paused review return strip (shown only when a live --review session was suspended by a snapshot/doc swap)
+    if (!session_) {
+        if (!pausedReview) return;
+        addRight(106.0f, L"Cancel Review", ReviewBannerActionKind::CancelPausedReview,
+                 pal.reviewNeutralBtn, pal.reviewCancelHover, pal.text);
+        addRight(176.0f, L"Resume Review (Ctrl+Z)", ReviewBannerActionKind::ResumePausedReview,
+                 pal.primaryBtn, pal.primaryBtnHover, pal.textOnAccent);
+        return;
+    }
+
+    // Right-anchored primary actions
     addRight(66.0f, L"Cancel", ReviewBannerActionKind::Cancel,
              pal.reviewNeutralBtn, pal.reviewCancelHover, pal.text);
-    addRight(122.0f, L"Send to Agent", ReviewBannerActionKind::SendFeedback,
-             pal.primaryBtn, pal.primaryBtnHover, pal.textOnAccent);
-    addRight(82.0f, L"Approve", ReviewBannerActionKind::Approve,
-             pal.reviewApproveBg, pal.reviewApproveHover, pal.textOnAccent);
-    addRight(summaryComment_.empty() ? 66.0f : 86.0f,
-             summaryComment_.empty() ? L"Note..." : L"Note *",
-             ReviewBannerActionKind::EditSummaryNote,
-             pal.reviewNeutralBtn, pal.reviewNeutralHover, pal.text);
+    if (isPerSheetMode()) {
+        const bool isLast = remainingSheetCount() <= 1;
+        addRight(isLast ? 112.0f : 106.0f, isLast ? L"Finish & Send" : L"Submit Sheet",
+                 ReviewBannerActionKind::SendFeedback, pal.primaryBtn, pal.primaryBtnHover, pal.textOnAccent);
+        addRight(isLast ? 126.0f : 112.0f, isLast ? L"Approve & Finish" : L"Approve Sheet",
+                 ReviewBannerActionKind::Approve, pal.reviewApproveBg, pal.reviewApproveHover, pal.textOnAccent);
+        addRight(100.0f, hasSheetNoteAt(activeFrameIdx) ? L"Sheet Note *" : L"Sheet Note...",
+                 ReviewBannerActionKind::EditSummaryNote, pal.reviewNeutralBtn, pal.reviewNeutralHover, pal.text);
+    } else {
+        addRight(122.0f, L"Send to Agent", ReviewBannerActionKind::SendFeedback,
+                 pal.primaryBtn, pal.primaryBtnHover, pal.textOnAccent);
+        addRight(82.0f, L"Approve", ReviewBannerActionKind::Approve,
+                 pal.reviewApproveBg, pal.reviewApproveHover, pal.textOnAccent);
+        addRight(summaryComment_.empty() ? 66.0f : 86.0f, summaryComment_.empty() ? L"Note..." : L"Note *",
+                 ReviewBannerActionKind::EditSummaryNote, pal.reviewNeutralBtn, pal.reviewNeutralHover, pal.text);
+    }
 
     // Left-anchored mode toggles (after title/counters area)
-    float lx = r.left + 260.0f;
-    if (hasGrid()) {
+    float lx = r.left + (isPerSheetMode() ? 282.0f : 260.0f);
+    auto addLeftToggle = [&](float w, const wchar_t* lbl, ReviewBannerActionKind kind, bool active) {
+        if (lx + w + 6.0f > rx) return;
         BannerItem it;
-        it.rect = D2D1::RectF(lx, btnY, lx + 96.0f, btnY + btnH);
-        it.action = {ReviewBannerActionKind::ToggleTileFlagMode};
-        it.label = L"Tile Flag [K]";
-        it.bg = tileFlagMode_ ? pal.btnActive : pal.reviewNeutralBtn;
-        it.bgHover = tileFlagMode_ ? pal.primaryBtnHover : pal.reviewNeutralHover;
-        it.fg = tileFlagMode_ ? pal.textOnAccent : pal.text;
-        it.active = tileFlagMode_;
+        it.rect = D2D1::RectF(lx, btnY, lx + w, btnY + btnH);
+        it.action = {kind};
+        it.label = lbl;
+        it.bg = active ? pal.btnActive : pal.reviewNeutralBtn;
+        it.bgHover = active ? pal.primaryBtnHover : pal.reviewNeutralHover;
+        it.fg = active ? pal.textOnAccent : pal.text;
+        it.active = active;
         bannerItems_.push_back(std::move(it));
-        lx += 102.0f;
-    }
-    if (frameCount >= 2) {
-        BannerItem it;
-        it.rect = D2D1::RectF(lx, btnY, lx + 82.0f, btnY + btnH);
-        it.action = {ReviewBannerActionKind::ToggleSplitWipe};
-        it.label = L"Wipe [W]";
-        it.bg = splitWipeActive_ ? pal.btnActive : pal.reviewNeutralBtn;
-        it.bgHover = splitWipeActive_ ? pal.primaryBtnHover : pal.reviewNeutralHover;
-        it.fg = splitWipeActive_ ? pal.textOnAccent : pal.text;
-        it.active = splitWipeActive_;
-        bannerItems_.push_back(std::move(it));
-        lx += 88.0f;
-    }
+        lx += w + 6.0f;
+    };
+    if (hasGridForFrame(activeFrameIdx)) addLeftToggle(96.0f, L"Tile Flag [K]", ReviewBannerActionKind::ToggleTileFlagMode, tileFlagMode_);
+    if (frameCount >= 2) addLeftToggle(82.0f, L"Wipe [W]", ReviewBannerActionKind::ToggleSplitWipe, splitWipeActive_);
 
     // Quick preset tag chips in remaining middle space (universal tags from session manifest!)
     for (const auto& tag : session_->presetTags) {
@@ -317,7 +466,12 @@ void ReviewOverlayController::layoutBanner(D2D1_RECT_F r, size_t frameCount, con
     }
 }
 
-void ReviewOverlayController::renderBanner(ID2D1RenderTarget* rt, D2D1_RECT_F r, size_t, const ReviewSessionSnapshot* pausedReview) const {
+void ReviewOverlayController::renderBanner(
+    ID2D1RenderTarget* rt,
+    D2D1_RECT_F r,
+    size_t,
+    size_t activeFrameIdx,
+    const ReviewSessionSnapshot* pausedReview) const {
     if (!rt || (!session_ && !pausedReview)) return;
     const auto& pal = EditorPalette::current();
 
@@ -381,19 +535,29 @@ void ReviewOverlayController::renderBanner(ID2D1RenderTarget* rt, D2D1_RECT_F r,
         if (darkTxt) rt->DrawTextW(L"REVIEW", 6, bFmt.Get(), badgeR, darkTxt.Get());
     }
 
-    int nFix = 0, nAi = 0;
-    for (const auto& f : tileFlags_) {
-        if (f.status == TileFlagStatus::Fix || f.status == TileFlagStatus::Minor) ++nFix;
-        else if (f.status == TileFlagStatus::AiFlag) ++nAi;
-    }
     std::wostringstream titleLine;
-    titleLine << session_->title;
-    if (nFix > 0 || nAi > 0) {
-        titleLine << L"  (";
-        if (nFix > 0) titleLine << nFix << L" fix";
-        if (nFix > 0 && nAi > 0) titleLine << L", ";
-        if (nAi > 0) titleLine << nAi << L" AI";
-        titleLine << L")";
+    if (isPerSheetMode()) {
+        const size_t total = totalSheetCount();
+        const size_t rem = remainingSheetCount();
+        if (completedSheets_.empty()) {
+            titleLine << total << L" sheets • " << sheetLabelAt(activeFrameIdx);
+        } else {
+            titleLine << rem << L"/" << total << L" left • " << sheetLabelAt(activeFrameIdx);
+        }
+    } else {
+        int nFix = 0, nAi = 0;
+        for (const auto& f : tileFlags_) {
+            if (f.status == TileFlagStatus::Fix || f.status == TileFlagStatus::Minor) ++nFix;
+            else if (f.status == TileFlagStatus::AiFlag) ++nAi;
+        }
+        titleLine << session_->title;
+        if (nFix > 0 || nAi > 0) {
+            titleLine << L"  (";
+            if (nFix > 0) titleLine << nFix << L" fix";
+            if (nFix > 0 && nAi > 0) titleLine << L", ";
+            if (nAi > 0) titleLine << nAi << L" AI";
+            titleLine << L")";
+        }
     }
     const std::wstring tStr = titleLine.str();
     if (auto tFmt = d2d_.createTextFormat(12.0f, true); tFmt && textBr) {
@@ -401,8 +565,9 @@ void ReviewOverlayController::renderBanner(ID2D1RenderTarget* rt, D2D1_RECT_F r,
         DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
         tFmt->SetTrimming(&trim, nullptr);
         tFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        const float titleRight = r.left + (isPerSheetMode() ? 276.0f : 254.0f);
         rt->DrawTextW(tStr.c_str(), static_cast<UINT32>(tStr.size()), tFmt.Get(),
-                      D2D1::RectF(r.left + 76.0f, r.top, r.left + 254.0f, r.bottom), textBr.Get());
+                      D2D1::RectF(r.left + 76.0f, r.top, titleRight, r.bottom), textBr.Get());
     }
 
     // Buttons & preset tag chips
@@ -432,8 +597,8 @@ void ReviewOverlayController::renderBanner(ID2D1RenderTarget* rt, D2D1_RECT_F r,
     }
 }
 
-void ReviewOverlayController::renderCanvasOverlays(ID2D1RenderTarget* rt) const {
-    if (!rt || !hasGrid()) return;
+void ReviewOverlayController::renderCanvasOverlays(ID2D1RenderTarget* rt, size_t activeFrameIdx) const {
+    if (!rt || !hasGridForFrame(activeFrameIdx)) return;
     ReviewBridge::renderTileFlags(
         d2d_, rt, *session_->grid, tileFlags_,
         tileFlagMode_ ? hoveredTile_ : std::nullopt);

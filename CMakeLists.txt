@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(FASTSNIP_VERSION "2.0.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
+set(FASTSNIP_VERSION "2.1.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
 project(FastSnip VERSION ${FASTSNIP_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -188,6 +188,7 @@ add_executable(fastsnip_tests
     src/ui/CanvasToolController.cpp
     src/ui/FreeTransformController.cpp
     src/ui/TransformOverlayRenderer.cpp
+    src/ui/FilmstripBar.cpp
     src/ui/ReviewOverlayController.cpp
     tests/test_main.cpp
     tests/test_geometry_and_tear.cpp

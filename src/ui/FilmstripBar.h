@@ -39,7 +39,9 @@ public:
         const CaptureDocument& doc,
         D2D1_RECT_F bounds,
         bool isPlaying,
-        bool onionSkin);
+        bool onionSkin,
+        const std::vector<int>* displaySheetIndices = nullptr,
+        const std::vector<bool>* sheetHasNote = nullptr);
 
     bool onMouseWheel(int delta, float x, float y, D2D1_RECT_F bounds);
     std::optional<FilmstripAction> onClick(float x, float y, const CaptureDocument& doc, D2D1_RECT_F bounds) const;

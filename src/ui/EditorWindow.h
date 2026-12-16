@@ -75,6 +75,21 @@ public:
             const std::vector<TileFlag>&)> cb) {
         onReviewSubmit_ = std::move(cb);
     }
+    void setOnReviewSaveSheetPng(
+        std::function<std::wstring(
+            const ReviewSessionConfig&,
+            int,
+            const FrameDocument&,
+            const std::vector<TileFlag>&)> cb) {
+        onReviewSaveSheetPng_ = std::move(cb);
+    }
+    void setOnReviewSubmitMultiSheet(
+        std::function<void(
+            const ReviewSessionConfig&,
+            ReviewVerdict,
+            std::vector<ReviewSheetResult>)> cb) {
+        onReviewSubmitMultiSheet_ = std::move(cb);
+    }
 
     void hideAndReleaseMemory();
     void bringToFront();
@@ -158,7 +173,9 @@ private:
     void handleToolbarMenuAction(const ToolbarMenuAction& action);
     void handleLayerPanelAction(const LayerPanelAction& action);
     void promptTileNoteAt(int tileIndex);
+    void requestSendActiveReviewFeedback();
     void requestApproveActiveReview();
+    void submitActiveReviewSheetOrFinish(ReviewVerdict verdict, bool hideWhenFinished);
     void finishActiveReview(ReviewVerdict verdict, bool hideAfter);
     void focusWindowReliably();
     const ReviewSessionSnapshot* activePausedReview() const noexcept;
@@ -262,6 +279,15 @@ private:
         const std::wstring&,
         const CaptureDocument&,
         const std::vector<TileFlag>&)> onReviewSubmit_;
+    std::function<std::wstring(
+        const ReviewSessionConfig&,
+        int,
+        const FrameDocument&,
+        const std::vector<TileFlag>&)> onReviewSaveSheetPng_;
+    std::function<void(
+        const ReviewSessionConfig&,
+        ReviewVerdict,
+        std::vector<ReviewSheetResult>)> onReviewSubmitMultiSheet_;
 };
 
 } // namespace fastsnip

@@ -227,6 +227,8 @@ std::string annotationKindToString(AnnotationKind k) {
         case AnnotationKind::StepBadge: return "step_badge";
         case AnnotationKind::Pixelate: return "pixelate";
         case AnnotationKind::PixelErase: return "pixel_erase";
+        case AnnotationKind::CloneStamp: return "clone_stamp";
+        case AnnotationKind::TransformedRegion: return "transformed_region";
         default: return "unknown";
     }
 }
@@ -235,6 +237,97 @@ std::string colorToHex(const ColorRGBA& c) {
     char buf[16];
     std::snprintf(buf, sizeof(buf), "#%02X%02X%02X", c.r, c.g, c.b);
     return buf;
+}
+
+bool hasNonWhitespaceW(const std::wstring& s) noexcept {
+    for (wchar_t ch : s) {
+        if (ch != L' ' && ch != L'\t' && ch != L'\r' && ch != L'\n') return true;
+    }
+    return false;
+}
+
+std::wstring resolveSheetLabel(const ReviewSessionConfig& cfg, const ReviewSheetResult& s) {
+    return !s.frameLabel.empty() ? s.frameLabel : cfg.frameLabelFor(static_cast<size_t>(std::max(0, s.frameIndex)));
+}
+
+void appendResultHeaderJson(
+    std::ostringstream& oss,
+    const ReviewSessionConfig& cfg,
+    ReviewVerdict verdict,
+    const std::wstring& summaryComment,
+    const std::wstring& annotatedImagePath,
+    const std::vector<std::wstring>& annotatedFramePaths) {
+    oss << std::fixed << std::setprecision(1) << "{\n"
+        << "  \"schemaVersion\": " << cfg.schemaVersion << ",\n"
+        << "  \"sessionId\": " << jsonEscape(wideToUtf8(cfg.sessionId)) << ",\n"
+        << "  \"verdict\": " << jsonEscape(reviewVerdictToString(verdict)) << ",\n"
+        << "  \"summaryComment\": " << jsonEscape(wideToUtf8(summaryComment)) << ",\n"
+        << "  \"annotatedImagePath\": " << jsonEscape(wideToUtf8(annotatedImagePath)) << ",\n"
+        << "  \"annotatedFramePaths\": [";
+    for (size_t i = 0; i < annotatedFramePaths.size(); ++i) {
+        if (i > 0) oss << ", ";
+        oss << jsonEscape(wideToUtf8(annotatedFramePaths[i]));
+    }
+    oss << "],\n";
+}
+
+void appendTileFlagsJson(std::ostringstream& oss, const ReviewSessionConfig& cfg, const std::vector<TileFlag>& flags) {
+    oss << "  \"tileFlags\": [\n";
+    bool first = true;
+    for (const auto& f : flags) {
+        if (f.status == TileFlagStatus::None) continue;
+        if (!first) oss << ",\n";
+        first = false;
+        const std::wstring lbl = !f.tileLabel.empty() ? f.tileLabel : (cfg.hasGrid() ? cfg.grid->labelFor(f.tileIndex) : L"");
+        oss << "    {\"tileIndex\": " << f.tileIndex
+            << ", \"tileLabel\": " << jsonEscape(wideToUtf8(lbl))
+            << ", \"status\": " << jsonEscape(tileFlagStatusToString(f.status))
+            << ", \"note\": " << jsonEscape(wideToUtf8(f.note)) << "}";
+    }
+    oss << (first ? "  ],\n" : "\n  ],\n");
+}
+
+void appendAnnotationJson(
+    std::ostringstream& oss, const ReviewSessionConfig& cfg,
+    int frameIndex, const std::wstring& frameLabel, const Annotation& ann) {
+    const RectF bb = ann.boundingBox().normalized();
+    const Vec2 center{(bb.left + bb.right) * 0.5f, (bb.top + bb.bottom) * 0.5f};
+    oss << "    {\"frameIndex\": " << frameIndex
+        << ", \"frameLabel\": " << jsonEscape(wideToUtf8(frameLabel))
+        << ", \"id\": " << ann.id
+        << ", \"kind\": " << jsonEscape(annotationKindToString(ann.kind))
+        << ", \"color\": " << jsonEscape(colorToHex(ann.color))
+        << ", \"strokeWidth\": " << ann.strokeWidth
+        << ", \"bounds\": {\"left\": " << bb.left << ", \"top\": " << bb.top
+        << ", \"right\": " << bb.right << ", \"bottom\": " << bb.bottom << "}"
+        << ", \"start\": {\"x\": " << ann.start.x << ", \"y\": " << ann.start.y << "}"
+        << ", \"end\": {\"x\": " << ann.end.x << ", \"y\": " << ann.end.y << "}"
+        << ", \"text\": " << jsonEscape(wideToUtf8(ann.text))
+        << ", \"stepNumber\": " << (ann.kind == AnnotationKind::StepBadge ? ann.stepNumber : 0);
+    if (cfg.hasGrid() && frameIndex == 0) {
+        std::optional<int> ti;
+        if (ann.kind == AnnotationKind::Arrow) {
+            ti = cfg.grid->hitTestTile(ann.end);
+            if (!ti) ti = cfg.grid->hitTestTile(center);
+            if (!ti) ti = cfg.grid->hitTestTile(ann.start);
+        } else if (ann.kind == AnnotationKind::Text || ann.kind == AnnotationKind::StepBadge) {
+            ti = cfg.grid->hitTestTile(ann.start);
+            if (!ti) ti = cfg.grid->hitTestTile(center);
+        } else {
+            ti = cfg.grid->hitTestTile(center);
+            if (!ti) ti = cfg.grid->hitTestTile(ann.start);
+        }
+        if (ti) {
+            const RectF tc = cfg.grid->tileContentRect(*ti);
+            oss << ", \"tileIndex\": " << *ti
+                << ", \"tileLabel\": " << jsonEscape(wideToUtf8(cfg.grid->labelFor(*ti)))
+                << ", \"tileLocalBounds\": {\"left\": " << (bb.left - tc.left)
+                << ", \"top\": " << (bb.top - tc.top)
+                << ", \"right\": " << (bb.right - tc.left)
+                << ", \"bottom\": " << (bb.bottom - tc.top) << "}";
+        }
+    }
+    oss << "}";
 }
 
 int hexVal(wchar_t ch) noexcept {
@@ -407,7 +500,7 @@ std::wstring ReviewSessionConfig::frameLabelFor(size_t idx) const {
     if (idx < frameLabels.size() && !frameLabels[idx].empty()) {
         return frameLabels[idx];
     }
-    if (images.size() == 2) {
+    if (isCompareMode() && images.size() == 2) {
         return idx == 0 ? L"Before" : L"After";
     }
     return L"Frame " + std::to_wstring(idx + 1);
@@ -460,23 +553,17 @@ std::optional<ReviewSessionConfig> parseReviewSessionJson(const std::string& utf
     cfg.annotatedImagePath = utf8ToWide(getStr("annotatedImagePath"));
     cfg.doneEventName = utf8ToWide(getStr("doneEventName"));
 
-    if (auto it = obj.find("images"); it != obj.end() && it->second.isArray()) {
-        for (const auto& item : *it->second.asArray()) {
-            const std::string p = item.asString();
-            if (!p.empty()) cfg.images.push_back(utf8ToWide(p));
+    auto readStrArray = [&](const char* key, std::vector<std::wstring>& dst, bool skipEmpty) {
+        if (auto it = obj.find(key); it != obj.end() && it->second.isArray()) {
+            for (const auto& item : *it->second.asArray()) {
+                const std::string v = item.asString();
+                if (!skipEmpty || !v.empty()) dst.push_back(utf8ToWide(v));
+            }
         }
-    }
-    if (auto it = obj.find("frameLabels"); it != obj.end() && it->second.isArray()) {
-        for (const auto& item : *it->second.asArray()) {
-            cfg.frameLabels.push_back(utf8ToWide(item.asString()));
-        }
-    }
-    if (auto it = obj.find("presetTags"); it != obj.end() && it->second.isArray()) {
-        for (const auto& item : *it->second.asArray()) {
-            const std::string t = item.asString();
-            if (!t.empty()) cfg.presetTags.push_back(utf8ToWide(t));
-        }
-    }
+    };
+    readStrArray("images", cfg.images, true);
+    readStrArray("frameLabels", cfg.frameLabels, false);
+    readStrArray("presetTags", cfg.presetTags, true);
     if (cfg.presetTags.empty()) {
         cfg.presetTags = {L"Artifact", L"Alignment", L"Edge/Halo", L"Color/Light", L"Layout", L"Text", L"Regenerate"};
     }
@@ -533,93 +620,77 @@ std::optional<ReviewSessionConfig> parseReviewSessionJson(const std::string& utf
 }
 
 std::string serializeReviewResultJson(
-    const ReviewSessionConfig& cfg,
-    ReviewVerdict verdict,
-    const std::wstring& summaryComment,
-    const CaptureDocument& doc,
-    const std::vector<TileFlag>& flags,
-    const std::wstring& annotatedImagePath,
-    const std::vector<std::wstring>& annotatedFramePaths) {
+    const ReviewSessionConfig& cfg, ReviewVerdict verdict, const std::wstring& summaryComment,
+    const CaptureDocument& doc, const std::vector<TileFlag>& flags,
+    const std::wstring& annotatedImagePath, const std::vector<std::wstring>& annotatedFramePaths) {
     std::ostringstream oss;
-    oss << std::fixed << std::setprecision(1);
-    oss << "{\n";
-    oss << "  \"schemaVersion\": " << cfg.schemaVersion << ",\n";
-    oss << "  \"sessionId\": " << jsonEscape(wideToUtf8(cfg.sessionId)) << ",\n";
-    oss << "  \"verdict\": " << jsonEscape(reviewVerdictToString(verdict)) << ",\n";
-    oss << "  \"summaryComment\": " << jsonEscape(wideToUtf8(summaryComment)) << ",\n";
-    oss << "  \"annotatedImagePath\": " << jsonEscape(wideToUtf8(annotatedImagePath)) << ",\n";
-
-    oss << "  \"annotatedFramePaths\": [";
-    for (size_t i = 0; i < annotatedFramePaths.size(); ++i) {
-        if (i > 0) oss << ", ";
-        oss << jsonEscape(wideToUtf8(annotatedFramePaths[i]));
-    }
-    oss << "],\n";
-
-    // Active tile flags
-    oss << "  \"tileFlags\": [\n";
-    bool firstFlag = true;
-    for (const auto& f : flags) {
-        if (f.status == TileFlagStatus::None) continue;
-        if (!firstFlag) oss << ",\n";
-        firstFlag = false;
-        const std::wstring lbl = !f.tileLabel.empty() ? f.tileLabel : (cfg.hasGrid() ? cfg.grid->labelFor(f.tileIndex) : L"");
-        oss << "    {\"tileIndex\": " << f.tileIndex
-            << ", \"tileLabel\": " << jsonEscape(wideToUtf8(lbl))
-            << ", \"status\": " << jsonEscape(tileFlagStatusToString(f.status))
-            << ", \"note\": " << jsonEscape(wideToUtf8(f.note)) << "}";
-    }
-    oss << (firstFlag ? "  ],\n" : "\n  ],\n");
-
-    // Structured vector annotations across all frames
+    appendResultHeaderJson(oss, cfg, verdict, summaryComment, annotatedImagePath, annotatedFramePaths);
+    appendTileFlagsJson(oss, cfg, flags);
     oss << "  \"annotations\": [\n";
     bool firstAnn = true;
     for (size_t fi = 0; fi < doc.frameCount(); ++fi) {
-        const auto& frame = doc.frameAt(fi);
         const std::wstring flbl = cfg.frameLabelFor(fi);
-        for (const auto& ann : frame.annotations()) {
+        for (const auto& ann : doc.frameAt(fi).annotations()) {
             if (!firstAnn) oss << ",\n";
             firstAnn = false;
-            const RectF bb = ann.boundingBox().normalized();
-            const Vec2 center{(bb.left + bb.right) * 0.5f, (bb.top + bb.bottom) * 0.5f};
+            appendAnnotationJson(oss, cfg, static_cast<int>(fi), flbl, ann);
+        }
+    }
+    oss << (firstAnn ? "  ]\n}\n" : "\n  ]\n}\n");
+    return oss.str();
+}
 
-            oss << "    {\"frameIndex\": " << fi
-                << ", \"frameLabel\": " << jsonEscape(wideToUtf8(flbl))
-                << ", \"id\": " << ann.id
-                << ", \"kind\": " << jsonEscape(annotationKindToString(ann.kind))
-                << ", \"color\": " << jsonEscape(colorToHex(ann.color))
-                << ", \"strokeWidth\": " << ann.strokeWidth
-                << ", \"bounds\": {\"left\": " << bb.left << ", \"top\": " << bb.top
-                << ", \"right\": " << bb.right << ", \"bottom\": " << bb.bottom << "}"
-                << ", \"start\": {\"x\": " << ann.start.x << ", \"y\": " << ann.start.y << "}"
-                << ", \"end\": {\"x\": " << ann.end.x << ", \"y\": " << ann.end.y << "}"
-                << ", \"text\": " << jsonEscape(wideToUtf8(ann.text))
-                << ", \"stepNumber\": " << (ann.kind == AnnotationKind::StepBadge ? ann.stepNumber : 0);
+std::string serializeMultiSheetReviewResultJson(
+    const ReviewSessionConfig& cfg, ReviewVerdict overallVerdict,
+    std::vector<ReviewSheetResult> completedSheets, const std::wstring& primaryAnnotatedImagePath) {
+    std::ostringstream oss;
+    if (overallVerdict == ReviewVerdict::Cancel) {
+        appendResultHeaderJson(oss, cfg, ReviewVerdict::Cancel, L"", L"", {});
+        oss << "  \"sheetResults\": [],\n  \"tileFlags\": [],\n  \"annotations\": []\n}\n";
+        return oss.str();
+    }
 
-            if (cfg.hasGrid() && fi == 0) {
-                std::optional<int> ti;
-                if (ann.kind == AnnotationKind::Arrow) {
-                    ti = cfg.grid->hitTestTile(ann.end);
-                    if (!ti) ti = cfg.grid->hitTestTile(center);
-                    if (!ti) ti = cfg.grid->hitTestTile(ann.start);
-                } else if (ann.kind == AnnotationKind::Text || ann.kind == AnnotationKind::StepBadge) {
-                    ti = cfg.grid->hitTestTile(ann.start);
-                    if (!ti) ti = cfg.grid->hitTestTile(center);
-                } else {
-                    ti = cfg.grid->hitTestTile(center);
-                    if (!ti) ti = cfg.grid->hitTestTile(ann.start);
-                }
-                if (ti) {
-                    const RectF tc = cfg.grid->tileContentRect(*ti);
-                    oss << ", \"tileIndex\": " << *ti
-                        << ", \"tileLabel\": " << jsonEscape(wideToUtf8(cfg.grid->labelFor(*ti)))
-                        << ", \"tileLocalBounds\": {\"left\": " << (bb.left - tc.left)
-                        << ", \"top\": " << (bb.top - tc.top)
-                        << ", \"right\": " << (bb.right - tc.left)
-                        << ", \"bottom\": " << (bb.bottom - tc.top) << "}";
-                }
-            }
-            oss << "}";
+    std::stable_sort(completedSheets.begin(), completedSheets.end(),
+                     [](const ReviewSheetResult& a, const ReviewSheetResult& b) { return a.frameIndex < b.frameIndex; });
+
+    ReviewVerdict topVerdict = ReviewVerdict::Approve;
+    std::wstring summaryComment;
+    std::vector<std::wstring> framePaths;
+    const std::vector<TileFlag>* gridSheetFlags = nullptr;
+    for (const auto& s : completedSheets) {
+        if (s.verdict == ReviewVerdict::NeedsFix) topVerdict = ReviewVerdict::NeedsFix;
+        if (hasNonWhitespaceW(s.note)) {
+            if (!summaryComment.empty()) summaryComment += L"\n\n";
+            summaryComment += L"[" + resolveSheetLabel(cfg, s) + L"] " + s.note;
+        }
+        if (!s.annotatedImagePath.empty()) framePaths.push_back(s.annotatedImagePath);
+        if (cfg.hasGrid() && s.frameIndex == 0 && !gridSheetFlags) gridSheetFlags = &s.tileFlags;
+    }
+
+    appendResultHeaderJson(oss, cfg, topVerdict, summaryComment, primaryAnnotatedImagePath, framePaths);
+    oss << "  \"sheetResults\": [\n";
+    for (size_t i = 0; i < completedSheets.size(); ++i) {
+        const auto& s = completedSheets[i];
+        if (i > 0) oss << ",\n";
+        oss << "    {\"frameIndex\": " << s.frameIndex
+            << ", \"frameLabel\": " << jsonEscape(wideToUtf8(resolveSheetLabel(cfg, s)))
+            << ", \"verdict\": " << jsonEscape(reviewVerdictToString(s.verdict))
+            << ", \"note\": " << jsonEscape(wideToUtf8(s.note))
+            << ", \"annotatedImagePath\": " << jsonEscape(wideToUtf8(s.annotatedImagePath))
+            << ", \"annotationCount\": " << s.annotations.size() << "}";
+    }
+    oss << (completedSheets.empty() ? "  ],\n" : "\n  ],\n");
+
+    static const std::vector<TileFlag> kEmptyFlags;
+    appendTileFlagsJson(oss, cfg, gridSheetFlags ? *gridSheetFlags : kEmptyFlags);
+    oss << "  \"annotations\": [\n";
+    bool firstAnn = true;
+    for (const auto& s : completedSheets) {
+        const std::wstring lbl = resolveSheetLabel(cfg, s);
+        for (const auto& ann : s.annotations) {
+            if (!firstAnn) oss << ",\n";
+            firstAnn = false;
+            appendAnnotationJson(oss, cfg, s.frameIndex, lbl, ann);
         }
     }
     oss << (firstAnn ? "  ]\n}\n" : "\n  ]\n}\n");

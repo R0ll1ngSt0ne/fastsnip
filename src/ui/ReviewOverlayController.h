@@ -48,7 +48,7 @@ public:
 
     explicit ReviewOverlayController(D2DContext& d2d);
 
-    void startSession(ReviewSessionConfig cfg);
+    void startSession(ReviewSessionConfig cfg, size_t initialFrameCount = 0);
     void clearSession();
     void resetForNonReviewDoc();
 
@@ -56,6 +56,17 @@ public:
     void restoreSnapshot(const ReviewSessionSnapshot& snap);
 
     bool isActive() const noexcept { return session_.has_value(); }
+    bool isPerSheetMode() const noexcept { return session_.has_value() && perSheetMode_; }
+    size_t totalSheetCount() const noexcept;
+    size_t remainingSheetCount() const noexcept;
+    const std::vector<int>& openSheetIndices() const noexcept { return openSheetIndices_; }
+    int sheetOrigIndexAt(size_t liveIdx) const noexcept;
+    std::wstring sheetLabelAt(size_t liveIdx) const;
+    bool hasGridForFrame(size_t liveIdx) const noexcept;
+    bool isTileFlagModeForFrame(size_t liveIdx) const noexcept { return hasGridForFrame(liveIdx) && tileFlagMode_; }
+    std::wstring sheetNoteAt(size_t liveIdx) const;
+    void setSheetNoteAt(size_t liveIdx, std::wstring note);
+    bool hasSheetNoteAt(size_t liveIdx) const noexcept;
     const ReviewSessionConfig* session() const noexcept { return session_ ? &(*session_) : nullptr; }
     float bannerHeight(const ReviewSessionSnapshot* pausedReview = nullptr) const noexcept {
         return (session_.has_value() || pausedReview != nullptr) ? kBannerH : 0.0f;
@@ -86,15 +97,36 @@ public:
     TileFlagStatus cycleTileFlag(int tileIndex);
     bool clearTileFlag(int tileIndex);
     void setTileNote(int tileIndex, const std::wstring& note);
-    std::wstring applyPresetTag(const std::wstring& tag);
+    std::wstring applyPresetTag(const std::wstring& tag, size_t activeFrameIdx = 0);
     ReviewFeedbackSummary summarizeFeedback(const CaptureDocument& doc) const noexcept;
-    static std::wstring formatFeedbackSummary(const ReviewFeedbackSummary& summary);
+    ReviewFeedbackSummary summarizeSheetFeedback(const CaptureDocument& doc, size_t liveIdx) const noexcept;
+    static std::wstring formatFeedbackSummary(const ReviewFeedbackSummary& summary, bool sheetScoped = false);
     bool hasAnyFeedback(const CaptureDocument& doc) const noexcept;
+    bool hasSheetFeedback(const CaptureDocument& doc, size_t liveIdx) const noexcept;
+
+    // Progressive per-sheet completion
+    bool completeActiveSheet(
+        size_t liveIdx,
+        ReviewVerdict verdict,
+        std::wstring annotatedPath,
+        std::vector<Annotation> annotations,
+        std::vector<TileFlag> sheetFlags);
+    ReviewVerdict computeCompletedOverallVerdict() const noexcept;
+    std::vector<ReviewSheetResult> takeCompletedSheets();
 
     // Layout & rendering
-    void layoutBanner(D2D1_RECT_F bannerRect, size_t frameCount, const ReviewSessionSnapshot* pausedReview = nullptr);
-    void renderBanner(ID2D1RenderTarget* rt, D2D1_RECT_F bannerRect, size_t frameCount, const ReviewSessionSnapshot* pausedReview = nullptr) const;
-    void renderCanvasOverlays(ID2D1RenderTarget* rt) const;
+    void layoutBanner(
+        D2D1_RECT_F bannerRect,
+        size_t frameCount,
+        size_t activeFrameIdx = 0,
+        const ReviewSessionSnapshot* pausedReview = nullptr);
+    void renderBanner(
+        ID2D1RenderTarget* rt,
+        D2D1_RECT_F bannerRect,
+        size_t frameCount,
+        size_t activeFrameIdx = 0,
+        const ReviewSessionSnapshot* pausedReview = nullptr) const;
+    void renderCanvasOverlays(ID2D1RenderTarget* rt, size_t activeFrameIdx = 0) const;
     void renderSplitWipeOverlay(
         ID2D1RenderTarget* rt,
         D2D1_RECT_F viewport,
@@ -130,6 +162,10 @@ private:
     std::optional<ReviewSessionConfig> session_;
     std::vector<TileFlag> tileFlags_;
     std::wstring summaryComment_;
+    bool perSheetMode_ = false;
+    std::vector<int> openSheetIndices_;
+    std::vector<std::wstring> openSheetNotes_;
+    std::vector<ReviewSheetResult> completedSheets_;
 
     bool tileFlagMode_ = false;
     std::optional<int> hoveredTile_;

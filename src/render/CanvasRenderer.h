@@ -19,6 +19,8 @@ struct RenderOptions {
     std::optional<uint64_t> selectedAnnotationId;
     std::optional<uint64_t> hiddenAnnotationId;
     const Annotation* activeDraftAnnotation = nullptr;
+    bool draftAtBottomOfStack = false;
+    const std::vector<Annotation>* overrideAnnotations = nullptr;
     bool showTextCaret = false;
     std::optional<uint64_t> editingTextId;
     const FrameBuffer* onionSkinPrev = nullptr;

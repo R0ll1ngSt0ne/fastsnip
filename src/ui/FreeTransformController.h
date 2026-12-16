@@ -1,6 +1,7 @@
 #pragma once
 
 #include "model/Annotation.h"
+#include "model/AnnotationTransform.h"
 #include "model/FrameDocument.h"
 #include "model/Geometry.h"
 
@@ -9,6 +10,7 @@
 #include <d2d1.h>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace fastsnip {
 
@@ -68,9 +70,11 @@ public:
     bool isEditingField() const noexcept { return editingField_ != TransformField::None; }
 
     // Start transforming a chosen canvas rectangle (lifted from effective image).
-    bool beginFromRegion(const FrameDocument& doc, const PixelRect& region, bool cutSource = true);
+    // Automatically includes fully-contained annotations as live transforming companions
+    // and records any partially-overlapping annotations for live visual warning.
+    bool beginFromRegion(const FrameDocument& doc, const PixelRect& region, bool cutSource = true, bool wholeImageMode = false);
 
-    // Start transforming the entire display canvas as one lossless region.
+    // Start transforming the entire display canvas + all visible annotations as live vectors.
     bool beginFromWholeImage(const FrameDocument& doc, bool cutSource = true);
 
     // Lift an existing committed TransformedRegion annotation back into live handles (zero blur!).
@@ -145,6 +149,11 @@ public:
     const Annotation* draftAnnotation() const noexcept { return active_ ? &draft_ : nullptr; }
     std::optional<uint64_t> editingExistingId() const noexcept { return editingExistingId_; }
     TransformHandle activeHandle() const noexcept { return activeHandle_; }
+    bool isWholeImageMode() const noexcept { return wholeImageMode_; }
+    const std::vector<Annotation>& liveCompanionAnnotations() const noexcept { return liveCompanions_; }
+    const std::vector<uint64_t>& partialOverlapIds() const noexcept { return partialOverlapIds_; }
+    size_t includedAnnotationCount() const noexcept { return origCompanions_.size(); }
+    size_t partialOverlapCount() const noexcept { return partialOverlapIds_.size(); }
 
     float angleDeg() const noexcept { return draft_.transformAngleDeg; }
     Vec2 center() const noexcept { return draft_.transformCenter; }
@@ -157,12 +166,18 @@ public:
 private:
     float currentFieldValue(TransformField f) const noexcept;
     void setFieldValue(TransformField f, float val) noexcept;
+    FreeTransformMapping currentMapping() const noexcept;
+    void syncLiveCompanions();
     Vec2 localToCanvas(Vec2 local) const noexcept;
     Vec2 canvasToLocal(Vec2 canvasPt) const noexcept;
 
     bool active_ = false;
+    bool wholeImageMode_ = false;
     Annotation draft_{};
     std::optional<uint64_t> editingExistingId_;
+    std::vector<Annotation> origCompanions_;
+    std::vector<Annotation> liveCompanions_;
+    std::vector<uint64_t> partialOverlapIds_;
 
     // Original starting geometry for Reset 0° / 100%
     Vec2 origCenter_{};

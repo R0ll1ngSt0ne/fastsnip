@@ -53,7 +53,12 @@ public:
     void restoreState(const FrameState& s);
 
     uint64_t addAnnotation(Annotation ann);
+    uint64_t insertAnnotationAt(size_t index, Annotation ann);
     bool removeAnnotation(uint64_t id);
+    bool setAnnotationVisible(uint64_t id, bool visible);
+    bool moveAnnotationLayer(uint64_t id, int delta);
+    bool moveAnnotationToIndex(uint64_t id, size_t newIndex);
+    std::optional<uint64_t> duplicateAnnotation(uint64_t id);
     void renumberStepBadges() noexcept;
     Annotation* findAnnotation(uint64_t id) noexcept;
     const Annotation* findAnnotation(uint64_t id) const noexcept;

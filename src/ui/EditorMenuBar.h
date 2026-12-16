@@ -30,6 +30,8 @@ enum class MenuActionKind {
     PasteImage,
     SelectAll,
     ClearSelection,
+    BringLayerForward,
+    SendLayerBackward,
     DeleteSelected,
     // Image
     FreeTransform,
@@ -50,6 +52,7 @@ enum class MenuActionKind {
     ZoomFit,
     TogglePixelGrid,
     ToggleRecents,
+    ToggleLayers,
     ToggleFullscreen,
     PrevGalleryImage,
     NextGalleryImage,
@@ -70,6 +73,7 @@ struct MenuBarState {
     bool canPasteImage = false;
     bool showPixelGrid = true;
     bool recentsOpen = true;
+    bool layersOpen = false;
     bool isFullscreen = false;
     bool hasGallery = false;
     std::wstring galleryPosition; // e.g. L"3 / 18"

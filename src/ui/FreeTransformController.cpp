@@ -63,7 +63,29 @@ std::wstring FreeTransformController::formatNumber(float value, int maxDecimals)
     return s;
 }
 
-bool FreeTransformController::beginFromRegion(const FrameDocument& doc, const PixelRect& region, bool cutSource) {
+FreeTransformMapping FreeTransformController::currentMapping() const noexcept {
+    FreeTransformMapping m;
+    m.origCenter = origCenter_;
+    m.origWidth = std::max(1.0f, origWidth_);
+    m.origHeight = std::max(1.0f, origHeight_);
+    m.dstCenter = draft_.transformCenter;
+    m.dstWidth = std::max(1.0f, draft_.transformWidth);
+    m.dstHeight = std::max(1.0f, draft_.transformHeight);
+    m.deltaAngleDeg = draft_.transformAngleDeg;
+    return m;
+}
+
+void FreeTransformController::syncLiveCompanions() {
+    liveCompanions_.clear();
+    if (origCompanions_.empty()) return;
+    const FreeTransformMapping m = currentMapping();
+    liveCompanions_.reserve(origCompanions_.size());
+    for (const auto& orig : origCompanions_) {
+        liveCompanions_.push_back(applyFreeTransformToAnnotation(orig, m));
+    }
+}
+
+bool FreeTransformController::beginFromRegion(const FrameDocument& doc, const PixelRect& region, bool cutSource, bool wholeImageMode) {
     if (!doc.image().isValid()) return false;
     FrameBuffer eff = CanvasRenderer::buildEffectiveImage(doc);
     if (!eff.isValid()) return false;
@@ -76,6 +98,7 @@ bool FreeTransformController::beginFromRegion(const FrameDocument& doc, const Pi
     if (!patch.isValid()) return false;
 
     active_ = true;
+    wholeImageMode_ = wholeImageMode;
     pickingRegion_ = false;
     editingExistingId_.reset();
     activeHandle_ = TransformHandle::None;
@@ -98,12 +121,24 @@ bool FreeTransformController::beginFromRegion(const FrameDocument& doc, const Pi
     origCenter_ = draft_.transformCenter;
     origWidth_ = draft_.transformWidth;
     origHeight_ = draft_.transformHeight;
+
+    origCompanions_.clear();
+    liveCompanions_.clear();
+    partialOverlapIds_.clear();
+    const RegionOverlapReport report = analyzeRegionOverlap(doc, c, wholeImageMode);
+    for (uint64_t cid : report.fullyContainedIds) {
+        if (const Annotation* a = doc.findAnnotation(cid)) {
+            origCompanions_.push_back(*a);
+        }
+    }
+    partialOverlapIds_ = report.partialOverlapIds;
+    syncLiveCompanions();
     return true;
 }
 
 bool FreeTransformController::beginFromWholeImage(const FrameDocument& doc, bool cutSource) {
     if (!doc.image().isValid()) return false;
-    return beginFromRegion(doc, PixelRect{0, 0, doc.displayWidth(), doc.displayHeight()}, cutSource);
+    return beginFromRegion(doc, PixelRect{0, 0, doc.displayWidth(), doc.displayHeight()}, cutSource, true);
 }
 
 bool FreeTransformController::beginFromExistingAnnotation(const FrameDocument& doc, uint64_t annId) {
@@ -113,11 +148,15 @@ bool FreeTransformController::beginFromExistingAnnotation(const FrameDocument& d
     }
 
     active_ = true;
+    wholeImageMode_ = false;
     pickingRegion_ = false;
     editingExistingId_ = annId;
     activeHandle_ = TransformHandle::None;
     editingField_ = TransformField::None;
     editBuffer_.clear();
+    origCompanions_.clear();
+    liveCompanions_.clear();
+    partialOverlapIds_.clear();
 
     draft_ = *existing;
     origCenter_ = !existing->sourceCutoutRect.isEmpty()
@@ -167,6 +206,16 @@ std::optional<uint64_t> FreeTransformController::commit(FrameDocument& doc) {
     if (editingField_ != TransformField::None) {
         applyFieldEdit();
     }
+    syncLiveCompanions();
+
+    // Update all included companion annotations in-place so vectors transform atomically with the image.
+    for (const auto& updated : liveCompanions_) {
+        if (Annotation* target = doc.findAnnotation(updated.id)) {
+            const uint64_t keepId = target->id;
+            *target = updated;
+            target->id = keepId;
+        }
+    }
 
     uint64_t outId = 0;
     if (editingExistingId_.has_value()) {
@@ -177,15 +226,36 @@ std::optional<uint64_t> FreeTransformController::commit(FrameDocument& doc) {
             outId = keepId;
             doc.bumpRevision();
         } else {
-            outId = doc.addAnnotation(draft_);
+            outId = doc.insertAnnotationAt(0, draft_);
         }
     } else {
-        outId = doc.addAnnotation(draft_);
+        // Place new transformed image patches below vector annotations so existing ink/shapes are never buried
+        // (and users can still drag any layer up/down freely inside the Layers panel).
+        size_t insertPos = 0;
+        if (!wholeImageMode_) {
+            const auto& anns = doc.annotations();
+            while (insertPos < anns.size() && anns[insertPos].kind == AnnotationKind::TransformedRegion) {
+                bool isCompanion = false;
+                for (const auto& c : liveCompanions_) {
+                    if (c.id == anns[insertPos].id) {
+                        isCompanion = true;
+                        break;
+                    }
+                }
+                if (isCompanion) break;
+                ++insertPos;
+            }
+        }
+        outId = doc.insertAnnotationAt(insertPos, draft_);
     }
 
     active_ = false;
+    wholeImageMode_ = false;
     pickingRegion_ = false;
     editingExistingId_.reset();
+    origCompanions_.clear();
+    liveCompanions_.clear();
+    partialOverlapIds_.clear();
     activeHandle_ = TransformHandle::None;
     editingField_ = TransformField::None;
     editBuffer_.clear();
@@ -194,8 +264,12 @@ std::optional<uint64_t> FreeTransformController::commit(FrameDocument& doc) {
 
 void FreeTransformController::cancel() {
     active_ = false;
+    wholeImageMode_ = false;
     pickingRegion_ = false;
     editingExistingId_.reset();
+    origCompanions_.clear();
+    liveCompanions_.clear();
+    partialOverlapIds_.clear();
     activeHandle_ = TransformHandle::None;
     hoveredHandle_ = TransformHandle::None;
     hoveredField_ = TransformField::None;
@@ -210,6 +284,7 @@ void FreeTransformController::setCutSource(bool cut) noexcept {
 
 void FreeTransformController::setAngleDeg(float deg) noexcept {
     draft_.transformAngleDeg = normalizeAngleDeg(deg);
+    syncLiveCompanions();
 }
 
 void FreeTransformController::nudgeAngleDeg(float deltaDeg) noexcept {
@@ -218,6 +293,7 @@ void FreeTransformController::nudgeAngleDeg(float deltaDeg) noexcept {
 
 void FreeTransformController::setCenter(Vec2 c) noexcept {
     draft_.transformCenter = c;
+    syncLiveCompanions();
 }
 
 void FreeTransformController::setSize(float w, float h, bool respectAspect) noexcept {
@@ -236,6 +312,7 @@ void FreeTransformController::setSize(float w, float h, bool respectAspect) noex
         draft_.transformWidth = clampedW;
         draft_.transformHeight = clampedH;
     }
+    syncLiveCompanions();
 }
 
 void FreeTransformController::resetTransformValues() noexcept {
@@ -245,6 +322,7 @@ void FreeTransformController::resetTransformValues() noexcept {
     draft_.transformHeight = origHeight_;
     draft_.transformAngleDeg = 0.0f;
     cancelFieldEdit();
+    syncLiveCompanions();
 }
 
 Vec2 FreeTransformController::localToCanvas(Vec2 local) const noexcept {
@@ -509,6 +587,7 @@ bool FreeTransformController::onMouseMove(Vec2 screenPt, const TransformViewport
             else delta.x = 0.0f;
         }
         draft_.transformCenter = dragStartCenter_ + delta;
+        syncLiveCompanions();
         return true;
     }
 
@@ -531,6 +610,7 @@ bool FreeTransformController::onMouseMove(Vec2 screenPt, const TransformViewport
             }
         }
         draft_.transformAngleDeg = normalizeAngleDeg(deg);
+        syncLiveCompanions();
         return true;
     }
 
@@ -584,6 +664,7 @@ bool FreeTransformController::onMouseMove(Vec2 screenPt, const TransformViewport
         dragStartCenter_.x + ux.x * shiftLocalX + uy.x * shiftLocalY,
         dragStartCenter_.y + ux.y * shiftLocalX + uy.y * shiftLocalY,
     };
+    syncLiveCompanions();
     return true;
 }
 
@@ -638,6 +719,7 @@ void FreeTransformController::setFieldValue(TransformField f, float val) noexcep
         default:
             break;
     }
+    syncLiveCompanions();
 }
 
 void FreeTransformController::focusField(TransformField field) {
@@ -782,6 +864,7 @@ bool FreeTransformController::onKeyDown(
         else if (vk == VK_UP) d.y = -step;
         else if (vk == VK_DOWN) d.y = step;
         draft_.transformCenter = draft_.transformCenter + d;
+        syncLiveCompanions();
         return true;
     }
     return false;

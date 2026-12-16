@@ -199,12 +199,13 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
     addQuickBtn(cfg.showFlipButtons, ToolbarSlot::FlipButtons, ToolbarActionKind::FlipVertical, IconId::FlipV, L"Flip Vertical (Shift+V)", hasDoc);
     addQuickBtn(cfg.showResetTransformBtn, ToolbarSlot::ResetTransformBtn, ToolbarActionKind::ResetTransforms, IconId::ResetTransform, L"Reset Image Transforms", hasDoc && state.hasImageTransform);
 
-    const bool hasAnyQuickGroup = cfg.showUndoRedo || cfg.showPasteBtn || cfg.showPrintBtn ||
+    const bool hasAnyQuickGroup = cfg.showUndoRedo || cfg.showLayersBtn || cfg.showPasteBtn || cfg.showPrintBtn ||
                                   cfg.showImageInfoBtn || cfg.showFullscreenBtn;
     if (hasAnyQuickGroup && x > 14.0f) x += 6.0f;
 
     addQuickBtn(cfg.showUndoRedo, ToolbarSlot::UndoRedo, ToolbarActionKind::Undo, IconId::Undo, L"Undo (Ctrl+Z)", state.canUndo);
     addQuickBtn(cfg.showUndoRedo, ToolbarSlot::UndoRedo, ToolbarActionKind::Redo, IconId::Redo, L"Redo (Ctrl+Y)", state.canRedo);
+    addQuickBtn(cfg.showLayersBtn, ToolbarSlot::LayersBtn, ToolbarActionKind::ToggleLayers, IconId::Layers, L"Toggle Layers Panel (Ctrl+L)", true, state.layersOpen);
     addQuickBtn(cfg.showPasteBtn, ToolbarSlot::PasteBtn, ToolbarActionKind::PasteImage, IconId::Paste, L"Paste Image from Clipboard (Ctrl+V)", state.canPasteImage);
     addQuickBtn(cfg.showPrintBtn, ToolbarSlot::PrintBtn, ToolbarActionKind::Print, IconId::Print, L"Print Image (Ctrl+P)", hasDoc);
     addQuickBtn(cfg.showImageInfoBtn, ToolbarSlot::ImageInfoBtn, ToolbarActionKind::ImageInfo, IconId::Info, L"Image Info & EXIF (Alt+Enter)", hasDoc);

@@ -271,6 +271,7 @@ float SettingsPageRenderer::renderToolbarCards(
     y = widgets_.drawCard(rt, x, y, w, L"QUICK ACTIONS & VIEWER", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
         float cy = iy;
         cy = addToggle(t, ix, cy, iw, 540, {IconId::Recents}, L"Recent Captures Sidebar Button (Ctrl+R)", L"Toggle recent captures thumbnail strip", &ToolbarConfig::showRecentsBtn, false);
+        cy = addToggle(t, ix, cy, iw, 546, {IconId::Layers}, L"Layers Panel Button (Ctrl+L)", L"Toggle interactive right-side layer stack, visibility, and reorder panel", &ToolbarConfig::showLayersBtn, true);
         cy = addToggle(t, ix, cy, iw, 541, {IconId::Undo, IconId::Redo}, L"Undo & Redo Buttons (Ctrl+Z / Ctrl+Y)", L"Quick history buttons on the toolbar", &ToolbarConfig::showUndoRedo, true);
         cy = addToggle(t, ix, cy, iw, 542, {IconId::Paste}, L"Paste Image Button (Ctrl+V)", L"Open an image directly from the Windows clipboard", &ToolbarConfig::showPasteBtn, true);
         cy = addToggle(t, ix, cy, iw, 543, {IconId::Print}, L"Print Button (Ctrl+P)", L"Print the composited image via Windows Print Dialog", &ToolbarConfig::showPrintBtn, true);

@@ -28,6 +28,7 @@ struct IEditorCommandHost {
     virtual uint64_t& lastManualSaveSignature() noexcept = 0;
 
     virtual bool toggleRecentsPanel() = 0;
+    virtual bool toggleLayersPanel() = 0;
     virtual void openSettingsDialog() = 0;
     virtual void requestNewCapture() = 0;
     virtual void requestCheckUpdates() = 0;

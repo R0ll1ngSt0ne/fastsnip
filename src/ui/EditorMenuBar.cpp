@@ -147,6 +147,9 @@ void EditorMenuBar::layout(float windowWidth, const MenuBarState& s) {
             makeSep(),
             makeItem(L"Select All", L"Ctrl+A", MenuActionKind::SelectAll, IconId::SelectAllIcon, s.hasDocument),
             makeItem(L"Deselect", L"Ctrl+D", MenuActionKind::ClearSelection, IconId::Select, s.hasRegionSelection || s.hasAnnotationSelected),
+            makeSep(),
+            makeItem(L"Bring Layer Forward", L"Ctrl+]", MenuActionKind::BringLayerForward, IconId::MoveUp, s.hasAnnotationSelected),
+            makeItem(L"Send Layer Backward", L"Ctrl+[", MenuActionKind::SendLayerBackward, IconId::MoveDown, s.hasAnnotationSelected),
             makeItem(L"Delete Annotation", L"Del", MenuActionKind::DeleteSelected, IconId::Trash, s.hasAnnotationSelected),
         };
         topMenus_.push_back(std::move(m));
@@ -188,6 +191,7 @@ void EditorMenuBar::layout(float windowWidth, const MenuBarState& s) {
             makeSep(),
             makeItem(L"Pixel Grid (≥400%)", L"G", MenuActionKind::TogglePixelGrid, IconId::Grid, s.hasDocument, s.showPixelGrid),
             makeItem(L"Recents Sidebar", L"Ctrl+R", MenuActionKind::ToggleRecents, IconId::Recents, true, s.recentsOpen),
+            makeItem(L"Layers Panel", L"Ctrl+L", MenuActionKind::ToggleLayers, IconId::Layers, true, s.layersOpen),
             makeItem(L"Fullscreen", L"F11", MenuActionKind::ToggleFullscreen, IconId::Fullscreen, true, s.isFullscreen),
             makeSep(),
             makeItem(L"Previous Image", L"Left", MenuActionKind::PrevGalleryImage, IconId::ArrowLeft, s.hasGallery),

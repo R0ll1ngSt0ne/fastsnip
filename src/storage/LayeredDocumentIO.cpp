@@ -223,7 +223,7 @@ bool LayeredDocumentIO::save(D2DContext& d2d, const CaptureDocument& doc, const 
             for (const auto& a : anns) {
                 const uint32_t kind = static_cast<uint32_t>(a.kind);
                 const uint8_t flags = static_cast<uint8_t>(
-                    (a.filled ? 1 : 0) | (a.bold ? 2 : 0) | (a.textBackdrop ? 4 : 0));
+                    (a.filled ? 1 : 0) | (a.bold ? 2 : 0) | (a.textBackdrop ? 4 : 0) | (a.visible ? 0 : 8));
                 if (!writePod(ofs, a.id) || !writePod(ofs, kind) ||
                     !writePod(ofs, a.color.r) || !writePod(ofs, a.color.g) ||
                     !writePod(ofs, a.color.b) || !writePod(ofs, a.color.a) ||
@@ -422,6 +422,7 @@ bool LayeredDocumentIO::load(D2DContext& d2d, const std::wstring& filePath, Capt
             a.filled = (flags & 1) != 0;
             a.bold = (flags & 2) != 0;
             a.textBackdrop = (flags & 4) != 0;
+            a.visible = (flags & 8) == 0;
 
             uint32_t ptCount = 0;
             if (!readPod(ifs, ptCount) || ptCount > 200000u) return false;

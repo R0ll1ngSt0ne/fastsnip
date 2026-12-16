@@ -759,6 +759,8 @@ void EditorFeatureDialogs::showKeyboardShortcutsDialog(HWND owner) {
         L"EDIT & NON-DESTRUCTIVE TRANSFORMS\r\n"
         L"  Ctrl + C / Ctrl + V      Copy Image (or Selection) / Paste Image\r\n"
         L"  Ctrl + Z / Ctrl + Y      Undo / Redo (also restores swapped docs/reviews)\r\n"
+        L"  Ctrl + L                 Toggle Layers Panel (reorder, hide/show, duplicate, delete)\r\n"
+        L"  Ctrl + ] / Ctrl + [      Bring Selected Layer Forward / Send Backward\r\n"
         L"  Ctrl + T / Q             Visual Free Transform (Rotate / Scale / Move + numeric boxes)\r\n"
         L"  Ctrl + Alt + I           Resize Image (Non-Destructive)\r\n"
         L"  Ctrl + Right / Left      Rotate 90° ↻ / Rotate 90° ↺\r\n"

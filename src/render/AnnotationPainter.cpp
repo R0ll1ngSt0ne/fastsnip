@@ -244,6 +244,16 @@ void AnnotationPainter::draw(
         }
         case AnnotationKind::Rect: {
             const RectF r = RectF{ann.start.x, ann.start.y, ann.end.x, ann.end.y}.normalized();
+            D2D1_MATRIX_3X2_F prevXform{};
+            const bool isRot = std::abs(ann.transformAngleDeg) > 0.005f;
+            if (isRot) {
+                rt->GetTransform(&prevXform);
+                rt->SetTransform(
+                    D2D1::Matrix3x2F::Rotation(
+                        ann.transformAngleDeg,
+                        D2D1::Point2F((r.left + r.right) * 0.5f, (r.top + r.bottom) * 0.5f)) *
+                    prevXform);
+            }
             ComPtr<ID2D1SolidColorBrush> brush;
             rt->CreateSolidColorBrush(toD2DColor(ann.color), &brush);
             if (ann.filled) {
@@ -252,12 +262,22 @@ void AnnotationPainter::draw(
                 rt->FillRectangle(D2D1::RectF(r.left, r.top, r.right, r.bottom), fillBrush.Get());
             }
             rt->DrawRectangle(D2D1::RectF(r.left, r.top, r.right, r.bottom), brush.Get(), ann.strokeWidth);
+            if (isRot) rt->SetTransform(prevXform);
             break;
         }
         case AnnotationKind::Ellipse: {
             const RectF r = RectF{ann.start.x, ann.start.y, ann.end.x, ann.end.y}.normalized();
+            const float cx = (r.left + r.right) * 0.5f;
+            const float cy = (r.top + r.bottom) * 0.5f;
+            D2D1_MATRIX_3X2_F prevXform{};
+            const bool isRot = std::abs(ann.transformAngleDeg) > 0.005f;
+            if (isRot) {
+                rt->GetTransform(&prevXform);
+                rt->SetTransform(
+                    D2D1::Matrix3x2F::Rotation(ann.transformAngleDeg, D2D1::Point2F(cx, cy)) * prevXform);
+            }
             const D2D1_ELLIPSE el = D2D1::Ellipse(
-                D2D1::Point2F((r.left + r.right) * 0.5f, (r.top + r.bottom) * 0.5f),
+                D2D1::Point2F(cx, cy),
                 r.width() * 0.5f,
                 r.height() * 0.5f);
             ComPtr<ID2D1SolidColorBrush> brush;
@@ -268,6 +288,7 @@ void AnnotationPainter::draw(
                 rt->FillEllipse(el, fillBrush.Get());
             }
             rt->DrawEllipse(el, brush.Get(), ann.strokeWidth);
+            if (isRot) rt->SetTransform(prevXform);
             break;
         }
         case AnnotationKind::Pixelate: drawPixelate(rt, baseImage, ann); break;
@@ -326,15 +347,28 @@ void AnnotationPainter::drawArrow(ID2D1RenderTarget* rt, const Annotation& ann, 
 void AnnotationPainter::drawPixelate(ID2D1RenderTarget* rt, const FrameBuffer& baseImage, const Annotation& ann) const {
     if (!baseImage.isValid()) return;
     const RectF r = RectF{ann.start.x, ann.start.y, ann.end.x, ann.end.y}.normalized();
-    const int x0 = std::clamp(static_cast<int>(std::floor(r.left)), 0, baseImage.width);
-    const int y0 = std::clamp(static_cast<int>(std::floor(r.top)), 0, baseImage.height);
-    const int x1 = std::clamp(static_cast<int>(std::ceil(r.right)), 0, baseImage.width);
-    const int y1 = std::clamp(static_cast<int>(std::ceil(r.bottom)), 0, baseImage.height);
+    const bool isRot = std::abs(ann.transformAngleDeg) > 0.005f;
+    const float cx = (r.left + r.right) * 0.5f;
+    const float cy = (r.top + r.bottom) * 0.5f;
+    const int x0 = isRot ? static_cast<int>(std::floor(r.left)) : std::clamp(static_cast<int>(std::floor(r.left)), 0, baseImage.width);
+    const int y0 = isRot ? static_cast<int>(std::floor(r.top)) : std::clamp(static_cast<int>(std::floor(r.top)), 0, baseImage.height);
+    const int x1 = isRot ? static_cast<int>(std::ceil(r.right)) : std::clamp(static_cast<int>(std::ceil(r.right)), 0, baseImage.width);
+    const int y1 = isRot ? static_cast<int>(std::ceil(r.bottom)) : std::clamp(static_cast<int>(std::ceil(r.bottom)), 0, baseImage.height);
     if (x1 <= x0 || y1 <= y0) return;
 
     const int block = std::clamp(ann.pixelateBlockSize, 4, 48);
     ComPtr<ID2D1SolidColorBrush> brush;
     rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &brush);
+
+    D2D1_MATRIX_3X2_F prevXform{};
+    float cosA = 1.0f, sinA = 0.0f;
+    if (isRot) {
+        const float rad = ann.transformAngleDeg * 3.14159265358979323846f / 180.0f;
+        cosA = std::cos(rad);
+        sinA = std::sin(rad);
+        rt->GetTransform(&prevXform);
+        rt->SetTransform(D2D1::Matrix3x2F::Rotation(ann.transformAngleDeg, D2D1::Point2F(cx, cy)) * prevXform);
+    }
 
     for (int by = y0; by < y1; by += block) {
         const int byEnd = std::min(by + block, y1);
@@ -342,14 +376,23 @@ void AnnotationPainter::drawPixelate(ID2D1RenderTarget* rt, const FrameBuffer& b
             const int bxEnd = std::min(bx + block, x1);
             uint64_t sumR = 0, sumG = 0, sumB = 0, sumA = 0, count = 0;
             for (int py = by; py < byEnd; ++py) {
-                const uint8_t* row = baseImage.pixels.data() + static_cast<size_t>(py) * baseImage.stride;
                 for (int px = bx; px < bxEnd; ++px) {
-                    const uint8_t a = row[px * 4 + 3];
+                    int sx = px;
+                    int sy = py;
+                    if (isRot) {
+                        const float dx = static_cast<float>(px) + 0.5f - cx;
+                        const float dy = static_cast<float>(py) + 0.5f - cy;
+                        sx = static_cast<int>(std::floor(cx + dx * cosA - dy * sinA));
+                        sy = static_cast<int>(std::floor(cy + dx * sinA + dy * cosA));
+                    }
+                    if (sx < 0 || sx >= baseImage.width || sy < 0 || sy >= baseImage.height) continue;
+                    const uint8_t* p = baseImage.pixels.data() + static_cast<size_t>(sy) * baseImage.stride + static_cast<size_t>(sx) * 4u;
+                    const uint8_t a = p[3];
                     sumA += a;
                     if (a > 0) {
-                        sumB += row[px * 4 + 0];
-                        sumG += row[px * 4 + 1];
-                        sumR += row[px * 4 + 2];
+                        sumB += p[0];
+                        sumG += p[1];
+                        sumR += p[2];
                         ++count;
                     }
                 }
@@ -368,6 +411,7 @@ void AnnotationPainter::drawPixelate(ID2D1RenderTarget* rt, const FrameBuffer& b
                               brush.Get());
         }
     }
+    if (isRot) rt->SetTransform(prevXform);
 }
 
 void AnnotationPainter::drawCloneStamp(ID2D1RenderTarget* rt, const FrameBuffer& baseImage, const Annotation& ann) const {
@@ -558,6 +602,14 @@ void AnnotationPainter::drawTextAnnotation(
         D2D1::RectF(ann.start.x - padX, ann.start.y - padY, ann.start.x - padX + boxW, ann.start.y - padY + boxH),
         6.0f, 6.0f);
 
+    D2D1_MATRIX_3X2_F prevXform{};
+    const bool isRot = std::abs(ann.transformAngleDeg) > 0.005f;
+    if (isRot) {
+        rt->GetTransform(&prevXform);
+        rt->SetTransform(
+            D2D1::Matrix3x2F::Rotation(ann.transformAngleDeg, D2D1::Point2F(ann.start.x, ann.start.y)) * prevXform);
+    }
+
     if (ann.textBackdrop || isEditing) {
         ComPtr<ID2D1SolidColorBrush> bgBrush;
         rt->CreateSolidColorBrush(D2D1::ColorF(0.06f, 0.08f, 0.12f, ann.textBackdrop ? 0.80f : 0.45f), &bgBrush);
@@ -592,6 +644,7 @@ void AnnotationPainter::drawTextAnnotation(
                      D2D1::Point2F(ann.start.x + caretX + 1.0f, ann.start.y + caretY + std::max(ann.fontSize, htm.height)),
                      caretBrush.Get(), 2.0f);
     }
+    if (isRot) rt->SetTransform(prevXform);
 }
 
 void AnnotationPainter::drawStepBadge(ID2D1RenderTarget* rt, const Annotation& ann) const {

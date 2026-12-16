@@ -7,6 +7,68 @@
 
 namespace fastsnip {
 
+namespace {
+
+constexpr float kPi = 3.14159265358979323846f;
+constexpr float kDegToRad = kPi / 180.0f;
+constexpr float kRadToDeg = 180.0f / kPi;
+
+Vec2 rotatePointAround(Vec2 pt, Vec2 pivot, float angleDeg) noexcept {
+    if (std::abs(angleDeg) < 0.005f) return pt;
+    const float rad = angleDeg * kDegToRad;
+    const float c = std::cos(rad);
+    const float s = std::sin(rad);
+    const Vec2 rel = pt - pivot;
+    return {pivot.x + rel.x * c - rel.y * s, pivot.y + rel.x * s + rel.y * c};
+}
+
+RectF rotatedRectBounds(const RectF& r, Vec2 pivot, float angleDeg) noexcept {
+    if (std::abs(angleDeg) < 0.005f) return r;
+    const Vec2 pts[4] = {
+        rotatePointAround({r.left, r.top}, pivot, angleDeg),
+        rotatePointAround({r.right, r.top}, pivot, angleDeg),
+        rotatePointAround({r.right, r.bottom}, pivot, angleDeg),
+        rotatePointAround({r.left, r.bottom}, pivot, angleDeg),
+    };
+    float minX = pts[0].x, maxX = pts[0].x, minY = pts[0].y, maxY = pts[0].y;
+    for (int i = 1; i < 4; ++i) {
+        minX = std::min(minX, pts[i].x);
+        maxX = std::max(maxX, pts[i].x);
+        minY = std::min(minY, pts[i].y);
+        maxY = std::max(maxY, pts[i].y);
+    }
+    return {minX, minY, maxX, maxY};
+}
+
+RectF unrotatedTextBox(const Annotation& ann) noexcept {
+    size_t lines = 1;
+    size_t maxCols = 0;
+    size_t curCols = 0;
+    for (wchar_t ch : ann.text) {
+        if (ch == L'\n') {
+            ++lines;
+            maxCols = std::max(maxCols, curCols);
+            curCols = 0;
+        } else if (ch != L'\r') {
+            ++curCols;
+        }
+    }
+    maxCols = std::max(maxCols, curCols);
+    const float estW = std::max(48.0f, static_cast<float>(maxCols) * ann.fontSize * 0.68f + 24.0f);
+    const float estH = std::max(ann.fontSize * 1.45f, static_cast<float>(lines) * ann.fontSize * 1.38f + 14.0f);
+    return {ann.start.x - 8.0f, ann.start.y - 4.0f, ann.start.x - 8.0f + estW, ann.start.y - 4.0f + estH};
+}
+
+float normalizeDeg(float deg) noexcept {
+    float a = std::fmod(deg, 360.0f);
+    if (a > 180.0f) a -= 360.0f;
+    if (a <= -180.0f) a += 360.0f;
+    if (std::abs(a) < 0.005f) a = 0.0f;
+    return a;
+}
+
+} // namespace
+
 RectF Annotation::boundingBox() const noexcept {
     switch (kind) {
         case AnnotationKind::Pen:
@@ -41,26 +103,12 @@ RectF Annotation::boundingBox() const noexcept {
         case AnnotationKind::Rect:
         case AnnotationKind::Ellipse:
         case AnnotationKind::Pixelate: {
-            return RectF{start.x, start.y, end.x, end.y}.normalized().expanded(strokeWidth * 0.5f);
+            const RectF r = RectF{start.x, start.y, end.x, end.y}.normalized();
+            const Vec2 ctr{(r.left + r.right) * 0.5f, (r.top + r.bottom) * 0.5f};
+            return rotatedRectBounds(r.expanded(strokeWidth * 0.5f), ctr, transformAngleDeg);
         }
         case AnnotationKind::Text: {
-            // Estimate bounding box from line count and longest line; renderer computes exact layout
-            size_t lines = 1;
-            size_t maxCols = 0;
-            size_t curCols = 0;
-            for (wchar_t ch : text) {
-                if (ch == L'\n') {
-                    ++lines;
-                    maxCols = std::max(maxCols, curCols);
-                    curCols = 0;
-                } else if (ch != L'\r') {
-                    ++curCols;
-                }
-            }
-            maxCols = std::max(maxCols, curCols);
-            const float estW = std::max(48.0f, static_cast<float>(maxCols) * fontSize * 0.68f + 24.0f);
-            const float estH = std::max(fontSize * 1.45f, static_cast<float>(lines) * fontSize * 1.38f + 14.0f);
-            return {start.x - 8.0f, start.y - 4.0f, start.x - 8.0f + estW, start.y - 4.0f + estH};
+            return rotatedRectBounds(unrotatedTextBox(*this), start, transformAngleDeg);
         }
         case AnnotationKind::StepBadge: {
             const float r = std::max(14.0f, strokeWidth * 2.6f) + 4.0f;
@@ -132,12 +180,14 @@ bool Annotation::hitTest(Vec2 point, float tolerance) const noexcept {
         }
         case AnnotationKind::Rect: {
             const RectF r = RectF{start.x, start.y, end.x, end.y}.normalized();
+            const Vec2 ctr{(r.left + r.right) * 0.5f, (r.top + r.bottom) * 0.5f};
+            const Vec2 lp = rotatePointAround(point, ctr, -transformAngleDeg);
             if (filled) {
-                return r.expanded(tolerance).contains(point);
+                return r.expanded(tolerance).contains(lp);
             }
-            const bool inOuter = r.expanded(hitTol).contains(point);
+            const bool inOuter = r.expanded(hitTol).contains(lp);
             const RectF inner{r.left + hitTol, r.top + hitTol, r.right - hitTol, r.bottom - hitTol};
-            const bool inInner = !inner.isEmpty() && inner.contains(point);
+            const bool inInner = !inner.isEmpty() && inner.contains(lp);
             return inOuter && !inInner;
         }
         case AnnotationKind::Ellipse: {
@@ -146,16 +196,23 @@ bool Annotation::hitTest(Vec2 point, float tolerance) const noexcept {
             const float ry = std::max(1.0f, r.height() * 0.5f);
             const float cx = (r.left + r.right) * 0.5f;
             const float cy = (r.top + r.bottom) * 0.5f;
-            const float nx = (point.x - cx) / rx;
-            const float ny = (point.y - cy) / ry;
+            const Vec2 lp = rotatePointAround(point, {cx, cy}, -transformAngleDeg);
+            const float nx = (lp.x - cx) / rx;
+            const float ny = (lp.y - cy) / ry;
             const float dist = std::sqrt(nx * nx + ny * ny);
             if (filled) return dist <= 1.05f;
             const float band = hitTol / std::max(8.0f, std::min(rx, ry));
             return std::abs(dist - 1.0f) <= band;
         }
-        case AnnotationKind::Text:
+        case AnnotationKind::Text: {
+            const Vec2 lp = rotatePointAround(point, start, -transformAngleDeg);
+            return unrotatedTextBox(*this).expanded(tolerance).contains(lp);
+        }
         case AnnotationKind::Pixelate: {
-            return boundingBox().expanded(tolerance).contains(point);
+            const RectF r = RectF{start.x, start.y, end.x, end.y}.normalized();
+            const Vec2 ctr{(r.left + r.right) * 0.5f, (r.top + r.bottom) * 0.5f};
+            const Vec2 lp = rotatePointAround(point, ctr, -transformAngleDeg);
+            return r.expanded(tolerance).contains(lp);
         }
         case AnnotationKind::StepBadge: {
             const float r = std::max(14.0f, strokeWidth * 2.6f) + tolerance;
@@ -242,10 +299,36 @@ void Annotation::remapByTransform(
             const int ny1 = static_cast<int>(std::round(std::max(p0.y, p1.y)));
             sourceCutoutRect = {nx0, ny0, std::max(0, nx1 - nx0), std::max(0, ny1 - ny0)};
         }
+    } else if ((kind == AnnotationKind::Rect || kind == AnnotationKind::Ellipse || kind == AnnotationKind::Pixelate) &&
+               std::abs(transformAngleDeg) > 0.005f) {
+        const RectF r = RectF{start.x, start.y, end.x, end.y}.normalized();
+        const Vec2 oldC{(r.left + r.right) * 0.5f, (r.top + r.bottom) * 0.5f};
+        const float rad = transformAngleDeg * kDegToRad;
+        const Vec2 ux{std::cos(rad), std::sin(rad)};
+        const Vec2 uy{-std::sin(rad), std::cos(rad)};
+        const Vec2 newC = mapPt(oldC);
+        const Vec2 newR = mapPt(oldC + ux * (r.width() * 0.5f)) - newC;
+        const Vec2 newD = mapPt(oldC + uy * (r.height() * 0.5f)) - newC;
+        const float nhw = std::max(1.0f, newR.length());
+        const float nhh = std::max(1.0f, newD.length());
+        start = {newC.x - nhw, newC.y - nhh};
+        end = {newC.x + nhw, newC.y + nhh};
+        transformAngleDeg = normalizeDeg(std::atan2(newR.y, newR.x) * kRadToDeg);
+    } else if (kind == AnnotationKind::Text && std::abs(transformAngleDeg) > 0.005f) {
+        const float rad = transformAngleDeg * kDegToRad;
+        const Vec2 ux{std::cos(rad), std::sin(rad)};
+        const Vec2 newStart = mapPt(start);
+        const Vec2 newDir = mapPt(start + ux * 10.0f) - newStart;
+        start = newStart;
+        end = mapPt(end);
+        transformAngleDeg = normalizeDeg(std::atan2(newDir.y, newDir.x) * kRadToDeg);
     }
 
-    start = mapPt(start);
-    end = mapPt(end);
+    if (!((kind == AnnotationKind::Rect || kind == AnnotationKind::Ellipse || kind == AnnotationKind::Pixelate ||
+           kind == AnnotationKind::Text) && std::abs(transformAngleDeg) > 0.005f)) {
+        start = mapPt(start);
+        end = mapPt(end);
+    }
     for (auto& pt : points) {
         pt = mapPt(pt);
     }
@@ -276,10 +359,11 @@ std::vector<ControlHandle> Annotation::controlHandles() const {
                kind == AnnotationKind::Ellipse ||
                kind == AnnotationKind::Pixelate) {
         const RectF r = RectF{start.x, start.y, end.x, end.y}.normalized();
-        handles.push_back({HandleKind::TopLeft, {r.left, r.top}});
-        handles.push_back({HandleKind::TopRight, {r.right, r.top}});
-        handles.push_back({HandleKind::BottomLeft, {r.left, r.bottom}});
-        handles.push_back({HandleKind::BottomRight, {r.right, r.bottom}});
+        const Vec2 ctr{(r.left + r.right) * 0.5f, (r.top + r.bottom) * 0.5f};
+        handles.push_back({HandleKind::TopLeft, rotatePointAround({r.left, r.top}, ctr, transformAngleDeg)});
+        handles.push_back({HandleKind::TopRight, rotatePointAround({r.right, r.top}, ctr, transformAngleDeg)});
+        handles.push_back({HandleKind::BottomLeft, rotatePointAround({r.left, r.bottom}, ctr, transformAngleDeg)});
+        handles.push_back({HandleKind::BottomRight, rotatePointAround({r.right, r.bottom}, ctr, transformAngleDeg)});
     }
     return handles;
 }
@@ -348,6 +432,9 @@ void Annotation::reshapeFrom(const Annotation& orig, HandleKind handle, Vec2 new
         orig.kind == AnnotationKind::Ellipse ||
         orig.kind == AnnotationKind::Pixelate) {
         const RectF origBox = RectF{orig.start.x, orig.start.y, orig.end.x, orig.end.y}.normalized();
+        const Vec2 origCtr{(origBox.left + origBox.right) * 0.5f, (origBox.top + origBox.bottom) * 0.5f};
+        const bool isRot = std::abs(orig.transformAngleDeg) > 0.005f;
+        const Vec2 localNewPos = isRot ? rotatePointAround(newPos, origCtr, -orig.transformAngleDeg) : newPos;
         Vec2 anchor{};
         Vec2 origCorner{};
         switch (handle) {
@@ -371,10 +458,19 @@ void Annotation::reshapeFrom(const Annotation& orig, HandleKind handle, Vec2 new
                 return;
         }
 
-        const Vec2 moved = constrainShift ? constrainSquare(anchor, newPos) : newPos;
+        const Vec2 moved = constrainShift ? constrainSquare(anchor, localNewPos) : localNewPos;
         const RectF newBox = RectF{anchor.x, anchor.y, moved.x, moved.y}.normalized();
-        start = {newBox.left, newBox.top};
-        end = {newBox.right, newBox.bottom};
+        if (isRot) {
+            const Vec2 localNewCtr{(newBox.left + newBox.right) * 0.5f, (newBox.top + newBox.bottom) * 0.5f};
+            const Vec2 worldNewCtr = rotatePointAround(localNewCtr, origCtr, orig.transformAngleDeg);
+            const float hw = newBox.width() * 0.5f;
+            const float hh = newBox.height() * 0.5f;
+            start = {worldNewCtr.x - hw, worldNewCtr.y - hh};
+            end = {worldNewCtr.x + hw, worldNewCtr.y + hh};
+        } else {
+            start = {newBox.left, newBox.top};
+            end = {newBox.right, newBox.bottom};
+        }
 
         maskStrokes.clear();
         maskStrokes.reserve(orig.maskStrokes.size());
@@ -391,12 +487,11 @@ void Annotation::reshapeFrom(const Annotation& orig, HandleKind handle, Vec2 new
                 mapped.radius = std::clamp(ms.radius * radScale, 1.5f, 512.0f);
                 mapped.points.reserve(ms.points.size());
                 for (const auto& p : ms.points) {
-                    const float fx = (p.x - anchor.x) / origDx;
-                    const float fy = (p.y - anchor.y) / origDy;
-                    mapped.points.push_back({
-                        anchor.x + fx * newDx,
-                        anchor.y + fy * newDy,
-                    });
+                    const Vec2 lp = isRot ? rotatePointAround(p, origCtr, -orig.transformAngleDeg) : p;
+                    const float fx = (lp.x - anchor.x) / origDx;
+                    const float fy = (lp.y - anchor.y) / origDy;
+                    const Vec2 localMapped{anchor.x + fx * newDx, anchor.y + fy * newDy};
+                    mapped.points.push_back(isRot ? rotatePointAround(localMapped, origCtr, orig.transformAngleDeg) : localMapped);
                 }
                 maskStrokes.push_back(std::move(mapped));
             }

@@ -14,6 +14,7 @@
 #include "ui/EditorViewport.h"
 #include "ui/FilmstripBar.h"
 #include "ui/FreeTransformController.h"
+#include "ui/LayersPanel.h"
 #include "ui/RecentCapturesPanel.h"
 #include "ui/ReviewOverlayController.h"
 #include "ui/ToolbarContextMenu.h"
@@ -96,6 +97,7 @@ private:
     std::wstring& backedFilePath() noexcept override { return backedFilePath_; }
     uint64_t& lastManualSaveSignature() noexcept override { return lastManualSaveSig_; }
     bool toggleRecentsPanel() override;
+    bool toggleLayersPanel() override;
     void openSettingsDialog() override;
     void requestNewCapture() override;
     void requestCheckUpdates() override;
@@ -143,6 +145,7 @@ private:
 
     D2D1_RECT_F reviewBannerRect() const noexcept;
     D2D1_RECT_F recentsPanelRect() const noexcept;
+    D2D1_RECT_F layersPanelRect() const noexcept;
     D2D1_RECT_F canvasViewport() const noexcept;
     D2D1_RECT_F filmstripRect() const noexcept;
     Vec2 screenToImage(float sx, float sy) const noexcept;
@@ -153,6 +156,7 @@ private:
 
     void handleReviewBannerAction(const ReviewBannerAction& action);
     void handleToolbarMenuAction(const ToolbarMenuAction& action);
+    void handleLayerPanelAction(const LayerPanelAction& action);
     void promptTileNoteAt(int tileIndex);
     void requestApproveActiveReview();
     void finishActiveReview(ReviewVerdict verdict, bool hideAfter);
@@ -181,6 +185,7 @@ private:
     EditorViewport viewport_;
     FilmstripBar filmstrip_;
     RecentCapturesPanel recentsPanel_;
+    LayersPanel layersPanel_;
     ReviewOverlayController review_;
     CanvasToolController tools_;
     FreeTransformController freeTransform_;
@@ -209,6 +214,7 @@ private:
 
     bool showPixelGrid_ = true;
     bool showRecentsPanel_ = true;
+    bool showLayersPanel_ = false;
     bool onionSkin_ = false;
     bool isPlaying_ = false;
     bool isFullscreen_ = false;

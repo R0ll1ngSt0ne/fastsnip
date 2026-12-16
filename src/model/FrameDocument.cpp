@@ -21,14 +21,77 @@ void FrameDocument::restoreState(const FrameState& s) {
 }
 
 uint64_t FrameDocument::addAnnotation(Annotation ann) {
+    return insertAnnotationAt(state_.annotations.size(), std::move(ann));
+}
+
+uint64_t FrameDocument::insertAnnotationAt(size_t index, Annotation ann) {
     ann.id = nextAnnotationId_++;
     if (ann.kind == AnnotationKind::StepBadge) {
         ann.stepNumber = state_.nextStepNumber++;
     }
     const uint64_t id = ann.id;
-    state_.annotations.push_back(std::move(ann));
+    const size_t pos = std::min(index, state_.annotations.size());
+    state_.annotations.insert(state_.annotations.begin() + static_cast<ptrdiff_t>(pos), std::move(ann));
     ++revision_;
     return id;
+}
+
+bool FrameDocument::setAnnotationVisible(uint64_t id, bool visible) {
+    Annotation* ann = findAnnotation(id);
+    if (!ann || ann->visible == visible) return false;
+    ann->visible = visible;
+    ++revision_;
+    return true;
+}
+
+bool FrameDocument::moveAnnotationLayer(uint64_t id, int delta) {
+    if (delta == 0 || state_.annotations.size() < 2) return false;
+    for (size_t i = 0; i < state_.annotations.size(); ++i) {
+        if (state_.annotations[i].id == id) {
+            const int target = std::clamp(
+                static_cast<int>(i) + delta,
+                0,
+                static_cast<int>(state_.annotations.size()) - 1);
+            return moveAnnotationToIndex(id, static_cast<size_t>(target));
+        }
+    }
+    return false;
+}
+
+bool FrameDocument::moveAnnotationToIndex(uint64_t id, size_t newIndex) {
+    if (state_.annotations.size() < 2) return false;
+    size_t curIdx = state_.annotations.size();
+    for (size_t i = 0; i < state_.annotations.size(); ++i) {
+        if (state_.annotations[i].id == id) {
+            curIdx = i;
+            break;
+        }
+    }
+    if (curIdx >= state_.annotations.size()) return false;
+    const size_t clamped = std::min(newIndex, state_.annotations.size() - 1);
+    if (clamped == curIdx) return false;
+
+    Annotation moved = std::move(state_.annotations[curIdx]);
+    state_.annotations.erase(state_.annotations.begin() + static_cast<ptrdiff_t>(curIdx));
+    state_.annotations.insert(state_.annotations.begin() + static_cast<ptrdiff_t>(clamped), std::move(moved));
+    ++revision_;
+    return true;
+}
+
+std::optional<uint64_t> FrameDocument::duplicateAnnotation(uint64_t id) {
+    for (size_t i = 0; i < state_.annotations.size(); ++i) {
+        if (state_.annotations[i].id == id) {
+            Annotation copy = state_.annotations[i];
+            copy.visible = true;
+            if (copy.kind == AnnotationKind::TransformedRegion) {
+                copy.eraseSourceCutout = false;
+                copy.sourceCutoutRect = {};
+            }
+            copy.translate({14.0f, 14.0f});
+            return insertAnnotationAt(i + 1, std::move(copy));
+        }
+    }
+    return std::nullopt;
 }
 
 bool FrameDocument::removeAnnotation(uint64_t id) {
@@ -85,6 +148,7 @@ const Annotation* FrameDocument::findAnnotation(uint64_t id) const noexcept {
 
 std::optional<uint64_t> FrameDocument::hitTestTopAnnotation(Vec2 pt, float tolerance) const noexcept {
     for (auto it = state_.annotations.rbegin(); it != state_.annotations.rend(); ++it) {
+        if (!it->visible) continue;
         if (it->hitTest(pt, tolerance)) {
             return it->id;
         }
@@ -100,7 +164,7 @@ bool FrameDocument::eraseAnnotationsAt(Vec2 pt, float radius) {
             state_.annotations.begin(),
             state_.annotations.end(),
             [&](const Annotation& a) {
-                if (a.kind != AnnotationKind::PixelErase && a.hitTest(pt, radius)) {
+                if (a.visible && a.kind != AnnotationKind::PixelErase && a.hitTest(pt, radius)) {
                     if (a.kind == AnnotationKind::StepBadge) removedStepBadge = true;
                     return true;
                 }
@@ -138,7 +202,7 @@ bool FrameDocument::eraseDrawingSegment(Vec2 prevPt, Vec2 currPt, float radius, 
 
     bool modified = false;
     for (auto& ann : state_.annotations) {
-        if (ann.kind == AnnotationKind::PixelErase) {
+        if (!ann.visible || ann.kind == AnnotationKind::PixelErase) {
             continue;
         }
 
@@ -286,7 +350,7 @@ CanvasExpansion FrameDocument::expandCanvasToFitAnnotations(int paddingPx) {
     float maxY = curH;
 
     for (const auto& ann : state_.annotations) {
-        if (ann.kind == AnnotationKind::PixelErase || ann.kind == AnnotationKind::CloneStamp) continue;
+        if (!ann.visible || ann.kind == AnnotationKind::PixelErase || ann.kind == AnnotationKind::CloneStamp) continue;
         const RectF bb = ann.boundingBox();
         if (bb.isEmpty() && ann.kind != AnnotationKind::Text) continue;
         minX = std::min(minX, bb.left);

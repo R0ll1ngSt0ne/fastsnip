@@ -24,6 +24,7 @@ enum class ToolbarActionKind {
     SaveAllPng,
     SaveGif,
     ToggleRecents,
+    ToggleLayers,
     OpenSettings,
     SelectColor,
     PickCustomColor,
@@ -109,6 +110,7 @@ struct ToolbarState {
     bool hasRegionSelection = false;
     PixelRect regionSelection{};
     bool recentsOpen = true;
+    bool layersOpen = false;
     float zoom = 1.0f;
     bool showPixelGrid = true;
     ToolbarConfig config{};

@@ -108,6 +108,7 @@ public:
     ToolEventOutcome applyPendingCrop(CaptureDocument& doc);
     ToolEventOutcome cancelPendingCrop();
     ToolEventOutcome deleteSelected(CaptureDocument& doc);
+    bool selectAnnotationById(CaptureDocument& doc, uint64_t id);
     bool handleEscape(CaptureDocument& doc, ToolEventOutcome& out);
 
 private:

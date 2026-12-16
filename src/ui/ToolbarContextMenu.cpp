@@ -88,6 +88,7 @@ void ToolbarContextMenu::openAt(
     static constexpr ToggleEntry kQuickToggles[] = {
         {ToolbarSlot::FreeTransform, L"Free Transform (Q)", IconId::TransformRegion},
         {ToolbarSlot::CloneStamp, L"Clone Stamp (S)", IconId::CloneStamp},
+        {ToolbarSlot::LayersBtn, L"Layers Panel (Ctrl+L)", IconId::Layers},
         {ToolbarSlot::ResizeBtn, L"Resize Image", IconId::Resize},
         {ToolbarSlot::RotateButtons, L"Rotate 90° ↻ / ↺", IconId::RotateCW},
         {ToolbarSlot::FlipButtons, L"Flip Horizontal / Vertical", IconId::FlipH},

@@ -28,6 +28,7 @@ enum class ToolbarSlot {
     FlipButtons,
     ResetTransformBtn,
     UndoRedo,
+    LayersBtn,
     PasteBtn,
     PrintBtn,
     ImageInfoBtn,
@@ -61,6 +62,7 @@ struct ToolbarConfig {
 
     // Quick actions & viewer controls
     bool showRecentsBtn = true;
+    bool showLayersBtn = true;
     bool showUndoRedo = true;
     bool showPasteBtn = false;
     bool showPrintBtn = false;
@@ -92,6 +94,7 @@ struct ToolbarConfig {
             case ToolbarSlot::FlipButtons: return showFlipButtons;
             case ToolbarSlot::ResetTransformBtn: return showResetTransformBtn;
             case ToolbarSlot::UndoRedo: return showUndoRedo;
+            case ToolbarSlot::LayersBtn: return showLayersBtn;
             case ToolbarSlot::PasteBtn: return showPasteBtn;
             case ToolbarSlot::PrintBtn: return showPrintBtn;
             case ToolbarSlot::ImageInfoBtn: return showImageInfoBtn;
@@ -123,6 +126,7 @@ struct ToolbarConfig {
             case ToolbarSlot::FlipButtons: showFlipButtons = visible; break;
             case ToolbarSlot::ResetTransformBtn: showResetTransformBtn = visible; break;
             case ToolbarSlot::UndoRedo: showUndoRedo = visible; break;
+            case ToolbarSlot::LayersBtn: showLayersBtn = visible; break;
             case ToolbarSlot::PasteBtn: showPasteBtn = visible; break;
             case ToolbarSlot::PrintBtn: showPrintBtn = visible; break;
             case ToolbarSlot::ImageInfoBtn: showImageInfoBtn = visible; break;
@@ -154,6 +158,7 @@ struct ToolbarConfig {
             case ToolbarSlot::FlipButtons: return L"Flip H / V";
             case ToolbarSlot::ResetTransformBtn: return L"Reset Transforms";
             case ToolbarSlot::UndoRedo: return L"Undo / Redo";
+            case ToolbarSlot::LayersBtn: return L"Layers Panel";
             case ToolbarSlot::PasteBtn: return L"Paste Image";
             case ToolbarSlot::PrintBtn: return L"Print";
             case ToolbarSlot::ImageInfoBtn: return L"Image Info";
@@ -204,6 +209,7 @@ struct ToolbarConfig {
         c.showResetTransformBtn = rd(L"ShowResetTransformBtn", c.showResetTransformBtn);
 
         c.showRecentsBtn = rd(L"ShowRecentsBtn", c.showRecentsBtn);
+        c.showLayersBtn = rd(L"ShowLayersBtn", c.showLayersBtn);
         c.showUndoRedo = rd(L"ShowUndoRedo", c.showUndoRedo);
         c.showPasteBtn = rd(L"ShowPasteBtn", c.showPasteBtn);
         c.showPrintBtn = rd(L"ShowPrintBtn", c.showPrintBtn);
@@ -238,6 +244,7 @@ struct ToolbarConfig {
         wr(L"ShowResetTransformBtn", showResetTransformBtn);
 
         wr(L"ShowRecentsBtn", showRecentsBtn);
+        wr(L"ShowLayersBtn", showLayersBtn);
         wr(L"ShowUndoRedo", showUndoRedo);
         wr(L"ShowPasteBtn", showPasteBtn);
         wr(L"ShowPrintBtn", showPrintBtn);

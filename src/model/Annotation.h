@@ -68,6 +68,7 @@ enum class AnnotationKind {
 struct Annotation {
     uint64_t id = 0;
     AnnotationKind kind = AnnotationKind::Pen;
+    bool visible = true;
     ColorRGBA color{255, 69, 58, 255};
     float strokeWidth = 4.0f;
     bool filled = false;

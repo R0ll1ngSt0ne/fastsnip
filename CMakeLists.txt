@@ -24,6 +24,7 @@ endif()
 # Core pure model library (UI-free, unit-testable)
 add_library(fastsnip_core STATIC
     src/model/Annotation.cpp
+    src/model/AnnotationTransform.cpp
     src/model/ImageTransform.cpp
     src/model/TearEffect.cpp
     src/model/FrameDocument.cpp
@@ -107,6 +108,7 @@ add_executable(FastSnip WIN32
     src/ui/ToolbarContextMenu.cpp
     src/ui/FilmstripBar.cpp
     src/ui/RecentCapturesPanel.cpp
+    src/ui/LayersPanel.cpp
     src/ui/SettingsWidgets.cpp
     src/ui/SettingsPageRenderer.cpp
     src/ui/SettingsWindow.cpp
@@ -178,6 +180,7 @@ add_executable(fastsnip_tests
     src/ui/EditorToolbar.cpp
     src/ui/ToolbarContextMenu.cpp
     src/ui/RecentCapturesPanel.cpp
+    src/ui/LayersPanel.cpp
     src/ui/SettingsWidgets.cpp
     src/ui/SettingsPageRenderer.cpp
     src/ui/SettingsWindow.cpp
@@ -209,6 +212,7 @@ add_executable(fastsnip_tests
     tests/test_image_transform_and_clone.cpp
     tests/test_viewer_gallery_and_menu.cpp
     tests/test_free_transform_and_toolbar_config.cpp
+    tests/test_annotation_transform_and_layers.cpp
 )
 target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine dwmapi shell32 comdlg32 advapi32 shlwapi uxtheme)
 add_dependencies(fastsnip_tests FastSnipShellExt)

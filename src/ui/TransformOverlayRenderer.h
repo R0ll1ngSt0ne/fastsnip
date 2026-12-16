@@ -20,7 +20,8 @@ public:
         const TransformViewport& vp,
         bool showCaret,
         bool shiftHeld = false,
-        bool altHeld = false) const;
+        bool altHeld = false,
+        const FrameDocument* doc = nullptr) const;
 
 private:
     D2DContext& d2d_;

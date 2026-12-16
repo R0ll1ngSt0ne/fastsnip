@@ -68,6 +68,12 @@ enum class IconId {
     SelectAllIcon,
     ArrowLeft,
     ArrowRight,
+    Layers,
+    Eye,
+    EyeOff,
+    MoveUp,
+    MoveDown,
+    Lock,
 };
 
 // Complete semantic UI palette for Light and Dark modes (WCAG AA contrast verified in both).

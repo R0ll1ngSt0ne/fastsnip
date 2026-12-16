@@ -41,6 +41,10 @@ void EditorCommandController::handleToolbarAction(IEditorCommandHost& host, cons
         host.toggleRecentsPanel();
         return;
     }
+    if (action.kind == ToolbarActionKind::ToggleLayers) {
+        host.toggleLayersPanel();
+        return;
+    }
     if (action.kind == ToolbarActionKind::OpenSettings) {
         host.openSettingsDialog();
         return;
@@ -222,6 +226,18 @@ void EditorCommandController::handleMenuAction(IEditorCommandHost& host, MenuAct
             tools.clearSelectionAndTransientState();
             host.triggerRepaint();
             return;
+        case MenuActionKind::BringLayerForward:
+        case MenuActionKind::SendLayerBackward:
+            if (!doc.empty() && tools.selectedAnnotationId().has_value()) {
+                const uint64_t sid = *tools.selectedAnnotationId();
+                const int delta = (action == MenuActionKind::BringLayerForward) ? +1 : -1;
+                doc.pushUndoSingleFrame(doc.activeIndex());
+                if (doc.activeFrame().moveAnnotationLayer(sid, delta)) {
+                    host.invalidateCanvasCache();
+                    host.triggerRepaint();
+                }
+            }
+            return;
         case MenuActionKind::DeleteSelected:
             host.applyToolOutcome(tools.deleteSelected(doc));
             return;
@@ -244,6 +260,7 @@ void EditorCommandController::handleMenuAction(IEditorCommandHost& host, MenuAct
         case MenuActionKind::ZoomFit: host.fitCanvasToWindow(); return;
         case MenuActionKind::TogglePixelGrid: host.togglePixelGrid(); return;
         case MenuActionKind::ToggleRecents: host.toggleRecentsPanel(); return;
+        case MenuActionKind::ToggleLayers: host.toggleLayersPanel(); return;
         case MenuActionKind::ToggleFullscreen: host.toggleFullscreen(); return;
         case MenuActionKind::PrevGalleryImage: host.navigateGallery(-1); return;
         case MenuActionKind::NextGalleryImage: host.navigateGallery(1); return;
@@ -350,6 +367,9 @@ void EditorCommandController::handleKeyDown(
             return;
         }
         if (key == 'O') { openDocumentDialog(host); return; }
+        if (key == 'L') { host.toggleLayersPanel(); return; }
+        if (key == VK_OEM_6) { handleMenuAction(host, MenuActionKind::BringLayerForward); return; }
+        if (key == VK_OEM_4) { handleMenuAction(host, MenuActionKind::SendLayerBackward); return; }
         if (key == 'T' && !doc.empty()) { host.startFreeTransform(true); return; }
         if (key == 'P' && !doc.empty()) { printCurrentFrame(host); return; }
         if (key == 'V') { pasteImageFromClipboard(host); return; }

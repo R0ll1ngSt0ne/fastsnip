@@ -460,6 +460,24 @@ ToolEventOutcome CanvasToolController::deleteSelected(CaptureDocument& doc) {
     return out;
 }
 
+bool CanvasToolController::selectAnnotationById(CaptureDocument& doc, uint64_t id) {
+    if (doc.empty()) return false;
+    const Annotation* ann = doc.activeFrame().findAnnotation(id);
+    if (!ann) return false;
+    ToolEventOutcome dummy;
+    setActiveTool(doc, ToolKind::Select, dummy);
+    selectedAnnId_ = id;
+    regionSel_.clear();
+    activeColor_ = ann->color;
+    selectedStrokeWidth_ = ann->strokeWidth;
+    shapeFilled_ = ann->filled;
+    textFontSize_ = ann->fontSize;
+    textBold_ = ann->bold;
+    textBackdrop_ = ann->textBackdrop;
+    pixelateBlockSize_ = ann->pixelateBlockSize;
+    return true;
+}
+
 bool CanvasToolController::handleEscape(CaptureDocument& doc, ToolEventOutcome& out) {
     if (editingTextId_.has_value()) {
         out = commitTextEdit(doc);

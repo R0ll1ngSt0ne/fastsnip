@@ -1,9 +1,11 @@
 #include "ui/TransformOverlayRenderer.h"
 
+#include "model/AnnotationTransform.h"
 #include "ui/EditorTheme.h"
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <wrl/client.h>
 
 namespace fastsnip {
@@ -18,7 +20,8 @@ void TransformOverlayRenderer::render(
     const TransformViewport& vp,
     bool showCaret,
     bool shiftHeld,
-    bool altHeld) const {
+    bool altHeld,
+    const FrameDocument* doc) const {
     if (!rt) return;
 
     const auto& pal = EditorPalette::current();
@@ -47,20 +50,114 @@ void TransformOverlayRenderer::render(
         d2d_.d2dFactory()->CreateStrokeStyle(sp, dashes, 2, &dashedStyle);
     }
 
+    ComPtr<ID2D1SolidColorBrush> amberSoft;
+    rt->CreateSolidColorBrush(D2D1::ColorF(amberCol.r, amberCol.g, amberCol.b, pal.isDark ? 0.16f : 0.14f), &amberSoft);
+
+    auto drawWarningPill = [&](const std::wstring& msg, float anchorX, float anchorY, bool isWarning) {
+        auto fmt = d2d_.createTextFormat(11.5f, true, L"Segoe UI");
+        if (!fmt || !d2d_.dwriteFactory()) return;
+        fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        ComPtr<IDWriteTextLayout> layout;
+        if (FAILED(d2d_.dwriteFactory()->CreateTextLayout(
+                msg.c_str(), static_cast<UINT32>(msg.size()), fmt.Get(), 560.0f, 24.0f, &layout)) || !layout) {
+            return;
+        }
+        DWRITE_TEXT_METRICS tm{};
+        layout->GetMetrics(&tm);
+        const float pw = tm.widthIncludingTrailingWhitespace + 20.0f;
+        const float ph = 24.0f;
+        const float px = std::clamp(anchorX - pw * 0.5f, vp.viewportRect.left + 8.0f, std::max(vp.viewportRect.left + 8.0f, vp.viewportRect.right - pw - 8.0f));
+        const float py = std::clamp(anchorY, vp.viewportRect.top + 8.0f, std::max(vp.viewportRect.top + 8.0f, vp.viewportRect.bottom - ph - 8.0f));
+        const D2D1_RECT_F pr = D2D1::RectF(px, py, px + pw, py + ph);
+        const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(pr, 6.0f, 6.0f);
+        rt->FillRoundedRectangle(rr, isWarning ? amber.Get() : accent.Get());
+        rt->DrawRoundedRectangle(rr, darkStroke.Get(), 1.0f);
+        rt->DrawTextW(msg.c_str(), static_cast<UINT32>(msg.size()), fmt.Get(), pr, isWarning ? onAmber.Get() : white.Get());
+    };
+
     // 1. If dragging a region-pick box to initiate Free Transform
     if (ctrl.isDraggingRegionPick()) {
         const PixelRect r = ctrl.pendingPickRect();
         if (r.width >= 1 && r.height >= 1) {
+            bool hasPartial = false;
+            size_t partialCount = 0;
+            size_t includedCount = 0;
+            if (doc) {
+                const RegionOverlapReport rep = analyzeRegionOverlap(*doc, r, false);
+                includedCount = rep.fullyContainedIds.size();
+                partialCount = rep.partialOverlapIds.size();
+                hasPartial = !rep.partialOverlapIds.empty();
+
+                // Highlight fully-contained annotations in cyan (included in transform)
+                for (uint64_t id : rep.fullyContainedIds) {
+                    if (const Annotation* a = doc->findAnnotation(id)) {
+                        const RectF bb = a->boundingBox().expanded(3.0f);
+                        const Vec2 a0 = vp.canvasToScreen({bb.left, bb.top});
+                        const Vec2 a1 = vp.canvasToScreen({bb.right, bb.bottom});
+                        const D2D1_RECT_F ar = D2D1::RectF(a0.x, a0.y, a1.x, a1.y);
+                        rt->FillRectangle(ar, accentSoft.Get());
+                        rt->DrawRectangle(ar, accent.Get(), 1.6f, dashedStyle.Get());
+                    }
+                }
+                // Highlight partially-overlapped annotations in vivid amber (warned & kept untouched on top)
+                for (uint64_t id : rep.partialOverlapIds) {
+                    if (const Annotation* a = doc->findAnnotation(id)) {
+                        const RectF bb = a->boundingBox().expanded(4.0f);
+                        const Vec2 a0 = vp.canvasToScreen({bb.left, bb.top});
+                        const Vec2 a1 = vp.canvasToScreen({bb.right, bb.bottom});
+                        const D2D1_RECT_F ar = D2D1::RectF(a0.x, a0.y, a1.x, a1.y);
+                        rt->FillRectangle(ar, amberSoft.Get());
+                        rt->DrawRectangle(ar, darkStroke.Get(), 3.0f, dashedStyle.Get());
+                        rt->DrawRectangle(ar, amber.Get(), 1.8f, dashedStyle.Get());
+                    }
+                }
+            }
+
             const Vec2 p0 = vp.canvasToScreen({static_cast<float>(r.x), static_cast<float>(r.y)});
             const Vec2 p1 = vp.canvasToScreen({static_cast<float>(r.right()), static_cast<float>(r.bottom())});
             const D2D1_RECT_F sr = D2D1::RectF(p0.x, p0.y, p1.x, p1.y);
-            rt->FillRectangle(sr, accentSoft.Get());
-            rt->DrawRectangle(sr, accent.Get(), 1.8f);
+            rt->FillRectangle(sr, hasPartial ? amberSoft.Get() : accentSoft.Get());
+            rt->DrawRectangle(sr, hasPartial ? amber.Get() : accent.Get(), 1.8f);
+
+            const float pillY = (sr.top - 32.0f >= vp.viewportRect.top + 8.0f) ? (sr.top - 32.0f) : (sr.bottom + 8.0f);
+            if (hasPartial) {
+                std::wstring warn = L"⚠ Partial overlap: " + std::to_wstring(partialCount) +
+                                    (partialCount == 1 ? L" annotation kept untouched on top" : L" annotations kept untouched on top");
+                if (includedCount > 0) {
+                    warn += L"  •  +" + std::to_wstring(includedCount) + L" included";
+                }
+                drawWarningPill(warn, (sr.left + sr.right) * 0.5f, pillY, true);
+            } else if (includedCount > 0) {
+                const std::wstring info = L"+" + std::to_wstring(includedCount) +
+                                          (includedCount == 1 ? L" annotation included in transform" : L" annotations included in transform");
+                drawWarningPill(info, (sr.left + sr.right) * 0.5f, pillY, false);
+            }
         }
         return;
     }
 
     if (!ctrl.isActive()) return;
+
+    // While Free Transform is active with partial overlaps, show subtle amber outline on untouched layers + top pill
+    if (doc && ctrl.partialOverlapCount() > 0) {
+        for (uint64_t id : ctrl.partialOverlapIds()) {
+            if (const Annotation* a = doc->findAnnotation(id)) {
+                const RectF bb = a->boundingBox().expanded(3.0f);
+                const Vec2 a0 = vp.canvasToScreen({bb.left, bb.top});
+                const Vec2 a1 = vp.canvasToScreen({bb.right, bb.bottom});
+                const D2D1_RECT_F ar = D2D1::RectF(a0.x, a0.y, a1.x, a1.y);
+                rt->DrawRectangle(ar, darkStroke.Get(), 2.6f, dashedStyle.Get());
+                rt->DrawRectangle(ar, amber.Get(), 1.5f, dashedStyle.Get());
+            }
+        }
+        const size_t pc = ctrl.partialOverlapCount();
+        const std::wstring warn = L"⚠ " + std::to_wstring(pc) +
+                                  (pc == 1 ? L" partially overlapped annotation kept untouched on top"
+                                           : L" partially overlapped annotations kept untouched on top");
+        drawWarningPill(warn, (vp.viewportRect.left + vp.viewportRect.right) * 0.5f, vp.viewportRect.top + 8.0f, true);
+    }
 
     const TransformHandle activeH = ctrl.activeHandle();
     const TransformHandle hoverH = ctrl.hoveredHandle();

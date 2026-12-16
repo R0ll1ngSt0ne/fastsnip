@@ -14,6 +14,7 @@
 #include "ui/FreeTransformController.h"
 #include "ui/ScaleSliderControl.h"
 #include "ui/SettingsWindow.h"
+#include "ui/ToolbarContextMenu.h"
 #include "ui/TransformOverlayRenderer.h"
 
 #include <cmath>
@@ -352,12 +353,105 @@ void testFreeTransformHandlesNumericBoxesAndFsnipV4() {
     fs::remove(fsnipPath, ec);
 }
 
+void testEmptyDocumentToolbarDisablingAndContextMenu() {
+    D2DContext d2d;
+    CHECK(d2d.initialize());
+
+    EditorToolbar tb(d2d);
+    tb.setTopOffset(EditorMenuBar::kHeight);
+
+    // 1. When NO image is open in the Editor, all document-dependent buttons MUST be disabled
+    //    and Row 2 hides color swatches / brush sliders while keeping Recents, Settings, Fullscreen, Paste enabled.
+    ToolbarState emptySt;
+    emptySt.hasDocument = false;
+    emptySt.canPasteImage = true;
+    emptySt.canUndo = false;
+    emptySt.canRedo = false;
+    emptySt.config = ToolbarConfig::allEditingVisible();
+    tb.layout(1280.0f, emptySt);
+
+    CHECK(!tb.isToolButtonEnabled(ToolKind::Select));
+    CHECK(!tb.isToolButtonEnabled(ToolKind::Arrow));
+    CHECK(!tb.isToolButtonEnabled(ToolKind::Pen));
+    CHECK(!tb.isToolButtonEnabled(ToolKind::Transform));
+    CHECK(!tb.isToolButtonEnabled(ToolKind::Crop));
+    CHECK(!tb.isToolButtonEnabled(ToolKind::Tear));
+    CHECK(!tb.isButtonEnabled(ToolbarActionKind::ResizeImage));
+    CHECK(!tb.isButtonEnabled(ToolbarActionKind::RotateCW));
+    CHECK(!tb.isButtonEnabled(ToolbarActionKind::FlipHorizontal));
+    CHECK(!tb.isButtonEnabled(ToolbarActionKind::Print));
+    CHECK(!tb.isButtonEnabled(ToolbarActionKind::ImageInfo));
+    CHECK(!tb.isButtonEnabled(ToolbarActionKind::Copy));
+    CHECK(!tb.isButtonEnabled(ToolbarActionKind::Save));
+    CHECK(!tb.isButtonEnabled(ToolbarActionKind::ZoomIn));
+    CHECK(!tb.isButtonEnabled(ToolbarActionKind::ZoomOut));
+    CHECK(!tb.isButtonEnabled(ToolbarActionKind::ZoomFit));
+    CHECK(!tb.isButtonEnabled(ToolbarActionKind::TogglePixelGrid));
+    CHECK(!tb.hasColorSwatches());
+    CHECK(!tb.hasSizeSlider());
+
+    // Document-independent controls MUST stay enabled even with no image loaded
+    CHECK(tb.isButtonEnabled(ToolbarActionKind::ToggleRecents));
+    CHECK(tb.isButtonEnabled(ToolbarActionKind::OpenSettings));
+    CHECK(tb.isButtonEnabled(ToolbarActionKind::ToggleFullscreen));
+    CHECK(tb.isButtonEnabled(ToolbarActionKind::PasteImage));
+
+    // 2. Right-clicking Row 1 hit-tests exact ToolbarSlot and opens themed ToolbarContextMenu
+    const float row1MidY = EditorMenuBar::kHeight + EditorToolbar::kPrimaryH * 0.5f;
+    // Recents is at x=[10..42], Select at [50..82], Arrow at [84..116]
+    const auto recSlot = tb.hitTestPrimarySlot(24.0f, row1MidY);
+    const auto arrowSlot = tb.hitTestPrimarySlot(96.0f, row1MidY);
+    CHECK(recSlot.has_value() && *recSlot == ToolbarSlot::Recents);
+    CHECK(arrowSlot.has_value() && *arrowSlot == ToolbarSlot::Arrow);
+    CHECK(!tb.hitTestPrimarySlot(96.0f, EditorMenuBar::kHeight + EditorToolbar::kPrimaryH + 16.0f).has_value());
+
+    ToolbarContextMenu menu(d2d);
+    ToolbarConfig cfg = ToolbarConfig::defaults();
+    menu.openAt(96.0f, row1MidY, 1280.0f, 760.0f, *arrowSlot, cfg);
+    CHECK(menu.isOpen());
+    CHECK(menu.allItemsFitSingleLine());
+    CHECK(menu.hasAction(ToolbarMenuActionKind::HideSlot, ToolbarSlot::Arrow));
+    CHECK(menu.hasAction(ToolbarMenuActionKind::ToggleSlot, ToolbarSlot::ResizeBtn));
+    CHECK(menu.hasAction(ToolbarMenuActionKind::ToggleSlot, ToolbarSlot::RotateButtons));
+    CHECK(menu.hasAction(ToolbarMenuActionKind::ShowAllEditingIcons));
+    CHECK(menu.hasAction(ToolbarMenuActionKind::RestoreDefaults));
+    CHECK(menu.hasAction(ToolbarMenuActionKind::OpenCustomizeSettings));
+
+    // Render in Light & Dark modes on a WIC target
+    ComPtr<IWICBitmap> bmp;
+    CHECK(SUCCEEDED(d2d.wicFactory()->CreateBitmap(1280, 760, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand, &bmp)));
+    ComPtr<ID2D1RenderTarget> rt;
+    const D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    CHECK(SUCCEEDED(d2d.d2dFactory()->CreateWicBitmapRenderTarget(bmp.Get(), props, &rt)));
+    for (ThemeMode m : {ThemeMode::Light, ThemeMode::Dark}) {
+        EditorPalette::setActiveThemeMode(m);
+        rt->BeginDraw();
+        rt->Clear(EditorPalette::current().windowBg);
+        tb.render(rt.Get(), emptySt);
+        menu.render(rt.Get());
+        CHECK(SUCCEEDED(rt->EndDraw()));
+    }
+    EditorPalette::setActiveThemeMode(ThemeMode::System);
+
+    // Clicking "Hide Arrow" returns HideSlot(Arrow) and dismisses the menu
+    auto hideRect = menu.rectForAction(ToolbarMenuActionKind::HideSlot, ToolbarSlot::Arrow);
+    CHECK(hideRect.has_value());
+    bool consumed = false;
+    auto act = menu.onMouseDown((hideRect->left + hideRect->right) * 0.5f, (hideRect->top + hideRect->bottom) * 0.5f, consumed);
+    CHECK(consumed && act.has_value());
+    CHECK(act->kind == ToolbarMenuActionKind::HideSlot && act->slot == ToolbarSlot::Arrow);
+    CHECK(!menu.isOpen());
+}
+
 struct Registrar {
     Registrar() {
         fastsnip_test::registerTest("EditorMenuBar all 5 menus single-line & 100% icons", testAllMenusSingleLineWithIcons);
         fastsnip_test::registerTest("ScaleSliderControl preset mapping & magnetic snap", testScaleSliderPresetMappingAndMagneticSnaps);
         fastsnip_test::registerTest("ToolbarConfig INI persistence & live EditorToolbar visibility", testToolbarConfigPersistenceAndLiveVisibility);
         fastsnip_test::registerTest("FreeTransform handles, editable value boxes & .fsnip v4 round-trip", testFreeTransformHandlesNumericBoxesAndFsnipV4);
+        fastsnip_test::registerTest("Empty-document toolbar disabling & ToolbarContextMenu", testEmptyDocumentToolbarDisablingAndContextMenu);
     }
 } gReg;
 

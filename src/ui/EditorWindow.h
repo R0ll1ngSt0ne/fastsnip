@@ -16,6 +16,7 @@
 #include "ui/FreeTransformController.h"
 #include "ui/RecentCapturesPanel.h"
 #include "ui/ReviewOverlayController.h"
+#include "ui/ToolbarContextMenu.h"
 #include "ui/TransformOverlayRenderer.h"
 
 #include <d2d1.h>
@@ -58,6 +59,8 @@ public:
     void setOnCheckUpdates(std::function<void()> cb) { onCheckUpdates_ = std::move(cb); }
     void setOnGalleryNavigate(std::function<void(int)> cb) { onGalleryNavigate_ = std::move(cb); }
     void setOnOpenSettings(std::function<void()> cb) { onOpenSettings_ = std::move(cb); }
+    void setOnOpenToolbarSettings(std::function<void()> cb) { onOpenToolbarSettings_ = std::move(cb); }
+    void setOnToolbarConfigChanged(std::function<void(const ToolbarConfig&)> cb) { onToolbarConfigChanged_ = std::move(cb); }
     void setOnOpenAutoSaveFolder(std::function<void()> cb) { onOpenAutoSaveFolder_ = std::move(cb); }
     void setOnSelectRecent(std::function<void(std::wstring, bool)> cb) { onSelectRecent_ = std::move(cb); }
     void setOnDeleteRecent(std::function<void(std::wstring, bool)> cb) { onDeleteRecent_ = std::move(cb); }
@@ -149,6 +152,7 @@ private:
     float currentSplitScreenX() const noexcept;
 
     void handleReviewBannerAction(const ReviewBannerAction& action);
+    void handleToolbarMenuAction(const ToolbarMenuAction& action);
     void promptTileNoteAt(int tileIndex);
     void requestApproveActiveReview();
     void finishActiveReview(ReviewVerdict verdict, bool hideAfter);
@@ -180,6 +184,7 @@ private:
     CanvasToolController tools_;
     FreeTransformController freeTransform_;
     TransformOverlayRenderer transformOverlay_;
+    ToolbarContextMenu toolbarMenu_;
     ToolbarConfig toolbarConfig_{};
     bool transformCaretVisible_ = true;
     uint64_t cachedTransformCutoutSig_ = 0;
@@ -235,6 +240,8 @@ private:
     std::function<void()> onCheckUpdates_;
     std::function<void(int)> onGalleryNavigate_;
     std::function<void()> onOpenSettings_;
+    std::function<void()> onOpenToolbarSettings_;
+    std::function<void(const ToolbarConfig&)> onToolbarConfigChanged_;
     std::function<void()> onOpenAutoSaveFolder_;
     std::function<void(std::wstring, bool)> onSelectRecent_;
     std::function<void(std::wstring, bool)> onDeleteRecent_;

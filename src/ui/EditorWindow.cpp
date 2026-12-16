@@ -33,7 +33,8 @@ EditorWindow::EditorWindow(HINSTANCE hInstance, D2DContext& d2d)
       filmstrip_(d2d),
       recentsPanel_(d2d),
       review_(d2d),
-      transformOverlay_(d2d) {
+      transformOverlay_(d2d),
+      toolbarMenu_(d2d) {
     toolbar_.setTopOffset(EditorMenuBar::kHeight);
 }
 
@@ -138,6 +139,7 @@ void EditorWindow::flushPendingEditsIfNeeded() {
 void EditorWindow::hideAndReleaseMemory() {
     if (!hwnd_) return;
     menuBar_.dismiss();
+    toolbarMenu_.dismiss();
     if (isFullscreen_) toggleFullscreen();
     commitActiveFreeTransformIfNeeded();
     applyOutcome(tools_.commitTextEdit(doc_));
@@ -969,13 +971,14 @@ void EditorWindow::render() {
     chrome_.renderStatusBar(rt_.Get(), doc_, tools_, chromeState);
     chrome_.renderResizeGrip(rt_.Get(), chromeState);
     chrome_.renderToast(rt_.Get(), chromeState);
-    if (!menuBar_.isDropdownOpen()) {
+    if (!menuBar_.isDropdownOpen() && !toolbarMenu_.isOpen()) {
         toolbar_.renderTooltip(rt_.Get(), static_cast<float>(clientW_));
         if (showRecentsPanel_) {
             recentsPanel_.renderTooltip(rt_.Get(), recentsPanelRect(), static_cast<float>(clientW_));
         }
     }
     menuBar_.renderOpenDropdown(rt_.Get());
+    toolbarMenu_.render(rt_.Get());
 
     if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
         invalidateBitmapCache();
@@ -1139,6 +1142,42 @@ void EditorWindow::togglePlayback() {
 
 void EditorWindow::setSpacePanHeld(bool down) {
     if (down) viewport_.setSpaceDown();
+}
+
+void EditorWindow::handleToolbarMenuAction(const ToolbarMenuAction& action) {
+    auto persist = [&](const std::wstring& toast) {
+        if (onToolbarConfigChanged_) onToolbarConfigChanged_(toolbarConfig_);
+        showToast(toast);
+    };
+    switch (action.kind) {
+        case ToolbarMenuActionKind::HideSlot:
+            if (action.slot != ToolbarSlot::None) {
+                toolbarConfig_.setSlotVisible(action.slot, false);
+                const std::wstring name = ToolbarConfig::slotDisplayName(action.slot);
+                persist(L"Hidden \"" + name + L"\" (right-click toolbar to restore)");
+            }
+            return;
+        case ToolbarMenuActionKind::ToggleSlot:
+            if (action.slot != ToolbarSlot::None) {
+                const bool next = !toolbarConfig_.isSlotVisible(action.slot);
+                toolbarConfig_.setSlotVisible(action.slot, next);
+                const std::wstring name = ToolbarConfig::slotDisplayName(action.slot);
+                persist((next ? L"Added \"" : L"Hidden \"") + name + L"\" on toolbar");
+            }
+            return;
+        case ToolbarMenuActionKind::ShowAllEditingIcons:
+            toolbarConfig_ = ToolbarConfig::allEditingVisible();
+            persist(L"All editing icons shown on toolbar");
+            return;
+        case ToolbarMenuActionKind::RestoreDefaults:
+            toolbarConfig_ = ToolbarConfig::defaults();
+            persist(L"Toolbar restored to defaults");
+            return;
+        case ToolbarMenuActionKind::OpenCustomizeSettings:
+            if (onOpenToolbarSettings_) onOpenToolbarSettings_();
+            else if (onOpenSettings_) onOpenSettings_();
+            return;
+    }
 }
 
 void EditorWindow::startFreeTransform(bool wholeImageFallback) {
@@ -1346,6 +1385,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_ACTIVATE:
             if (LOWORD(wParam) == WA_INACTIVE) {
                 menuBar_.dismiss();
+                toolbarMenu_.dismiss();
                 isBrushSizingDrag_ = false;
                 tools_.endContinuousStrokeEdit();
                 viewport_.resetTransient();
@@ -1423,6 +1463,19 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_RBUTTONDOWN: {
             const float mx = static_cast<float>(GET_X_LPARAM(lParam));
             const float my = static_cast<float>(GET_Y_LPARAM(lParam));
+            if (menuBar_.isDropdownOpen()) {
+                menuBar_.dismiss();
+            }
+            if (auto slot = toolbar_.hitTestPrimarySlot(mx, my)) {
+                toolbarMenu_.openAt(mx, my, static_cast<float>(clientW_), static_cast<float>(clientH_), *slot, toolbarConfig_);
+                render();
+                return 0;
+            }
+            if (toolbarMenu_.isOpen()) {
+                toolbarMenu_.dismiss();
+                render();
+                return 0;
+            }
             // Ctrl + Right-Drag horizontal brush/control size resize (verified with live hardware Ctrl state)
             const bool ctrlDown = ((wParam & MK_CONTROL) != 0) && ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0);
             if (ctrlDown && !doc_.empty() && tools_.hasAdjustableControlSize(doc_)) {
@@ -1501,6 +1554,18 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_LBUTTONDOWN: {
             const float mx = static_cast<float>(GET_X_LPARAM(lParam));
             const float my = static_cast<float>(GET_Y_LPARAM(lParam));
+            if (toolbarMenu_.isOpen()) {
+                bool tbMenuConsumed = false;
+                if (auto tbAct = toolbarMenu_.onMouseDown(mx, my, tbMenuConsumed)) {
+                    handleToolbarMenuAction(*tbAct);
+                    render();
+                    return 0;
+                }
+                if (tbMenuConsumed) {
+                    render();
+                    return 0;
+                }
+            }
             bool menuConsumed = false;
             if (auto mAct = menuBar_.onMouseDown(mx, my, menuConsumed)) {
                 commands_.handleMenuAction(*this, *mAct);
@@ -1646,6 +1711,13 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 return 0;
             }
 
+            if (toolbarMenu_.isOpen()) {
+                cursorInCanvas_ = false;
+                if (toolbarMenu_.onMouseMove(mx, my)) render();
+                TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd_, 0};
+                TrackMouseEvent(&tme);
+                return 0;
+            }
             const bool menuChanged = menuBar_.onMouseMove(mx, my);
             if (menuBar_.isDropdownOpen()) {
                 cursorInCanvas_ = false;
@@ -1690,6 +1762,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         case WM_MOUSELEAVE:
             menuBar_.onMouseLeave();
+            toolbarMenu_.onMouseLeave();
             toolbar_.onMouseLeave();
             recentsPanel_.onMouseLeave();
             review_.onMouseLeave();
@@ -1767,7 +1840,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                     SetCursor(LoadCursorW(nullptr, IDC_HAND));
                     return TRUE;
                 }
-                if (menuBar_.isDropdownOpen()) {
+                if (menuBar_.isDropdownOpen() || toolbarMenu_.isOpen()) {
                     SetCursor(LoadCursorW(nullptr, IDC_ARROW));
                     return TRUE;
                 }
@@ -1856,6 +1929,11 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
             const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
             const bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+            if (toolbarMenu_.isOpen() && wParam == VK_ESCAPE) {
+                toolbarMenu_.dismiss();
+                render();
+                return 0;
+            }
             if (menuBar_.isDropdownOpen() && wParam == VK_ESCAPE) {
                 menuBar_.dismiss();
                 render();

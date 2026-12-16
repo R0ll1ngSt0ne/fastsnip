@@ -5,6 +5,35 @@
 
 namespace fastsnip {
 
+enum class ToolbarSlot {
+    None = 0,
+    Recents,
+    Select,
+    Arrow,
+    Pen,
+    Highlighter,
+    Line,
+    Rect,
+    Ellipse,
+    Text,
+    StepBadge,
+    Pixelate,
+    CloneStamp,
+    Eraser,
+    FreeTransform,
+    Crop,
+    Tear,
+    ResizeBtn,
+    RotateButtons,
+    FlipButtons,
+    ResetTransformBtn,
+    UndoRedo,
+    PasteBtn,
+    PrintBtn,
+    ImageInfoBtn,
+    FullscreenBtn,
+};
+
 // User-configurable visibility of Row 1 Editor toolbar icons, persisted under [Toolbar] in config.ini.
 struct ToolbarConfig {
     // Annotation tools (all enabled by default)
@@ -39,6 +68,99 @@ struct ToolbarConfig {
     bool showFullscreenBtn = false;
 
     bool operator==(const ToolbarConfig&) const noexcept = default;
+
+    bool isSlotVisible(ToolbarSlot slot) const noexcept {
+        switch (slot) {
+            case ToolbarSlot::Recents: return showRecentsBtn;
+            case ToolbarSlot::Select: return showSelect;
+            case ToolbarSlot::Arrow: return showArrow;
+            case ToolbarSlot::Pen: return showPen;
+            case ToolbarSlot::Highlighter: return showHighlighter;
+            case ToolbarSlot::Line: return showLine;
+            case ToolbarSlot::Rect: return showRect;
+            case ToolbarSlot::Ellipse: return showEllipse;
+            case ToolbarSlot::Text: return showText;
+            case ToolbarSlot::StepBadge: return showStepBadge;
+            case ToolbarSlot::Pixelate: return showPixelate;
+            case ToolbarSlot::CloneStamp: return showCloneStamp;
+            case ToolbarSlot::Eraser: return showEraser;
+            case ToolbarSlot::FreeTransform: return showFreeTransform;
+            case ToolbarSlot::Crop: return showCrop;
+            case ToolbarSlot::Tear: return showTear;
+            case ToolbarSlot::ResizeBtn: return showResizeBtn;
+            case ToolbarSlot::RotateButtons: return showRotateButtons;
+            case ToolbarSlot::FlipButtons: return showFlipButtons;
+            case ToolbarSlot::ResetTransformBtn: return showResetTransformBtn;
+            case ToolbarSlot::UndoRedo: return showUndoRedo;
+            case ToolbarSlot::PasteBtn: return showPasteBtn;
+            case ToolbarSlot::PrintBtn: return showPrintBtn;
+            case ToolbarSlot::ImageInfoBtn: return showImageInfoBtn;
+            case ToolbarSlot::FullscreenBtn: return showFullscreenBtn;
+            default: return true;
+        }
+    }
+
+    void setSlotVisible(ToolbarSlot slot, bool visible) noexcept {
+        switch (slot) {
+            case ToolbarSlot::Recents: showRecentsBtn = visible; break;
+            case ToolbarSlot::Select: showSelect = visible; break;
+            case ToolbarSlot::Arrow: showArrow = visible; break;
+            case ToolbarSlot::Pen: showPen = visible; break;
+            case ToolbarSlot::Highlighter: showHighlighter = visible; break;
+            case ToolbarSlot::Line: showLine = visible; break;
+            case ToolbarSlot::Rect: showRect = visible; break;
+            case ToolbarSlot::Ellipse: showEllipse = visible; break;
+            case ToolbarSlot::Text: showText = visible; break;
+            case ToolbarSlot::StepBadge: showStepBadge = visible; break;
+            case ToolbarSlot::Pixelate: showPixelate = visible; break;
+            case ToolbarSlot::CloneStamp: showCloneStamp = visible; break;
+            case ToolbarSlot::Eraser: showEraser = visible; break;
+            case ToolbarSlot::FreeTransform: showFreeTransform = visible; break;
+            case ToolbarSlot::Crop: showCrop = visible; break;
+            case ToolbarSlot::Tear: showTear = visible; break;
+            case ToolbarSlot::ResizeBtn: showResizeBtn = visible; break;
+            case ToolbarSlot::RotateButtons: showRotateButtons = visible; break;
+            case ToolbarSlot::FlipButtons: showFlipButtons = visible; break;
+            case ToolbarSlot::ResetTransformBtn: showResetTransformBtn = visible; break;
+            case ToolbarSlot::UndoRedo: showUndoRedo = visible; break;
+            case ToolbarSlot::PasteBtn: showPasteBtn = visible; break;
+            case ToolbarSlot::PrintBtn: showPrintBtn = visible; break;
+            case ToolbarSlot::ImageInfoBtn: showImageInfoBtn = visible; break;
+            case ToolbarSlot::FullscreenBtn: showFullscreenBtn = visible; break;
+            default: break;
+        }
+    }
+
+    static const wchar_t* slotDisplayName(ToolbarSlot slot) noexcept {
+        switch (slot) {
+            case ToolbarSlot::Recents: return L"Recent Captures";
+            case ToolbarSlot::Select: return L"Select / Move";
+            case ToolbarSlot::Arrow: return L"Arrow";
+            case ToolbarSlot::Pen: return L"Freehand Pen";
+            case ToolbarSlot::Highlighter: return L"Highlighter";
+            case ToolbarSlot::Line: return L"Line";
+            case ToolbarSlot::Rect: return L"Rectangle";
+            case ToolbarSlot::Ellipse: return L"Ellipse";
+            case ToolbarSlot::Text: return L"Text";
+            case ToolbarSlot::StepBadge: return L"Step Badge";
+            case ToolbarSlot::Pixelate: return L"Pixelate / Redact";
+            case ToolbarSlot::CloneStamp: return L"Clone Stamp";
+            case ToolbarSlot::Eraser: return L"Circular Eraser";
+            case ToolbarSlot::FreeTransform: return L"Free Transform";
+            case ToolbarSlot::Crop: return L"Crop Canvas";
+            case ToolbarSlot::Tear: return L"Jagged Edge Tear";
+            case ToolbarSlot::ResizeBtn: return L"Resize Image";
+            case ToolbarSlot::RotateButtons: return L"Rotate 90° ↻ / ↺";
+            case ToolbarSlot::FlipButtons: return L"Flip H / V";
+            case ToolbarSlot::ResetTransformBtn: return L"Reset Transforms";
+            case ToolbarSlot::UndoRedo: return L"Undo / Redo";
+            case ToolbarSlot::PasteBtn: return L"Paste Image";
+            case ToolbarSlot::PrintBtn: return L"Print";
+            case ToolbarSlot::ImageInfoBtn: return L"Image Info";
+            case ToolbarSlot::FullscreenBtn: return L"Fullscreen";
+            default: return L"";
+        }
+    }
 
     static ToolbarConfig defaults() noexcept { return ToolbarConfig{}; }
 

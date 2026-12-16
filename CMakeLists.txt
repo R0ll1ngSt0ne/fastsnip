@@ -104,6 +104,7 @@ add_executable(FastSnip WIN32
     src/ui/ReviewOverlayController.cpp
     src/ui/EditorMenuBar.cpp
     src/ui/EditorToolbar.cpp
+    src/ui/ToolbarContextMenu.cpp
     src/ui/FilmstripBar.cpp
     src/ui/RecentCapturesPanel.cpp
     src/ui/SettingsWidgets.cpp
@@ -174,6 +175,7 @@ add_executable(fastsnip_tests
     src/ui/EditorViewport.cpp
     src/ui/EditorMenuBar.cpp
     src/ui/EditorToolbar.cpp
+    src/ui/ToolbarContextMenu.cpp
     src/ui/RecentCapturesPanel.cpp
     src/ui/SettingsWidgets.cpp
     src/ui/SettingsPageRenderer.cpp

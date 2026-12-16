@@ -144,12 +144,18 @@ public:
     void onMouseUp();
     bool isDraggingSlider() const noexcept { return draggingSlider_; }
 
+    // Right-click hit test on Row 1: returns ToolbarSlot of clicked button (ToolbarSlot::None on empty Row 1 space),
+    // or std::nullopt if (x, y) is outside Row 1.
+    std::optional<ToolbarSlot> hitTestPrimarySlot(float x, float y) const noexcept;
+
     // Inspection helpers for contextual UI regression tests
     bool hasColorSwatches() const noexcept;
     bool hasSizeSlider() const noexcept { return sliderMode_ != SliderMode::None; }
     bool hasPixelateSlider() const noexcept { return sliderMode_ == SliderMode::PixelateBlock; }
     bool hasButtonAction(ToolbarActionKind kind) const noexcept;
+    bool isButtonEnabled(ToolbarActionKind kind) const noexcept;
     bool hasToolButton(ToolKind tool) const noexcept;
+    bool isToolButtonEnabled(ToolKind tool) const noexcept;
     std::wstring tooltipForSwatchIndex(size_t idx) const;
     bool customColorButtonHasIcon() const noexcept;
 
@@ -159,6 +165,7 @@ private:
     struct ButtonItem {
         D2D1_RECT_F rect{};
         ToolbarAction action{};
+        ToolbarSlot slot = ToolbarSlot::None;
         std::optional<IconId> icon;
         std::wstring label;
         std::wstring tooltip;

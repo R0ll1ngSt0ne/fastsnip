@@ -96,6 +96,21 @@ bool AppController::initialize(
     editor_.setAppVersion(compiledAppVersion().toString());
     editor_.setToolbarConfig(config_.toolbar);
     editor_.setOnOpenSettings([this]() { openSettingsWindow(); });
+    editor_.setOnOpenToolbarSettings([this]() { openSettingsWindow(SettingsCategory::Toolbar); });
+    editor_.setOnToolbarConfigChanged([this](const ToolbarConfig& nextTb) {
+        config_.toolbar = nextTb;
+        config_.save();
+        if (settingsWin_.isVisible()) {
+            settingsWin_.syncState(
+                config_,
+                AppConfig::isAutoStartEnabled(),
+                AppConfig::isFsnipAssociated(),
+                availableUpdateVersion_,
+                L"",
+                ElevationService::isProcessElevated(),
+                ImageViewerRegistry::isRegisteredAsImageViewer());
+        }
+    });
     editor_.setOnNewCapture([this]() { triggerSingleCapture(); });
     editor_.setOnCheckUpdates([this]() { triggerUpdateCheck(true); });
     editor_.setOnGalleryNavigate([this](int delta) { navigateGallery(delta); });

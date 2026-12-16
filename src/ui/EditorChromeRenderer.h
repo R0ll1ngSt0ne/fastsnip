@@ -28,6 +28,11 @@ struct EditorChromeState {
     float cursorScreenY = 0.0f;
     int cursorImgX = 0;
     int cursorImgY = 0;
+    const FrameBuffer* effectiveSampleImage = nullptr;
+    bool hasCloneSourceScreen = false;
+    float cloneSourceScreenX = 0.0f;
+    float cloneSourceScreenY = 0.0f;
+    std::wstring galleryPosition;
     std::wstring toastText;
 };
 

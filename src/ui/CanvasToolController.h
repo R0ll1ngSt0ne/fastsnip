@@ -46,6 +46,11 @@ public:
     bool textBackdrop() const noexcept { return textBackdrop_; }
     int pixelateBlockSize() const noexcept { return pixelateBlockSize_; }
     EraserMode eraserMode() const noexcept { return eraserMode_; }
+    float cloneSoftness() const noexcept { return cloneSoftness_; }
+    bool hasCloneSource() const noexcept { return hasCloneSource_; }
+    std::optional<Vec2> cloneSourcePreviewPoint(Vec2 cursorImg) const noexcept;
+    void cycleCloneSoftness() noexcept;
+    void clearCloneSource() noexcept { hasCloneSource_ = false; hasCloneOffset_ = false; }
     bool applyAllFrames() const noexcept { return applyAllFrames_; }
 
     std::optional<AnnotationKind> selectedAnnotationKind(const CaptureDocument& doc) const noexcept;
@@ -93,7 +98,7 @@ public:
     Vec2 tearDragStart() const noexcept { return tearDragStart_; }
     Vec2 tearDragCurr() const noexcept { return tearDragCurr_; }
 
-    ToolEventOutcome onPointerDown(CaptureDocument& doc, Vec2 imgPt, float zoom, bool shiftHeld = false);
+    ToolEventOutcome onPointerDown(CaptureDocument& doc, Vec2 imgPt, float zoom, bool shiftHeld = false, bool altHeld = false);
     ToolEventOutcome onPointerMove(CaptureDocument& doc, Vec2 imgPt, bool shiftHeld);
     ToolEventOutcome onPointerUp(CaptureDocument& doc, uint32_t tickSeed);
     ToolEventOutcome onTextChar(CaptureDocument& doc, wchar_t ch, bool ctrlHeld);
@@ -117,6 +122,11 @@ private:
     bool textBackdrop_ = true;
     int pixelateBlockSize_ = 12;
     EraserMode eraserMode_ = EraserMode::SelectiveDrawing;
+    float cloneSoftness_ = 0.35f;
+    bool hasCloneSource_ = false;
+    bool hasCloneOffset_ = false;
+    Vec2 cloneAnchorImg_{};
+    Vec2 cloneActiveOffset_{};
     bool applyAllFrames_ = true;
 
     bool isDrawing_ = false;

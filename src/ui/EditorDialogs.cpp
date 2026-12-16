@@ -20,7 +20,8 @@ std::optional<std::wstring> EditorDialogs::pickSaveImagePath(HWND owner, const w
         L"PNG Image (*.png)\0*.png\0"
         L"FastSnip Layered Project (*.fsnip)\0*.fsnip\0"
         L"JPEG Image (*.jpg)\0*.jpg\0"
-        L"Bitmap (*.bmp)\0*.bmp\0";
+        L"Bitmap (*.bmp)\0*.bmp\0"
+        L"TIFF Image (*.tif)\0*.tif\0";
     ofn.lpstrFile = fileBuf;
     ofn.nMaxFile = MAX_PATH;
     ofn.lpstrDefExt = L"png";
@@ -37,7 +38,8 @@ std::optional<std::wstring> EditorDialogs::pickOpenDocumentPath(HWND owner) {
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = owner;
     ofn.lpstrFilter =
-        L"FastSnip & Images (*.fsnip;*.png;*.jpg;*.bmp;*.gif)\0*.fsnip;*.png;*.jpg;*.jpeg;*.bmp;*.gif\0"
+        L"All Supported Images & .fsnip (*.png;*.jpg;*.webp;*.gif;*.bmp;*.tif;*.ico;*.fsnip)\0"
+        L"*.fsnip;*.png;*.jpg;*.jpeg;*.jfif;*.bmp;*.gif;*.webp;*.tif;*.tiff;*.ico;*.avif;*.heic\0"
         L"FastSnip Layered Project (*.fsnip)\0*.fsnip\0"
         L"All Files (*.*)\0*.*\0";
     ofn.lpstrFile = fileBuf;

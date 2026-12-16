@@ -24,6 +24,8 @@ struct SettingsCallbacks {
     std::function<void(bool)> onAutoStartToggled;
     std::function<void(bool)> onRunElevatedToggled;
     std::function<void(bool)> onFileAssocToggled;
+    std::function<void(bool)> onViewerRegistryToggled;
+    std::function<void()> onOpenDefaultAppsSettings;
     std::function<void()> onRunCleanupNow;
     std::function<void()> onCheckUpdatesNow;
     std::function<void()> onOpenUpdateUrl;
@@ -37,6 +39,7 @@ struct SettingsPageContext {
     AppConfig* config = nullptr;
     bool* autoStartEnabled = nullptr;
     bool* fsnipAssociated = nullptr;
+    bool* viewerRegistered = nullptr;
     bool isElevated = false;
     const std::wstring* appVersion = nullptr;
     const std::wstring* availableUpdateVersion = nullptr;

@@ -88,12 +88,14 @@ void SettingsWindow::open(
     const std::wstring& appVersion,
     const std::wstring& availableUpdateVersion,
     SettingsCategory initialCategory,
-    bool isElevated) {
+    bool isElevated,
+    bool viewerRegistered) {
     if (!hwnd_) return;
 
     config_ = config;
     autoStartEnabled_ = autoStartEnabled;
     fsnipAssociated_ = fsnipAssociated;
+    viewerRegistered_ = viewerRegistered;
     isElevated_ = isElevated;
     appVersion_ = appVersion;
     availableUpdateVersion_ = availableUpdateVersion;
@@ -127,10 +129,12 @@ void SettingsWindow::syncState(
     bool fsnipAssociated,
     const std::wstring& availableUpdateVersion,
     const std::wstring& statusBanner,
-    bool isElevated) {
+    bool isElevated,
+    bool viewerRegistered) {
     config_ = config;
     autoStartEnabled_ = autoStartEnabled;
     fsnipAssociated_ = fsnipAssociated;
+    viewerRegistered_ = viewerRegistered;
     isElevated_ = isElevated;
     availableUpdateVersion_ = availableUpdateVersion;
     refreshFolderStats();
@@ -201,6 +205,7 @@ SettingsPageContext SettingsWindow::buildPageContext() {
     ctx.config = &config_;
     ctx.autoStartEnabled = &autoStartEnabled_;
     ctx.fsnipAssociated = &fsnipAssociated_;
+    ctx.viewerRegistered = &viewerRegistered_;
     ctx.isElevated = isElevated_;
     ctx.appVersion = &appVersion_;
     ctx.availableUpdateVersion = &availableUpdateVersion_;

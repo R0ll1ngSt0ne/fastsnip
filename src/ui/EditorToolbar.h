@@ -34,6 +34,7 @@ enum class ToolbarActionKind {
     TextSizeDown,
     TextSizeUp,
     CycleEraseMode,
+    CycleCloneSoftness,
     CropApply,
     CropCancel,
     CropToSelection,
@@ -76,6 +77,8 @@ struct ToolbarState {
     bool textBold = true;
     bool textBackdrop = true;
     EraserMode eraserMode = EraserMode::SelectiveDrawing;
+    float cloneSoftness = 0.35f;
+    bool hasCloneSource = false;
     bool applyAllFrames = true;
     TearBorderConfig tearBorder{};
     bool canUndo = false;
@@ -96,6 +99,10 @@ public:
     static constexpr float kTotalH = kPrimaryH + kSubH;
 
     explicit EditorToolbar(D2DContext& d2d);
+
+    void setTopOffset(float y) noexcept { topOffset_ = y; }
+    float topOffset() const noexcept { return topOffset_; }
+    float bottomY() const noexcept { return topOffset_ + kTotalH; }
 
     void layout(float windowWidth, const ToolbarState& state);
     void render(ID2D1RenderTarget* rt, const ToolbarState& state) const;
@@ -136,6 +143,7 @@ private:
     ToolbarAction makeSliderAction(float x) const noexcept;
 
     D2DContext& d2d_;
+    float topOffset_ = 0.0f;
     float width_ = 0.0f;
     std::vector<ButtonItem> items_;
     int hoverIndex_ = -1;

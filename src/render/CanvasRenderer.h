@@ -21,6 +21,7 @@ struct RenderOptions {
     bool showTextCaret = false;
     std::optional<uint64_t> editingTextId;
     const FrameBuffer* onionSkinPrev = nullptr;
+    const FrameBuffer* cachedEffectiveImage = nullptr;
     float onionSkinOpacity = 0.35f;
     D2D1_COLOR_F checkerLight = {0.22f, 0.24f, 0.28f, 1.0f};
     D2D1_COLOR_F checkerDark = {0.16f, 0.18f, 0.22f, 1.0f};

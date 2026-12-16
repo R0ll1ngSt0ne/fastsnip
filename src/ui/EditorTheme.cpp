@@ -348,6 +348,23 @@ void drawVectorIcon(
             }
             break;
         }
+        case IconId::CloneStamp: {
+            // Crisp geometric rubber-stamp silhouette: round knob handle + flared neck + wide base + ink line
+            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy - s * 0.42f), s * 0.24f, s * 0.24f), brush, stroke);
+            const D2D1_POINT_2F neck[] = {
+                {cx - s * 0.14f, cy - s * 0.18f},
+                {cx - s * 0.22f, cy + s * 0.12f},
+                {cx - s * 0.62f, cy + s * 0.12f},
+                {cx - s * 0.62f, cy + s * 0.42f},
+                {cx + s * 0.62f, cy + s * 0.42f},
+                {cx + s * 0.62f, cy + s * 0.12f},
+                {cx + s * 0.22f, cy + s * 0.12f},
+                {cx + s * 0.14f, cy - s * 0.18f},
+            };
+            drawPath(neck, 8, false, false);
+            rt->DrawLine(D2D1::Point2F(cx - s * 0.56f, cy + s * 0.62f), D2D1::Point2F(cx + s * 0.56f, cy + s * 0.62f), brush, stroke + 0.2f);
+            break;
+        }
         case IconId::Eraser: {
             const D2D1_POINT_2F pts[] = {
                 {cx - s * 0.60f, cy + s * 0.25f},

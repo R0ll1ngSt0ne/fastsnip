@@ -1,4 +1,5 @@
 #include "model/Annotation.h"
+#include "model/ImageTransform.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,7 +11,8 @@ RectF Annotation::boundingBox() const noexcept {
     switch (kind) {
         case AnnotationKind::Pen:
         case AnnotationKind::Highlighter:
-        case AnnotationKind::PixelErase: {
+        case AnnotationKind::PixelErase:
+        case AnnotationKind::CloneStamp: {
             if (points.empty()) return {};
             float minX = std::numeric_limits<float>::max();
             float minY = std::numeric_limits<float>::max();
@@ -76,7 +78,8 @@ bool Annotation::hitTest(Vec2 point, float tolerance) const noexcept {
     switch (kind) {
         case AnnotationKind::Pen:
         case AnnotationKind::Highlighter:
-        case AnnotationKind::PixelErase: {
+        case AnnotationKind::PixelErase:
+        case AnnotationKind::CloneStamp: {
             if (points.empty()) return false;
             if (points.size() == 1) {
                 return (point - points[0]).length() <= hitTol;
@@ -161,6 +164,44 @@ void Annotation::translate(Vec2 delta) noexcept {
     for (auto& ms : maskStrokes) {
         for (auto& pt : ms.points) {
             pt = pt + delta;
+        }
+    }
+}
+
+void Annotation::remapByTransform(
+    const ImageTransform& from,
+    const ImageTransform& to,
+    int rawW,
+    int rawH) noexcept {
+    auto mapPt = [&](Vec2 p) noexcept {
+        return ImageTransform::mapDisplayPoint(p, from, to, rawW, rawH);
+    };
+
+    if (kind == AnnotationKind::CloneStamp) {
+        const Vec2 refDest = points.empty() ? start : points[0];
+        const Vec2 refSrc = refDest + cloneSourceOffset;
+        cloneSourceOffset = mapPt(refSrc) - mapPt(refDest);
+    }
+
+    start = mapPt(start);
+    end = mapPt(end);
+    for (auto& pt : points) {
+        pt = mapPt(pt);
+    }
+
+    const float scale = ImageTransform::scalarScaleBetween(from, to, rawW, rawH);
+    if (std::abs(scale - 1.0f) > 1e-4f) {
+        strokeWidth = std::clamp(strokeWidth * scale, 1.0f, 512.0f);
+        fontSize = std::clamp(fontSize * scale, 8.0f, 256.0f);
+        pixelateBlockSize = std::clamp(static_cast<int>(std::round(static_cast<float>(pixelateBlockSize) * scale)), 2, 128);
+    }
+
+    for (auto& ms : maskStrokes) {
+        if (std::abs(scale - 1.0f) > 1e-4f) {
+            ms.radius = std::clamp(ms.radius * scale, 1.5f, 512.0f);
+        }
+        for (auto& pt : ms.points) {
+            pt = mapPt(pt);
         }
     }
 }

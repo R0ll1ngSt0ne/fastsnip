@@ -8,6 +8,7 @@
 #include "ui/EditorChromeRenderer.h"
 #include "ui/EditorCommandController.h"
 #include "ui/EditorDocumentHistory.h"
+#include "ui/EditorMenuBar.h"
 #include "ui/EditorToolbar.h"
 #include "ui/EditorViewport.h"
 #include "ui/FilmstripBar.h"
@@ -42,11 +43,16 @@ public:
     void openReviewSession(CaptureDocument doc, ReviewSessionConfig cfg);
     void openBrowserOnly();
     void setBackedFilePath(std::wstring path) { backedFilePath_ = std::move(path); }
+    void setGalleryStatus(bool hasGallery, std::wstring positionLabel);
+    void setAppVersion(std::wstring version) { appVersion_ = std::move(version); }
     void clearBackedFileIfMatches(const std::wstring& deletedPath);
     void setRecentEntries(std::vector<RecentCaptureEntry> entries, bool loading);
     void showStatusToast(const std::wstring& msg) override { showToast(msg); }
 
     void setOnClosingWithEdits(std::function<void(CaptureDocument, std::wstring)> cb) { onClosingWithEdits_ = std::move(cb); }
+    void setOnNewCapture(std::function<void()> cb) { onNewCapture_ = std::move(cb); }
+    void setOnCheckUpdates(std::function<void()> cb) { onCheckUpdates_ = std::move(cb); }
+    void setOnGalleryNavigate(std::function<void(int)> cb) { onGalleryNavigate_ = std::move(cb); }
     void setOnOpenSettings(std::function<void()> cb) { onOpenSettings_ = std::move(cb); }
     void setOnOpenAutoSaveFolder(std::function<void()> cb) { onOpenAutoSaveFolder_ = std::move(cb); }
     void setOnSelectRecent(std::function<void(std::wstring, bool)> cb) { onSelectRecent_ = std::move(cb); }
@@ -70,6 +76,7 @@ public:
     HWND hwnd() const noexcept { return hwnd_; }
 
 private:
+    static constexpr float kChromeTopH = EditorMenuBar::kHeight + EditorToolbar::kTotalH;
     static constexpr float kStatusBarH = 26.0f;
     static constexpr int kMinWindowW = 900;
     static constexpr int kMinWindowH = 540;
@@ -83,8 +90,16 @@ private:
     uint64_t& lastManualSaveSignature() noexcept override { return lastManualSaveSig_; }
     bool toggleRecentsPanel() override;
     void openSettingsDialog() override;
+    void requestNewCapture() override;
+    void requestCheckUpdates() override;
     void requestOpenDocumentPath(const std::wstring& path) override;
+    void loadPastedDocument(CaptureDocument doc) override;
     void hideEditorWindow() override { hideAndReleaseMemory(); }
+    void toggleFullscreen() override;
+    bool isFullscreen() const noexcept override { return isFullscreen_; }
+    bool hasFolderGallery() const noexcept override { return hasFolderGallery_; }
+    void navigateGallery(int delta) override;
+    std::wstring appVersionString() const override { return appVersion_; }
     void applyToolOutcome(const ToolEventOutcome& outcome) override { applyOutcome(outcome); }
     void invalidateCanvasCache() override { invalidateBitmapCache(); }
     void clearOnionSkinCache() override { cachedOnionBmp_.Reset(); }
@@ -112,6 +127,7 @@ private:
     void render();
     EditorChromeState buildChromeState() const noexcept;
     ToolbarState buildToolbarState() const noexcept;
+    MenuBarState buildMenuBarState() const noexcept;
 
     D2D1_RECT_F reviewBannerRect() const noexcept;
     D2D1_RECT_F recentsPanelRect() const noexcept;
@@ -144,6 +160,7 @@ private:
     CanvasRenderer renderer_;
     EditorChromeRenderer chrome_;
     EditorCommandController commands_;
+    EditorMenuBar menuBar_;
     EditorToolbar toolbar_;
     EditorViewport viewport_;
     FilmstripBar filmstrip_;
@@ -159,6 +176,7 @@ private:
     CaptureDocument doc_;
     std::wstring backedFilePath_;
     EditorDocumentHistory docHistory_;
+    FrameBuffer cachedEffectiveImg_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> cachedFrameBmp_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> cachedOnionBmp_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> cachedCompareBmp_;
@@ -171,6 +189,13 @@ private:
     bool showRecentsPanel_ = true;
     bool onionSkin_ = false;
     bool isPlaying_ = false;
+    bool isFullscreen_ = false;
+    DWORD preFullscreenStyle_ = 0;
+    DWORD preFullscreenExStyle_ = 0;
+    WINDOWPLACEMENT preFullscreenPlacement_{sizeof(WINDOWPLACEMENT)};
+    bool hasFolderGallery_ = false;
+    std::wstring galleryPositionLabel_;
+    std::wstring appVersion_ = L"2.0.0";
 
     bool isBrushSizingDrag_ = false;
     float brushDragAnchorX_ = 0.0f;
@@ -190,6 +215,9 @@ private:
     uint64_t initialRevisionSig_ = 0;
     uint64_t lastManualSaveSig_ = 0;
     std::function<void(CaptureDocument, std::wstring)> onClosingWithEdits_;
+    std::function<void()> onNewCapture_;
+    std::function<void()> onCheckUpdates_;
+    std::function<void(int)> onGalleryNavigate_;
     std::function<void()> onOpenSettings_;
     std::function<void()> onOpenAutoSaveFolder_;
     std::function<void(std::wstring, bool)> onSelectRecent_;

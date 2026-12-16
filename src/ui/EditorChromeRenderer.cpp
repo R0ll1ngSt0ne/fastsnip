@@ -21,8 +21,8 @@ void EditorChromeRenderer::renderCanvasToolOverlays(
     float zoom) const {
     if (!rt) return;
 
-    const float iw = static_cast<float>(fd.image().width);
-    const float ih = static_cast<float>(fd.image().height);
+    const float iw = static_cast<float>(fd.displayWidth());
+    const float ih = static_cast<float>(fd.displayHeight());
 
     if (tools.activeTool() == ToolKind::Select && tools.hasRegionSelection()) {
         const PixelRect& r = tools.regionSelection();
@@ -143,6 +143,9 @@ void EditorChromeRenderer::renderBrushCursorOverlay(
         const auto c = tools.activeColor();
         rt->CreateSolidColorBrush(D2D1::ColorF(c.rf(), c.gf(), c.bf(), tools.activeTool() == ToolKind::Highlighter ? 0.24f : 0.14f), &tintBrush);
         rt->FillEllipse(el, tintBrush.Get());
+    } else if (tools.activeTool() == ToolKind::CloneStamp) {
+        rt->CreateSolidColorBrush(D2D1::ColorF(0.20f, 0.82f, 1.0f, 0.14f), &tintBrush);
+        rt->FillEllipse(el, tintBrush.Get());
     } else if (tools.activeTool() == ToolKind::EraseAnnotation ||
                tools.activeTool() == ToolKind::ErasePixel ||
                tools.activeTool() == ToolKind::EraseWholeObject) {
@@ -153,6 +156,22 @@ void EditorChromeRenderer::renderBrushCursorOverlay(
     rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), radius + 1.0f, radius + 1.0f), darkRing.Get(), 1.25f);
     rt->DrawEllipse(el, lightRing.Get(), 1.25f);
     rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 1.5f, 1.5f), lightRing.Get());
+
+    // Live tracking source crosshair for Clone Stamp tool
+    if (tools.activeTool() == ToolKind::CloneStamp && s.hasCloneSourceScreen) {
+        const float sx = s.cloneSourceScreenX;
+        const float sy = s.cloneSourceScreenY;
+        ComPtr<ID2D1SolidColorBrush> srcAccent;
+        rt->CreateSolidColorBrush(D2D1::ColorF(0.22f, 0.85f, 1.0f, 0.96f), &srcAccent);
+        const float arm = 9.0f;
+        const float ringR = std::clamp(radius, 6.0f, 48.0f);
+        rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(sx, sy), ringR + 1.0f, ringR + 1.0f), darkRing.Get(), 1.1f);
+        rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(sx, sy), ringR, ringR), srcAccent.Get(), 1.1f);
+        rt->DrawLine(D2D1::Point2F(sx - arm, sy), D2D1::Point2F(sx + arm, sy), darkRing.Get(), 2.8f);
+        rt->DrawLine(D2D1::Point2F(sx, sy - arm), D2D1::Point2F(sx, sy + arm), darkRing.Get(), 2.8f);
+        rt->DrawLine(D2D1::Point2F(sx - arm, sy), D2D1::Point2F(sx + arm, sy), srcAccent.Get(), 1.4f);
+        rt->DrawLine(D2D1::Point2F(sx, sy - arm), D2D1::Point2F(sx, sy + arm), srcAccent.Get(), 1.4f);
+    }
 
     if (s.isBrushSizingDrag || s.showBrushBadge) {
         const std::wstring lbl = std::to_wstring(static_cast<int>(std::round(imgDiam))) + L" px";
@@ -191,17 +210,32 @@ void EditorChromeRenderer::renderStatusBar(
 
     std::wostringstream oss;
     if (!doc.empty()) {
-        const auto& img = doc.activeFrame().image();
-        oss << img.width << L" × " << img.height << L" px   |   Zoom " << static_cast<int>(std::round(s.zoom * 100.0f)) << L"%";
-        if (s.cursorInCanvas && s.cursorImgX >= 0 && s.cursorImgY >= 0 && s.cursorImgX < img.width && s.cursorImgY < img.height) {
-            const uint32_t argb = img.sampleArgb(s.cursorImgX, s.cursorImgY);
+        const auto& fd = doc.activeFrame();
+        const int dw = fd.displayWidth();
+        const int dh = fd.displayHeight();
+        oss << dw << L" × " << dh << L" px";
+        if (!fd.transform().isIdentity()) {
+            oss << L" (Orig " << fd.image().width << L"×" << fd.image().height << L")";
+        }
+        oss << L"   |   Zoom " << static_cast<int>(std::round(s.zoom * 100.0f)) << L"%";
+        const FrameBuffer& sampleBuf = (s.effectiveSampleImage && s.effectiveSampleImage->isValid())
+            ? *s.effectiveSampleImage
+            : fd.image();
+        if (s.cursorInCanvas && s.cursorImgX >= 0 && s.cursorImgY >= 0 &&
+            s.cursorImgX < sampleBuf.width && s.cursorImgY < sampleBuf.height) {
+            const uint32_t argb = sampleBuf.sampleArgb(s.cursorImgX, s.cursorImgY);
             oss << L"   |   (" << s.cursorImgX << L", " << s.cursorImgY << L")  #"
                 << std::uppercase << std::hex << std::setfill(L'0')
                 << std::setw(2) << ((argb >> 16) & 0xFF) << std::setw(2) << ((argb >> 8) & 0xFF)
                 << std::setw(2) << (argb & 0xFF) << std::dec;
         }
         if (doc.frameCount() > 1) oss << L"   |   Frame " << (doc.activeIndex() + 1) << L" / " << doc.frameCount();
-        if (tools.usesCircularCursor()) {
+        else if (!s.galleryPosition.empty()) oss << L"   |   Image " << s.galleryPosition;
+
+        if (tools.activeTool() == ToolKind::CloneStamp) {
+            oss << L"   |   Alt+Click: Set source • Drag: Clone • Ctrl+Wheel: Resize ("
+                << static_cast<int>(std::round(tools.effectiveBrushDiameter())) << L"px)";
+        } else if (tools.usesCircularCursor()) {
             oss << L"   |   Wheel: Zoom • Ctrl+Wheel / Ctrl+Right-Drag: Resize (" << static_cast<int>(std::round(tools.effectiveBrushDiameter())) << L"px)";
         } else if (tools.activeTool() == ToolKind::Select && tools.hasRegionSelection()) {
             const auto& r = tools.regionSelection();

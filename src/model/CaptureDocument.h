@@ -2,6 +2,7 @@
 
 #include "capture/CapturedFrame.h"
 #include "model/FrameDocument.h"
+#include "model/ImageMetadata.h"
 
 #include <cstddef>
 #include <vector>
@@ -20,6 +21,10 @@ public:
     size_t activeIndex() const noexcept { return activeIndex_; }
     int playbackFps() const noexcept { return playbackFps_; }
     void setPlaybackFps(int fps) noexcept;
+    const ImageMetadata& metadata() const noexcept { return metadata_; }
+    ImageMetadata& mutableMetadata() noexcept { return metadata_; }
+    void setMetadata(ImageMetadata meta) { metadata_ = std::move(meta); }
+    bool isExternalViewerFile() const noexcept { return metadata_.isExternalViewerFile; }
 
     bool setActiveIndex(size_t idx) noexcept;
     FrameDocument& activeFrame();
@@ -39,6 +44,10 @@ public:
     bool cropActiveOrAll(const PixelRect& rect, bool applyToAll);
     void setTearBorderActiveOrAll(const TearBorderConfig& cfg, bool applyToAll);
     bool applySplitTearActiveOrAll(const SplitTearCut& cut, bool applyToAll);
+    bool rotateActiveOrAll(int deltaQuarterTurns, bool applyToAll);
+    bool flipActiveOrAll(bool horizontal, bool applyToAll);
+    bool resizeActiveOrAll(int newW, int newH, bool lockAspect, bool applyToAll);
+    bool resetTransformActiveOrAll(bool applyToAll);
     void copyAnnotationsFromActiveToAll();
     bool deleteFrame(size_t idx);
 
@@ -60,6 +69,7 @@ private:
     std::vector<FrameDocument> frames_;
     size_t activeIndex_ = 0;
     int playbackFps_ = 30;
+    ImageMetadata metadata_{};
     std::vector<UndoEntry> undoStack_;
     std::vector<UndoEntry> redoStack_;
 };

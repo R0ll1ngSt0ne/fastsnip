@@ -9,6 +9,7 @@
 #include "render/Exporter.h"
 #include "review/ReviewBridge.h"
 #include "storage/AutoSaveQueue.h"
+#include "storage/FolderGalleryService.h"
 #include "storage/RecentCapturesService.h"
 #include "ui/BurstHudWindow.h"
 #include "ui/EditorWindow.h"
@@ -71,6 +72,9 @@ private:
     void applyThemeGlobally();
     void openAutoSaveFolder();
     void openFileAsync(const std::wstring& path, bool isDirectory);
+    void navigateGallery(int delta);
+    void scheduleGalleryPrefetch();
+    bool isPathInsideAutoSaveFolder(const std::wstring& path) const;
     void deleteRecentCaptureAsync(const std::wstring& path);
     void openUrlTargetAsync(const std::wstring& urlOrPath);
     void openReviewManifestAsync(const std::wstring& manifestPath);
@@ -105,6 +109,7 @@ private:
     ReviewBridge reviewBridge_;
     AutoSaveQueue autoSaveQueue_;
     RecentCapturesService recentsService_;
+    FolderGalleryService gallery_;
     UpdateChecker updater_;
 
     std::mutex progressMutex_;

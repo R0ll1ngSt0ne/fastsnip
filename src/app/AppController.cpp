@@ -1,5 +1,6 @@
 #include "app/AppController.h"
 #include "app/ElevationService.h"
+#include "app/ImageViewerRegistry.h"
 
 #include <cwctype>
 #include <filesystem>
@@ -92,7 +93,11 @@ bool AppController::initialize(
     editor_.create();
     settingsWin_.create();
 
+    editor_.setAppVersion(compiledAppVersion().toString());
     editor_.setOnOpenSettings([this]() { openSettingsWindow(); });
+    editor_.setOnNewCapture([this]() { triggerSingleCapture(); });
+    editor_.setOnCheckUpdates([this]() { triggerUpdateCheck(true); });
+    editor_.setOnGalleryNavigate([this](int delta) { navigateGallery(delta); });
     editor_.setOnOpenAutoSaveFolder([this]() { openAutoSaveFolder(); });
     editor_.setOnRequestRecentsRefresh([this]() { triggerRecentsRefresh(); });
     editor_.setOnSelectRecent([this](std::wstring path, bool isDir) { openFileAsync(path, isDir); });
@@ -106,6 +111,7 @@ bool AppController::initialize(
         reviewBridge_.submitReviewResult(cfg, verdict, summaryComment, doc, flags);
     });
     editor_.setOnClosingWithEdits([this](CaptureDocument editedDoc, std::wstring backedPath) {
+        if (editedDoc.isExternalViewerFile()) return;
         if (!config_.autoSave.enabled || !config_.autoSave.saveEditedOnClose) return;
         const std::wstring overrideFsnip = endsWithFsnip(backedPath) ? backedPath : L"";
         autoSaveQueue_.enqueueDocument(
@@ -145,6 +151,8 @@ bool AppController::initialize(
     };
     sc.onRunElevatedToggled = [this](bool enable) { handleRunElevatedToggle(enable); };
     sc.onFileAssocToggled = [](bool enable) { AppConfig::setFsnipAssociated(enable); };
+    sc.onViewerRegistryToggled = [](bool enable) { ImageViewerRegistry::setRegisteredAsImageViewer(enable); };
+    sc.onOpenDefaultAppsSettings = []() { ImageViewerRegistry::openWindowsDefaultAppsSettings(); };
     sc.onRunCleanupNow = [this]() { triggerManualCleanup(); };
     sc.onCheckUpdatesNow = [this]() { triggerUpdateCheck(true); };
     sc.onOpenUpdateUrl = [this]() { openPendingUpdateUrl(); };
@@ -166,7 +174,8 @@ bool AppController::initialize(
             AppConfig::isFsnipAssociated(),
             availableUpdateVersion_,
             L"Restored default settings",
-            ElevationService::isProcessElevated());
+            ElevationService::isProcessElevated(),
+            ImageViewerRegistry::isRegisteredAsImageViewer());
         triggerRecentsRefresh();
     };
     settingsWin_.setCallbacks(std::move(sc));
@@ -203,7 +212,8 @@ bool AppController::initialize(
             elevated
                 ? L"Running elevated (Admin) — PrintScreen works over Admin windows"
                 : L"Running in standard mode",
-            elevated);
+            elevated,
+            ImageViewerRegistry::isRegisteredAsImageViewer());
     } else if (!initialReviewManifest.empty()) {
         openReviewManifestAsync(initialReviewManifest);
     } else if (!initialUrlToOpen.empty()) {
@@ -262,7 +272,8 @@ void AppController::openSettingsWindow(SettingsCategory cat) {
         compiledAppVersion().toString(),
         availableUpdateVersion_,
         cat,
-        ElevationService::isProcessElevated());
+        ElevationService::isProcessElevated(),
+        ImageViewerRegistry::isRegisteredAsImageViewer());
 }
 
 void AppController::handleRunElevatedToggle(bool enable) {
@@ -282,7 +293,8 @@ void AppController::handleRunElevatedToggle(bool enable) {
                 AppConfig::isFsnipAssociated(),
                 availableUpdateVersion_,
                 L"Running elevated (Admin)",
-                true);
+                true,
+                ImageViewerRegistry::isRegisteredAsImageViewer());
             return;
         }
         if (ElevationService::relaunchElevated(
@@ -301,7 +313,8 @@ void AppController::handleRunElevatedToggle(bool enable) {
             AppConfig::isFsnipAssociated(),
             availableUpdateVersion_,
             L"Elevation cancelled — staying in standard mode",
-            false);
+            false,
+            ImageViewerRegistry::isRegisteredAsImageViewer());
         return;
     }
 
@@ -323,7 +336,8 @@ void AppController::handleRunElevatedToggle(bool enable) {
             AppConfig::isFsnipAssociated(),
             availableUpdateVersion_,
             L"Elevated mode disabled (takes effect on next restart)",
-            true);
+            true,
+            ImageViewerRegistry::isRegisteredAsImageViewer());
         return;
     }
     settingsWin_.syncState(
@@ -332,7 +346,8 @@ void AppController::handleRunElevatedToggle(bool enable) {
         AppConfig::isFsnipAssociated(),
         availableUpdateVersion_,
         L"Standard mode active",
-        false);
+        false,
+        ImageViewerRegistry::isRegisteredAsImageViewer());
 }
 
 void AppController::applyThemeGlobally() {
@@ -347,7 +362,54 @@ void AppController::openAutoSaveFolder() {
     ShellExecuteW(nullptr, L"open", config_.autoSave.folderPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+bool AppController::isPathInsideAutoSaveFolder(const std::wstring& path) const {
+    if (path.empty() || config_.autoSave.folderPath.empty()) return false;
+    std::wstring p = std::filesystem::path(path).lexically_normal().wstring();
+    std::wstring root = std::filesystem::path(config_.autoSave.folderPath).lexically_normal().wstring();
+    for (auto& ch : p) ch = static_cast<wchar_t>(std::towlower(ch));
+    for (auto& ch : root) ch = static_cast<wchar_t>(std::towlower(ch));
+    while (!root.empty() && (root.back() == L'\\' || root.back() == L'/')) root.pop_back();
+    if (root.empty() || p.size() <= root.size()) return false;
+    return p.compare(0, root.size(), root) == 0 && (p[root.size()] == L'\\' || p[root.size()] == L'/');
+}
+
+void AppController::scheduleGalleryPrefetch() {
+    for (const auto& target : gallery_.prefetchTargets()) {
+        if (gallery_.isPrefetched(target)) continue;
+        recentsService_.prefetchCaptureAsync(target, [this](CaptureDocument doc, std::wstring loadedPath) {
+            if (!doc.empty()) {
+                gallery_.storePrefetched(loadedPath, std::move(doc));
+            }
+        });
+    }
+}
+
+void AppController::navigateGallery(int delta) {
+    std::optional<std::wstring> next;
+    if (delta == -1) next = gallery_.previousPath();
+    else if (delta == 1) next = gallery_.nextPath();
+    else if (delta <= -2) next = gallery_.firstPath();
+    else if (delta >= 2) next = gallery_.lastPath();
+    if (!next || next->empty()) return;
+    openFileAsync(*next, false);
+}
+
 void AppController::openFileAsync(const std::wstring& path, bool isDirectory) {
+    const bool isExternalViewer = !isDirectory && (!endsWithFsnip(path) || !isPathInsideAutoSaveFolder(path));
+
+    // Fast path: 0 ms instant hit from 1-ahead/1-behind folder gallery prefetch cache!
+    if (!isDirectory) {
+        if (auto prefetched = gallery_.takePrefetched(path)) {
+            prefetched->mutableMetadata().isExternalViewerFile = isExternalViewer;
+            gallery_.setCurrentFile(path);
+            editor_.openDocument(std::move(*prefetched), false, path);
+            editor_.setGalleryStatus(gallery_.hasGallery(), gallery_.positionLabel());
+            editor_.showStatusToast(std::filesystem::path(path).filename().wstring());
+            scheduleGalleryPrefetch();
+            return;
+        }
+    }
+
     recentsService_.loadCaptureAsync(path, isDirectory, [this](CaptureDocument doc, std::wstring loadedPath) {
         bool shouldPost = false;
         {
@@ -358,7 +420,7 @@ void AppController::openFileAsync(const std::wstring& path, bool isDirectory) {
             hasPendingLoadedDoc_ = true;
         }
         if (shouldPost && msgHwnd_) PostMessageW(msgHwnd_, WM_RECENT_LOADED, 0, 0);
-    });
+    }, isExternalViewer);
 }
 
 void AppController::deleteRecentCaptureAsync(const std::wstring& path) {
@@ -596,7 +658,7 @@ void AppController::onUpdateCheckDone(const UpdateCheckResult& result) {
         if (result.isManual) {
             balloonClickOpensUpdate_ = false;
             tray_.showBalloon(L"Update Check Failed", L"Could not reach GitHub Releases. Please check your connection.");
-            settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Update check failed (offline)", ElevationService::isProcessElevated());
+            settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Update check failed (offline)", ElevationService::isProcessElevated(), ImageViewerRegistry::isRegisteredAsImageViewer());
         }
         return;
     }
@@ -614,12 +676,12 @@ void AppController::onUpdateCheckDone(const UpdateCheckResult& result) {
             const std::wstring title = L"FastSnip v" + latestStr + L" Available";
             tray_.showBalloon(title.c_str(), L"Click here or open Settings to download the new release.");
         }
-        settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Update v" + latestStr + L" available!", ElevationService::isProcessElevated());
+        settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Update v" + latestStr + L" available!", ElevationService::isProcessElevated(), ImageViewerRegistry::isRegisteredAsImageViewer());
     } else if (result.isManual) {
         balloonClickOpensUpdate_ = false;
         const std::wstring body = L"You are running the latest version (v" + result.currentVersion.toString() + L").";
         tray_.showBalloon(L"FastSnip Is Up to Date", body.c_str());
-        settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Up to date (v" + result.currentVersion.toString() + L")", ElevationService::isProcessElevated());
+        settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Up to date (v" + result.currentVersion.toString() + L")", ElevationService::isProcessElevated(), ImageViewerRegistry::isRegisteredAsImageViewer());
     }
     config_.save();
 }
@@ -735,7 +797,7 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (res.success) {
                 if (editor_.isVisible()) triggerRecentsRefresh();
                 if (settingsWin_.isVisible()) {
-                    settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"", ElevationService::isProcessElevated());
+                    settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"", ElevationService::isProcessElevated(), ImageViewerRegistry::isRegisteredAsImageViewer());
                 }
             }
             return 0;
@@ -764,10 +826,21 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 hasPendingLoadedDoc_ = false;
             }
             if (!doc.empty()) {
-                editor_.openDocument(std::move(doc), false, endsWithFsnip(path) ? path : L"");
+                std::error_code ec;
+                const bool isDir = std::filesystem::is_directory(path, ec);
+                if (!isDir) {
+                    gallery_.setCurrentFile(path);
+                } else {
+                    gallery_.clear();
+                }
+                editor_.openDocument(std::move(doc), false, isDir ? L"" : path);
+                editor_.setGalleryStatus(gallery_.hasGallery(), gallery_.positionLabel());
                 editor_.showStatusToast(L"Opened " + std::filesystem::path(path).filename().wstring());
+                if (!isDir && gallery_.hasGallery()) {
+                    scheduleGalleryPrefetch();
+                }
             } else {
-                editor_.showStatusToast(L"Could not load capture file");
+                editor_.showStatusToast(L"Could not load image file");
             }
             return 0;
         }
@@ -786,7 +859,7 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 editor_.showStatusToast(L"Moved capture to Recycle Bin");
                 triggerRecentsRefresh();
                 if (settingsWin_.isVisible()) {
-                    settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"", ElevationService::isProcessElevated());
+                    settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"", ElevationService::isProcessElevated(), ImageViewerRegistry::isRegisteredAsImageViewer());
                 }
             } else {
                 editor_.showStatusToast(L"Could not delete capture");
@@ -841,7 +914,7 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 msgText = L"Folder is already within retention limits";
                 tray_.showBalloon(L"Auto-Save Folder Clean", msgText.c_str());
             }
-            settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, msgText);
+            settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, msgText, ElevationService::isProcessElevated(), ImageViewerRegistry::isRegisteredAsImageViewer());
             if (editor_.isVisible()) triggerRecentsRefresh();
             return 0;
         }

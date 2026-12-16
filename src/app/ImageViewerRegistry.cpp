@@ -1,0 +1,108 @@
+#include "app/ImageViewerRegistry.h"
+
+#include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
+
+namespace fastsnip {
+
+namespace {
+
+bool writeHkcuSz(const std::wstring& subkey, const wchar_t* valueName, const std::wstring& value) {
+    HKEY hKey = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, subkey.c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr) != ERROR_SUCCESS) {
+        return false;
+    }
+    const LONG rc = RegSetValueExW(
+        hKey,
+        valueName,
+        0,
+        REG_SZ,
+        reinterpret_cast<const BYTE*>(value.c_str()),
+        static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(hKey);
+    return rc == ERROR_SUCCESS;
+}
+
+} // namespace
+
+bool ImageViewerRegistry::isRegisteredAsImageViewer() {
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\RegisteredApplications", 0, KEY_READ, &hKey) != ERROR_SUCCESS) {
+        return false;
+    }
+    wchar_t val[256] = {};
+    DWORD sz = sizeof(val);
+    DWORD type = 0;
+    const LONG rc = RegQueryValueExW(hKey, L"FastSnip", nullptr, &type, reinterpret_cast<BYTE*>(val), &sz);
+    RegCloseKey(hKey);
+    return rc == ERROR_SUCCESS && type == REG_SZ && _wcsicmp(val, kCapabilitiesPath) == 0;
+}
+
+bool ImageViewerRegistry::setRegisteredAsImageViewer(bool enable) {
+    bool ok = true;
+    if (enable) {
+        wchar_t exePath[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        const std::wstring exeStr(exePath);
+        const std::wstring openCmd = L"\"" + exeStr + L"\" \"%1\"";
+        const std::wstring iconVal = L"\"" + exeStr + L"\",0";
+
+        // 1. Register FastSnip.Image ProgID for standard image formats
+        ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Image", nullptr, L"FastSnip Image");
+        ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Image\\DefaultIcon", nullptr, iconVal);
+        ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Image\\shell\\open", L"FriendlyAppName", L"FastSnip");
+        ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Image\\shell\\open\\command", nullptr, openCmd);
+
+        // 2. Register Applications\FastSnip.exe so Explorer "Open with" lists FastSnip immediately
+        ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe", L"FriendlyAppName", L"FastSnip");
+        ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe\\DefaultIcon", nullptr, iconVal);
+        ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe\\shell\\open\\command", nullptr, openCmd);
+
+        // 3. Register Capabilities & FileAssociations for Windows 10/11 Settings -> Default Apps
+        ok = ok && writeHkcuSz(kCapabilitiesPath, L"ApplicationName", L"FastSnip");
+        ok = ok && writeHkcuSz(
+            kCapabilitiesPath,
+            L"ApplicationDescription",
+            L"Ultra-fast native Windows image viewer, screen capture tool, and layered annotation editor");
+        const std::wstring fileAssocKey = std::wstring(kCapabilitiesPath) + L"\\FileAssociations";
+        ok = ok && writeHkcuSz(fileAssocKey, L".fsnip", L"FastSnip.Document");
+        ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe\\SupportedTypes", L".fsnip", L"");
+
+        for (const wchar_t* ext : kViewerExtensions) {
+            ok = ok && writeHkcuSz(fileAssocKey, ext, kProgIdImage);
+            ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe\\SupportedTypes", ext, L"");
+            // Add to per-user OpenWithProgids so FastSnip appears under every extension's Open With menu
+            ok = ok && writeHkcuSz(std::wstring(L"Software\\Classes\\") + ext + L"\\OpenWithProgids", kProgIdImage, L"");
+        }
+
+        ok = ok && writeHkcuSz(L"Software\\RegisteredApplications", L"FastSnip", kCapabilitiesPath);
+    } else {
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\RegisteredApplications", 0, KEY_WRITE, &hKey) == ERROR_SUCCESS) {
+            RegDeleteValueW(hKey, L"FastSnip");
+            RegCloseKey(hKey);
+        }
+        RegDeleteTreeW(HKEY_CURRENT_USER, kCapabilitiesPath);
+        RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\FastSnip.Image");
+        RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\Applications\\FastSnip.exe");
+        for (const wchar_t* ext : kViewerExtensions) {
+            HKEY hOw = nullptr;
+            const std::wstring owKey = std::wstring(L"Software\\Classes\\") + ext + L"\\OpenWithProgids";
+            if (RegOpenKeyExW(HKEY_CURRENT_USER, owKey.c_str(), 0, KEY_WRITE, &hOw) == ERROR_SUCCESS) {
+                RegDeleteValueW(hOw, kProgIdImage);
+                RegCloseKey(hOw);
+            }
+        }
+    }
+
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+    return ok;
+}
+
+bool ImageViewerRegistry::openWindowsDefaultAppsSettings() {
+    HINSTANCE res = ShellExecuteW(nullptr, L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<INT_PTR>(res) > 32;
+}
+
+} // namespace fastsnip

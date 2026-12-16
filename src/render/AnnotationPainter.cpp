@@ -271,6 +271,7 @@ void AnnotationPainter::draw(
             break;
         }
         case AnnotationKind::Pixelate: drawPixelate(rt, baseImage, ann); break;
+        case AnnotationKind::CloneStamp: drawCloneStamp(rt, baseImage, ann); break;
         case AnnotationKind::Text: drawTextAnnotation(rt, ann, isEditingText, showCaret); break;
         case AnnotationKind::StepBadge: drawStepBadge(rt, ann); break;
         case AnnotationKind::PixelErase: break;
@@ -354,15 +355,130 @@ void AnnotationPainter::drawPixelate(ID2D1RenderTarget* rt, const FrameBuffer& b
             }
             if (count == 0 || sumA == 0) continue;
             const uint64_t totalPx = static_cast<uint64_t>(bxEnd - bx) * static_cast<uint64_t>(byEnd - by);
+            // baseImage may be premultiplied BGRA (from CanvasRenderer effective buffer):
+            // dividing sum(C_premul) by sum(A) recovers exact straight RGB for both opaque and semi-transparent pixels.
             brush->SetColor(D2D1::ColorF(
-                static_cast<float>(sumR) / (255.0f * static_cast<float>(count)),
-                static_cast<float>(sumG) / (255.0f * static_cast<float>(count)),
-                static_cast<float>(sumB) / (255.0f * static_cast<float>(count)),
+                std::clamp(static_cast<float>(sumR) / static_cast<float>(sumA), 0.0f, 1.0f),
+                std::clamp(static_cast<float>(sumG) / static_cast<float>(sumA), 0.0f, 1.0f),
+                std::clamp(static_cast<float>(sumB) / static_cast<float>(sumA), 0.0f, 1.0f),
                 static_cast<float>(sumA) / (255.0f * static_cast<float>(totalPx))));
             rt->FillRectangle(D2D1::RectF(static_cast<float>(bx), static_cast<float>(by),
                                           static_cast<float>(bxEnd), static_cast<float>(byEnd)),
                               brush.Get());
         }
+    }
+}
+
+void AnnotationPainter::drawCloneStamp(ID2D1RenderTarget* rt, const FrameBuffer& baseImage, const Annotation& ann) const {
+    if (!rt || !baseImage.isValid() || ann.points.empty()) return;
+
+    const float radius = std::max(2.0f, ann.strokeWidth * 0.5f);
+    const RectF bb = ann.boundingBox().expanded(2.0f);
+    const int x0 = std::clamp(static_cast<int>(std::floor(bb.left)), 0, baseImage.width);
+    const int y0 = std::clamp(static_cast<int>(std::floor(bb.top)), 0, baseImage.height);
+    const int x1 = std::clamp(static_cast<int>(std::ceil(bb.right)), 0, baseImage.width);
+    const int y1 = std::clamp(static_cast<int>(std::ceil(bb.bottom)), 0, baseImage.height);
+    const int bw = x1 - x0;
+    const int bh = y1 - y0;
+    if (bw <= 0 || bh <= 0) return;
+
+    struct SegInfo {
+        Vec2 a;
+        Vec2 b;
+        float minX, maxX, minY, maxY;
+    };
+    std::vector<SegInfo> segs;
+    if (ann.points.size() == 1) {
+        const Vec2 p = ann.points[0];
+        segs.push_back({p, p, p.x - radius, p.x + radius, p.y - radius, p.y + radius});
+    } else {
+        segs.reserve(ann.points.size() - 1);
+        for (size_t i = 1; i < ann.points.size(); ++i) {
+            const Vec2 a = ann.points[i - 1];
+            const Vec2 b = ann.points[i];
+            segs.push_back({
+                a, b,
+                std::min(a.x, b.x) - radius,
+                std::max(a.x, b.x) + radius,
+                std::min(a.y, b.y) - radius,
+                std::max(a.y, b.y) + radius,
+            });
+        }
+    }
+
+    const float feather = std::max(1.0f, radius * std::clamp(ann.cloneSoftness, 0.0f, 0.95f));
+    const float rIn = std::max(0.0f, radius - feather);
+    const float invFeather = 1.0f / std::max(1e-4f, radius - rIn);
+    const float maxSrcX = static_cast<float>(baseImage.width - 1);
+    const float maxSrcY = static_cast<float>(baseImage.height - 1);
+
+    FrameBuffer stampBuf;
+    stampBuf.allocate(bw, bh);
+    stampBuf.clear(0, 0, 0, 0);
+
+    for (int py = y0; py < y1; ++py) {
+        const float cy = static_cast<float>(py) + 0.5f;
+        uint8_t* dstRow = stampBuf.pixels.data() + static_cast<size_t>(py - y0) * stampBuf.stride;
+
+        for (int px = x0; px < x1; ++px) {
+            const float cx = static_cast<float>(px) + 0.5f;
+            float minDist = radius + 1.0f;
+            for (const auto& s : segs) {
+                if (cx < s.minX || cx > s.maxX || cy < s.minY || cy > s.maxY) continue;
+                const float d = distancePointToSegment({cx, cy}, s.a, s.b);
+                if (d < minDist) {
+                    minDist = d;
+                    if (minDist <= rIn) break;
+                }
+            }
+            if (minDist >= radius) continue;
+
+            float w = 1.0f;
+            if (minDist > rIn) {
+                const float t = std::clamp((radius - minDist) * invFeather, 0.0f, 1.0f);
+                w = t * t * (3.0f - 2.0f * t); // smoothstep feather
+            }
+
+            // Bilinear sample from premultiplied baseImage at (dest + cloneSourceOffset)
+            const float sx = std::clamp(cx + ann.cloneSourceOffset.x - 0.5f, 0.0f, maxSrcX);
+            const float sy = std::clamp(cy + ann.cloneSourceOffset.y - 0.5f, 0.0f, maxSrcY);
+            const int ix0 = static_cast<int>(std::floor(sx));
+            const int iy0 = static_cast<int>(std::floor(sy));
+            const int ix1 = std::min(baseImage.width - 1, ix0 + 1);
+            const int iy1 = std::min(baseImage.height - 1, iy0 + 1);
+            const float fx = sx - static_cast<float>(ix0);
+            const float fy = sy - static_cast<float>(iy0);
+
+            const uint8_t* p00 = baseImage.pixels.data() + static_cast<size_t>(iy0) * baseImage.stride + static_cast<size_t>(ix0) * 4u;
+            const uint8_t* p10 = baseImage.pixels.data() + static_cast<size_t>(iy0) * baseImage.stride + static_cast<size_t>(ix1) * 4u;
+            const uint8_t* p01 = baseImage.pixels.data() + static_cast<size_t>(iy1) * baseImage.stride + static_cast<size_t>(ix0) * 4u;
+            const uint8_t* p11 = baseImage.pixels.data() + static_cast<size_t>(iy1) * baseImage.stride + static_cast<size_t>(ix1) * 4u;
+
+            const float w00 = (1.0f - fx) * (1.0f - fy) * w;
+            const float w10 = fx * (1.0f - fy) * w;
+            const float w01 = (1.0f - fx) * fy * w;
+            const float w11 = fx * fy * w;
+
+            uint8_t* dst = dstRow + static_cast<size_t>(px - x0) * 4u;
+            dst[0] = static_cast<uint8_t>(std::clamp(std::round(p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11), 0.0f, 255.0f));
+            dst[1] = static_cast<uint8_t>(std::clamp(std::round(p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11), 0.0f, 255.0f));
+            dst[2] = static_cast<uint8_t>(std::clamp(std::round(p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11), 0.0f, 255.0f));
+            dst[3] = static_cast<uint8_t>(std::clamp(std::round(p00[3] * w00 + p10[3] * w10 + p01[3] * w01 + p11[3] * w11), 0.0f, 255.0f));
+        }
+    }
+
+    ComPtr<ID2D1Bitmap> stampBmp;
+    const D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    if (SUCCEEDED(rt->CreateBitmap(
+            D2D1::SizeU(static_cast<UINT32>(bw), static_cast<UINT32>(bh)),
+            stampBuf.pixels.data(),
+            static_cast<UINT32>(stampBuf.stride),
+            props,
+            &stampBmp)) && stampBmp) {
+        rt->DrawBitmap(
+            stampBmp.Get(),
+            D2D1::RectF(static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(x1), static_cast<float>(y1)));
     }
 }
 

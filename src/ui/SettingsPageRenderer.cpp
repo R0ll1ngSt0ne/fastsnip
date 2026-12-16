@@ -129,6 +129,29 @@ float SettingsPageRenderer::renderGeneralCards(
                                         ctx.showToast(*ctx.fsnipAssociated ? L".fsnip associated for current user" : L".fsnip association removed");
                                     });
         cy = widgets_.drawDivider(t, ix, cy, iw);
+        if (ctx.viewerRegistered) {
+            cy = widgets_.drawToggleRow(t, ix, cy, iw, 105,
+                                        L"Register as Windows Image Viewer (PNG, JPG, GIF, WebP, BMP, TIFF)",
+                                        L"Adds FastSnip to Windows Default Apps & Explorer 'Open with' (per-user, no admin)",
+                                        *ctx.viewerRegistered, [ctx]() {
+                                            *ctx.viewerRegistered = !(*ctx.viewerRegistered);
+                                            if (ctx.callbacks->onViewerRegistryToggled) ctx.callbacks->onViewerRegistryToggled(*ctx.viewerRegistered);
+                                            ctx.showToast(*ctx.viewerRegistered
+                                                              ? L"Registered as Windows Image Viewer — click Set Default Apps"
+                                                              : L"Image Viewer registration removed");
+                                        });
+            cy += 4.0f;
+            widgets_.drawButton(t, D2D1::RectF(ix, cy, ix + 224.0f, cy + 30.0f), 106, L"Set as Default Image Viewer...", false, [ctx]() {
+                if (ctx.viewerRegistered && !(*ctx.viewerRegistered)) {
+                    *ctx.viewerRegistered = true;
+                    if (ctx.callbacks->onViewerRegistryToggled) ctx.callbacks->onViewerRegistryToggled(true);
+                }
+                if (ctx.callbacks->onOpenDefaultAppsSettings) ctx.callbacks->onOpenDefaultAppsSettings();
+                ctx.showToast(L"Opened Windows Default Apps — select FastSnip");
+            });
+            cy += 36.0f;
+            cy = widgets_.drawDivider(t, ix, cy, iw);
+        }
         cy = widgets_.drawToggleRow(t, ix, cy, iw, 101,
                                     L"Auto-copy selection to clipboard",
                                     L"Immediately places PNG + CF_DIB on clipboard after region selection",

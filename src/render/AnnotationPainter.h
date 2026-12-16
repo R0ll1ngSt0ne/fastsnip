@@ -39,6 +39,7 @@ private:
         const RectF& clipBox) const;
     void drawArrow(ID2D1RenderTarget* rt, const Annotation& ann, ID2D1SolidColorBrush* brush) const;
     void drawPixelate(ID2D1RenderTarget* rt, const FrameBuffer& baseImage, const Annotation& ann) const;
+    void drawCloneStamp(ID2D1RenderTarget* rt, const FrameBuffer& baseImage, const Annotation& ann) const;
     void drawTextAnnotation(ID2D1RenderTarget* rt, const Annotation& ann, bool isEditing, bool showCaret) const;
     void drawStepBadge(ID2D1RenderTarget* rt, const Annotation& ann) const;
 

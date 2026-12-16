@@ -19,6 +19,7 @@ enum class ToolKind {
     Text,
     StepBadge,
     Pixelate,
+    CloneStamp,       // Non-destructive feathered clone stamp (Alt+Click sets source, drag paints)
     EraseAnnotation, // Selective circular drawing eraser (non-destructive dynamic mask on any vector layer)
     EraseWholeObject, // Deletes entire touched annotation object
     ErasePixel,       // Carves transparent circular holes in base image pixels
@@ -58,6 +59,7 @@ enum class AnnotationKind {
     StepBadge,
     Pixelate,
     PixelErase,
+    CloneStamp,
 };
 
 struct Annotation {
@@ -83,6 +85,10 @@ struct Annotation {
     // Pixelate properties
     int pixelateBlockSize = 12;
 
+    // Clone Stamp properties (source sample point = destination point + cloneSourceOffset)
+    Vec2 cloneSourceOffset{};
+    float cloneSoftness = 0.35f; // [0.0..0.95] feathered edge ratio
+
     // Non-destructive circular eraser mask strokes attached to this annotation
     // (dynamically clips the rendered vector even after future moves, resizes, or width changes).
     std::vector<MaskStroke> maskStrokes;
@@ -90,6 +96,11 @@ struct Annotation {
     RectF boundingBox() const noexcept;
     bool hitTest(Vec2 point, float tolerance = 6.0f) const noexcept;
     void translate(Vec2 delta) noexcept;
+    void remapByTransform(
+        const struct ImageTransform& from,
+        const struct ImageTransform& to,
+        int rawW,
+        int rawH) noexcept;
     std::vector<ControlHandle> controlHandles() const;
     HandleKind hitTestHandle(Vec2 point, float handleRadius) const noexcept;
     void reshapeFrom(const Annotation& orig, HandleKind handle, Vec2 newPos, bool constrainShift) noexcept;

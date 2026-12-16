@@ -25,6 +25,7 @@ enum class IconId {
     Text,
     StepBadge,
     Pixelate,
+    CloneStamp,
     Eraser,
     Crop,
     Tear,

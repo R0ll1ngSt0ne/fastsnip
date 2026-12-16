@@ -46,11 +46,17 @@ public:
         int maxItems,
         std::function<void(std::vector<RecentCaptureEntry>, bool)> onUpdated);
 
-    // Asynchronously decodes a single PNG, GIF, or multi-frame burst folder into a CaptureDocument.
+    // Asynchronously decodes a single PNG, JPG, GIF, WebP, TIFF, ICO, .fsnip, or burst folder.
     void loadCaptureAsync(
         const std::wstring& entryPath,
         bool isDirectory,
-        std::function<void(CaptureDocument, std::wstring)> onLoaded);
+        std::function<void(CaptureDocument, std::wstring)> onLoaded,
+        bool isExternalViewer = false);
+
+    // Low-priority background prefetch for adjacent folder gallery images (zero extra threads).
+    void prefetchCaptureAsync(
+        const std::wstring& entryPath,
+        std::function<void(CaptureDocument, std::wstring)> onPrefetched);
 
     // Asynchronously moves a single capture file or burst folder to the Windows Recycle Bin
     // without ever blocking the UI thread (even on slow SMB shares).
@@ -66,9 +72,10 @@ public:
 
 private:
     struct Request {
-        enum class Kind { Refresh, LoadCapture, DeleteCapture } kind = Kind::Refresh;
+        enum class Kind { Refresh, LoadCapture, PrefetchCapture, DeleteCapture } kind = Kind::Refresh;
         std::wstring path;
         bool isDirectory = false;
+        bool isExternalViewer = false;
         int maxItems = 24;
         uint64_t generation = 0;
         std::function<void(std::vector<RecentCaptureEntry>, bool)> onUpdated;

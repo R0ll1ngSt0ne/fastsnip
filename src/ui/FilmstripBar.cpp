@@ -57,12 +57,12 @@ void FilmstripBar::ensureThumbnails(ID2D1RenderTarget* rt, const CaptureDocument
         const auto& fd = doc.frameAt(i);
         auto& slot = thumbs_[i];
         if (!slot.bitmap || slot.revision != fd.revision() ||
-            slot.srcW != fd.image().width || slot.srcH != fd.image().height) {
+            slot.srcW != fd.displayWidth() || slot.srcH != fd.displayHeight()) {
             const FrameBuffer eff = CanvasRenderer::buildEffectiveImage(fd);
             slot.bitmap = CanvasRenderer::createBitmapFromBuffer(rt, eff);
             slot.revision = fd.revision();
-            slot.srcW = fd.image().width;
-            slot.srcH = fd.image().height;
+            slot.srcW = fd.displayWidth();
+            slot.srcH = fd.displayHeight();
         }
     }
 }

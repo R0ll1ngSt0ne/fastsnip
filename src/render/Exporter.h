@@ -27,6 +27,11 @@ public:
     bool copyFrameRegionToClipboard(HWND owner, const FrameDocument& doc, const PixelRect& region) const;
     bool copyBufferToClipboard(HWND owner, const FrameBuffer& premulBgra) const;
 
+    // Reads an image from the Windows clipboard (PNG -> CF_DIBV5/CF_DIB) into a straight-alpha BGRA FrameBuffer.
+    FrameBuffer readImageFromClipboard(HWND owner) const;
+    // Returns true if the clipboard currently contains a pasteable image (PNG, CF_DIB, or CF_DIBV5).
+    static bool clipboardHasImage() noexcept;
+
     // Saves a single frame or buffer to .png, .jpg/.jpeg, or .bmp (detected from extension).
     bool saveFrameToFile(const FrameDocument& doc, const std::wstring& filePath) const;
     bool saveBufferToFile(const FrameBuffer& premulBgra, const std::wstring& filePath) const;

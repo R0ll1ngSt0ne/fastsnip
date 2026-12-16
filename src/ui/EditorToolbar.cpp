@@ -83,7 +83,7 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
     float x = 10.0f;
     const float btnW = 32.0f;
     const float btnH = 32.0f;
-    const float btnY = (kPrimaryH - btnH) * 0.5f;
+    const float btnY = topOffset_ + (kPrimaryH - btnH) * 0.5f;
 
     {
         ButtonItem rec;
@@ -120,6 +120,7 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
     addTool(ToolKind::Text, IconId::Text, L"Text (T)");
     addTool(ToolKind::StepBadge, IconId::StepBadge, L"Step Number Badge (N)");
     addTool(ToolKind::Pixelate, IconId::Pixelate, L"Pixelate / Redact (B)");
+    addTool(ToolKind::CloneStamp, IconId::CloneStamp, L"Clone Stamp — Alt+Click source, drag to paint (S)");
 
     ToolKind activeEraserTool = ToolKind::EraseAnnotation;
     if (state.eraserMode == EraserMode::ImagePixels) activeEraserTool = ToolKind::ErasePixel;
@@ -192,7 +193,7 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
         true);
 
     // --- Row 2: Contextual Options + Swatches + Interactive Brush Slider + Zoom ---
-    const float subTop = kPrimaryH + 5.0f;
+    const float subTop = topOffset_ + kPrimaryH + 5.0f;
     const float subH = kSubH - 10.0f;
     float sx = 10.0f;
 
@@ -312,6 +313,25 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
     } else if (state.activeTool == ToolKind::Pixelate) {
         // Pixelate tool: ONLY Block Size slider (zero irrelevant color swatches!)
         addPixelateSlider();
+    } else if (state.activeTool == ToolKind::CloneStamp) {
+        // Clone Stamp tool: Edge Softness cycle pill + Brush Size slider + Alt+Click status hint (zero color swatches!)
+        const wchar_t* softLbl = (state.cloneSoftness <= 0.12f)
+            ? L"Edge: Hard"
+            : ((state.cloneSoftness >= 0.60f) ? L"Edge: Airbrush" : L"Edge: Soft");
+        addSubPill(
+            ToolbarActionKind::CycleCloneSoftness,
+            softLbl,
+            L"Cycle Clone Stamp edge feathering (Hard / Soft / Airbrush)",
+            106.0f,
+            true);
+        sx += 6.0f;
+        addStrokeSlider(L"Clone Stamp Diameter — Drag slider, [ / ], Ctrl+Wheel, or Ctrl+Right-Drag on canvas");
+        inlineReadoutText_ = state.hasCloneSource
+            ? L"Source locked • Drag to clone • Alt+Click to re-pick"
+            : L"Alt+Click image to set clone source point";
+        inlineReadoutRect_ = D2D1::RectF(sx + 4.0f, subTop, sx + 320.0f, subTop + subH);
+        inlineReadoutMuted_ = !state.hasCloneSource;
+        sx += 324.0f;
     } else if (state.activeTool == ToolKind::Text) {
         // Text tool: Color swatches + font size / Bold / Pill BG (NO irrelevant stroke width slider!)
         addColorSwatches();
@@ -357,6 +377,9 @@ void EditorToolbar::layout(float windowWidth, const ToolbarState& state) {
                 case AnnotationKind::Line:
                     addColorSwatches();
                     addStrokeSlider(L"Stroke Width — Drag slider, [ / ], or Ctrl+Wheel");
+                    break;
+                case AnnotationKind::CloneStamp:
+                    addStrokeSlider(L"Clone Stamp Diameter — Drag slider, [ / ], or Ctrl+Wheel");
                     break;
                 case AnnotationKind::PixelErase:
                     break;
@@ -416,10 +439,10 @@ void EditorToolbar::render(ID2D1RenderTarget* rt, const ToolbarState& state) con
     rt->CreateSolidColorBrush(pal.swatchActiveRing, &swatchRing);
     rt->CreateSolidColorBrush(pal.accent, &accent);
 
-    rt->FillRectangle(D2D1::RectF(0.0f, 0.0f, width_, kPrimaryH), barBg.Get());
-    rt->FillRectangle(D2D1::RectF(0.0f, kPrimaryH, width_, kTotalH), subBg.Get());
-    rt->DrawLine(D2D1::Point2F(0.0f, kPrimaryH), D2D1::Point2F(width_, kPrimaryH), border.Get(), 1.0f);
-    rt->DrawLine(D2D1::Point2F(0.0f, kTotalH), D2D1::Point2F(width_, kTotalH), border.Get(), 1.0f);
+    rt->FillRectangle(D2D1::RectF(0.0f, topOffset_, width_, topOffset_ + kPrimaryH), barBg.Get());
+    rt->FillRectangle(D2D1::RectF(0.0f, topOffset_ + kPrimaryH, width_, topOffset_ + kTotalH), subBg.Get());
+    rt->DrawLine(D2D1::Point2F(0.0f, topOffset_ + kPrimaryH), D2D1::Point2F(width_, topOffset_ + kPrimaryH), border.Get(), 1.0f);
+    rt->DrawLine(D2D1::Point2F(0.0f, topOffset_ + kTotalH), D2D1::Point2F(width_, topOffset_ + kTotalH), border.Get(), 1.0f);
 
     auto lblFmt = d2d_.createTextFormat(12.0f, true);
     if (lblFmt) {

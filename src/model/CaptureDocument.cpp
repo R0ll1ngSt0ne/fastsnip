@@ -9,6 +9,7 @@ void CaptureDocument::loadFrames(std::vector<FrameBuffer> frames, int playbackFp
     frames_.clear();
     undoStack_.clear();
     redoStack_.clear();
+    metadata_ = {};
     frames_.reserve(frames.size());
     for (auto& f : frames) {
         if (f.isValid()) {
@@ -23,6 +24,7 @@ void CaptureDocument::clear() {
     frames_.clear();
     undoStack_.clear();
     redoStack_.clear();
+    metadata_ = {};
     activeIndex_ = 0;
 }
 
@@ -169,6 +171,93 @@ bool CaptureDocument::applySplitTearActiveOrAll(const SplitTearCut& cut, bool ap
     }
     pushUndoSingleFrame(activeIndex_);
     if (!frames_[activeIndex_].applySplitTear(cut)) {
+        undoStack_.pop_back();
+        return false;
+    }
+    return true;
+}
+
+bool CaptureDocument::rotateActiveOrAll(int deltaQuarterTurns, bool applyToAll) {
+    if (frames_.empty()) return false;
+    auto applyOne = [&](FrameDocument& f) {
+        ImageTransform t = f.transform();
+        const int q = ((deltaQuarterTurns % 4) + 4) % 4;
+        if (q == 1) t.composeRotateCW(f.image().width, f.image().height);
+        else if (q == 2) t.composeRotate180(f.image().width, f.image().height);
+        else if (q == 3) t.composeRotateCCW(f.image().width, f.image().height);
+        return f.applyTransform(t);
+    };
+    if (applyToAll && frames_.size() > 1) {
+        pushUndoAllFrames();
+        bool any = false;
+        for (auto& f : frames_) any = applyOne(f) || any;
+        if (!any) undoStack_.pop_back();
+        return any;
+    }
+    pushUndoSingleFrame(activeIndex_);
+    if (!applyOne(frames_[activeIndex_])) {
+        undoStack_.pop_back();
+        return false;
+    }
+    return true;
+}
+
+bool CaptureDocument::flipActiveOrAll(bool horizontal, bool applyToAll) {
+    if (frames_.empty()) return false;
+    auto applyOne = [&](FrameDocument& f) {
+        ImageTransform t = f.transform();
+        if (horizontal) t.composeFlipH(f.image().width, f.image().height);
+        else t.composeFlipV(f.image().width, f.image().height);
+        return f.applyTransform(t);
+    };
+    if (applyToAll && frames_.size() > 1) {
+        pushUndoAllFrames();
+        bool any = false;
+        for (auto& f : frames_) any = applyOne(f) || any;
+        if (!any) undoStack_.pop_back();
+        return any;
+    }
+    pushUndoSingleFrame(activeIndex_);
+    if (!applyOne(frames_[activeIndex_])) {
+        undoStack_.pop_back();
+        return false;
+    }
+    return true;
+}
+
+bool CaptureDocument::resizeActiveOrAll(int newW, int newH, bool lockAspect, bool applyToAll) {
+    if (frames_.empty() || newW <= 0 || newH <= 0) return false;
+    auto applyOne = [&](FrameDocument& f) {
+        ImageTransform t = f.transform();
+        t.setResize(newW, newH, lockAspect, f.image().width, f.image().height);
+        return f.applyTransform(t);
+    };
+    if (applyToAll && frames_.size() > 1) {
+        pushUndoAllFrames();
+        bool any = false;
+        for (auto& f : frames_) any = applyOne(f) || any;
+        if (!any) undoStack_.pop_back();
+        return any;
+    }
+    pushUndoSingleFrame(activeIndex_);
+    if (!applyOne(frames_[activeIndex_])) {
+        undoStack_.pop_back();
+        return false;
+    }
+    return true;
+}
+
+bool CaptureDocument::resetTransformActiveOrAll(bool applyToAll) {
+    if (frames_.empty()) return false;
+    if (applyToAll && frames_.size() > 1) {
+        pushUndoAllFrames();
+        bool any = false;
+        for (auto& f : frames_) any = f.resetTransform() || any;
+        if (!any) undoStack_.pop_back();
+        return any;
+    }
+    pushUndoSingleFrame(activeIndex_);
+    if (!frames_[activeIndex_].resetTransform()) {
         undoStack_.pop_back();
         return false;
     }

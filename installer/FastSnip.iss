@@ -2,7 +2,7 @@
 ; Build via: ISCC.exe /DAppVersion=1.3.0 /DBuildDir=..\build /DOutputDir=..\dist installer\FastSnip.iss
 
 #ifndef AppVersion
-  #define AppVersion "1.6.0"
+  #define AppVersion "2.0.0"
 #endif
 #ifndef BuildDir
   #define BuildDir "..\build"
@@ -55,6 +55,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "autostart"; Description: "Start {#AppName} automatically with Windows (recommended)"; GroupDescription: "Startup options:"
 Name: "associate"; Description: "Associate .fsnip layered capture files with {#AppName} (current user, no admin required)"; GroupDescription: "File associations:"
+Name: "viewer"; Description: "Register {#AppName} as a Windows Image Viewer (PNG, JPG, GIF, WebP, BMP, TIFF, ICO)"; GroupDescription: "File associations:"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
@@ -84,6 +85,40 @@ Root: HKCU; Subkey: "Software\Classes\CLSID\{#ThumbClsid}"; ValueType: string; V
 Root: HKCU; Subkey: "Software\Classes\CLSID\{#ThumbClsid}"; ValueType: dword; ValueName: "DisableProcessIsolation"; ValueData: "1"; Flags: uninsdeletevalue; Tasks: associate
 Root: HKCU; Subkey: "Software\Classes\CLSID\{#ThumbClsid}\InprocServer32"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppShellExtDll}"; Flags: uninsdeletekey; Tasks: associate
 Root: HKCU; Subkey: "Software\Classes\CLSID\{#ThumbClsid}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"; Flags: uninsdeletekey; Tasks: associate
+
+; Per-user Windows Image Viewer capabilities & Open With registration (HKCU, zero admin required)
+Root: HKCU; Subkey: "Software\Classes\FastSnip.Image"; ValueType: string; ValueName: ""; ValueData: "FastSnip Image"; Flags: uninsdeletekey; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\FastSnip.Image\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",0"; Flags: uninsdeletekey; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\FastSnip.Image\shell\open"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "FastSnip"; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\FastSnip.Image\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Flags: uninsdeletekey; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "FastSnip"; Flags: uninsdeletekey; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",0"; Flags: uninsdeletekey; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Flags: uninsdeletekey; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".png"; ValueData: ""; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".jpg"; ValueData: ""; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".jpeg"; ValueData: ""; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".jfif"; ValueData: ""; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".bmp"; ValueData: ""; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".gif"; ValueData: ""; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".webp"; ValueData: ""; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".tif"; ValueData: ""; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".tiff"; ValueData: ""; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".ico"; ValueData: ""; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".fsnip"; ValueData: ""; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\FastSnip\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "FastSnip"; Flags: uninsdeletekey; Tasks: viewer
+Root: HKCU; Subkey: "Software\FastSnip\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Ultra-fast native Windows image viewer, screen capture tool, and layered annotation editor"; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\FastSnip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".png"; ValueData: "FastSnip.Image"; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\FastSnip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpg"; ValueData: "FastSnip.Image"; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\FastSnip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpeg"; ValueData: "FastSnip.Image"; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\FastSnip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jfif"; ValueData: "FastSnip.Image"; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\FastSnip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".bmp"; ValueData: "FastSnip.Image"; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\FastSnip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".gif"; ValueData: "FastSnip.Image"; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\FastSnip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".webp"; ValueData: "FastSnip.Image"; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\FastSnip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tif"; ValueData: "FastSnip.Image"; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\FastSnip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tiff"; ValueData: "FastSnip.Image"; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\FastSnip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ico"; ValueData: "FastSnip.Image"; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\FastSnip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".fsnip"; ValueData: "FastSnip.Document"; Flags: uninsdeletevalue; Tasks: viewer
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "FastSnip"; ValueData: "Software\FastSnip\Capabilities"; Flags: uninsdeletevalue; Tasks: viewer
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "Launch {#AppName} in system tray now"; Flags: nowait postinstall skipifsilent

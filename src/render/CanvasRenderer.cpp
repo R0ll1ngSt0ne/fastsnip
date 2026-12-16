@@ -74,7 +74,9 @@ void premultiplyAlphaInPlace(FrameBuffer& buf) noexcept {
 CanvasRenderer::CanvasRenderer(D2DContext& ctx) : ctx_(ctx), painter_(ctx) {}
 
 FrameBuffer CanvasRenderer::buildEffectiveImage(const FrameDocument& doc, const Annotation* draftAnn) {
-    FrameBuffer copy = doc.image();
+    FrameBuffer copy = doc.transform().isIdentity()
+        ? doc.image()
+        : applyTransformToBuffer(doc.image(), doc.transform());
     if (!copy.isValid()) return copy;
 
     premultiplyAlphaInPlace(copy);
@@ -158,20 +160,41 @@ void CanvasRenderer::renderDocument(
     const RenderOptions& opts) const {
     if (!rt || !doc.image().isValid()) return;
 
-    const float w = static_cast<float>(doc.image().width);
-    const float h = static_cast<float>(doc.image().height);
+    const float w = static_cast<float>(doc.displayWidth());
+    const float h = static_cast<float>(doc.displayHeight());
 
     if (opts.drawCheckerboard) {
         drawCheckerboard(rt, w, h, 12.0f / std::max(0.25f, std::min(opts.zoom, 2.0f)), opts.checkerLight, opts.checkerDark);
     }
 
     ComPtr<ID2D1Bitmap> localBmp;
+    FrameBuffer localEffective;
+    const FrameBuffer* effectivePtr = opts.cachedEffectiveImage;
     ID2D1Bitmap* imgBmp = cachedImageBitmap;
     if (!imgBmp) {
-        FrameBuffer eff = buildEffectiveImage(doc, opts.activeDraftAnnotation);
-        localBmp = createBitmapFromBuffer(rt, eff);
+        localEffective = buildEffectiveImage(doc, opts.activeDraftAnnotation);
+        effectivePtr = &localEffective;
+        localBmp = createBitmapFromBuffer(rt, localEffective);
         imgBmp = localBmp.Get();
+    } else if (!effectivePtr) {
+        // Only build effective CPU pixels on demand when an annotation actually samples base pixels
+        bool needsSampleBuf = (opts.activeDraftAnnotation &&
+                               (opts.activeDraftAnnotation->kind == AnnotationKind::Pixelate ||
+                                opts.activeDraftAnnotation->kind == AnnotationKind::CloneStamp));
+        if (!needsSampleBuf) {
+            for (const auto& ann : doc.annotations()) {
+                if (ann.kind == AnnotationKind::Pixelate || ann.kind == AnnotationKind::CloneStamp) {
+                    needsSampleBuf = true;
+                    break;
+                }
+            }
+        }
+        if (needsSampleBuf) {
+            localEffective = buildEffectiveImage(doc, opts.activeDraftAnnotation);
+            effectivePtr = &localEffective;
+        }
     }
+    const FrameBuffer& sampleBase = effectivePtr ? *effectivePtr : doc.image();
 
     ComPtr<ID2D1PathGeometry> tearGeo;
     if (doc.tearBorder().anyEnabled()) {
@@ -211,11 +234,11 @@ void CanvasRenderer::renderDocument(
     for (const auto& ann : doc.annotations()) {
         if (ann.kind == AnnotationKind::PixelErase) continue;
         const bool isEditing = opts.editingTextId.has_value() && *opts.editingTextId == ann.id;
-        painter_.drawWithMask(rt, doc.image(), ann, isEditing, opts.showTextCaret);
+        painter_.drawWithMask(rt, sampleBase, ann, isEditing, opts.showTextCaret);
     }
 
     if (opts.activeDraftAnnotation && opts.activeDraftAnnotation->kind != AnnotationKind::PixelErase) {
-        painter_.draw(rt, doc.image(), *opts.activeDraftAnnotation, false, false);
+        painter_.draw(rt, sampleBase, *opts.activeDraftAnnotation, false, false);
     }
 
     if (clipLayer) {

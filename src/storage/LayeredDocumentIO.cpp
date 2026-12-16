@@ -22,7 +22,7 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr uint32_t kFsnipMagic = 0x504E5346u; // 'FSNP'
-constexpr uint32_t kFsnipVersion = 2u;        // v2 adds per-annotation dynamic eraser masks
+constexpr uint32_t kFsnipVersion = 3u;        // v2: dynamic eraser masks; v3: non-destructive ImageTransform + CloneStamp
 constexpr int kMaxEmbeddedThumbW = 256;
 constexpr int kMaxEmbeddedThumbH = 256;
 
@@ -203,6 +203,18 @@ bool LayeredDocumentIO::save(D2DContext& d2d, const CaptureDocument& doc, const 
                 return false;
             }
 
+            // v3: non-destructive ImageTransform (preserves untouched raw base image underneath)
+            const auto& xf = fd.transform();
+            const int32_t xfRot = static_cast<int32_t>(xf.rotationQuarterTurns);
+            const uint8_t xfFlags = static_cast<uint8_t>(
+                (xf.flipH ? 1 : 0) | (xf.flipV ? 2 : 0) | (xf.lockAspect ? 4 : 0));
+            const int32_t xfW = static_cast<int32_t>(xf.targetWidth);
+            const int32_t xfH = static_cast<int32_t>(xf.targetHeight);
+            if (!writePod(ofs, xfRot) || !writePod(ofs, xfFlags) ||
+                !writePod(ofs, xfW) || !writePod(ofs, xfH)) {
+                return false;
+            }
+
             // Annotations
             const auto& anns = fd.annotations();
             const uint32_t annCount = static_cast<uint32_t>(anns.size());
@@ -246,6 +258,12 @@ bool LayeredDocumentIO::save(D2DContext& d2d, const CaptureDocument& doc, const 
                         if (!writePod(ofs, pt.x) || !writePod(ofs, pt.y)) return false;
                     }
                 }
+
+                // v3: CloneStamp source offset & feather softness
+                if (!writePod(ofs, a.cloneSourceOffset.x) || !writePod(ofs, a.cloneSourceOffset.y) ||
+                    !writePod(ofs, a.cloneSoftness)) {
+                    return false;
+                }
             }
         }
         ofs.flush();
@@ -271,7 +289,7 @@ bool LayeredDocumentIO::readEmbeddedThumbnail(const std::wstring& filePath, Fram
     if (!readPod(ifs, magic) || !readPod(ifs, ver) || !readPod(ifs, frameCount) || !readPod(ifs, fps)) {
         return false;
     }
-    if (magic != kFsnipMagic || (ver != 1u && ver != kFsnipVersion)) return false;
+    if (magic != kFsnipMagic || ver < 1u || ver > kFsnipVersion) return false;
     if (outFrameCount) *outFrameCount = static_cast<int>(frameCount);
 
     int32_t tw = 0, th = 0;
@@ -296,7 +314,7 @@ bool LayeredDocumentIO::load(D2DContext& d2d, const std::wstring& filePath, Capt
     if (!readPod(ifs, magic) || !readPod(ifs, ver) || !readPod(ifs, frameCount) || !readPod(ifs, fps)) {
         return false;
     }
-    if (magic != kFsnipMagic || (ver != 1u && ver != kFsnipVersion) || frameCount == 0 || frameCount > 512) {
+    if (magic != kFsnipMagic || ver < 1u || ver > kFsnipVersion || frameCount == 0 || frameCount > 512) {
         return false;
     }
 
@@ -346,6 +364,22 @@ bool LayeredDocumentIO::load(D2DContext& d2d, const std::wstring& filePath, Capt
         st.tearBorder.right = (tbFlags & 8) != 0;
         st.tearBorder.dropShadow = (tbFlags & 16) != 0;
         st.nextStepNumber = std::max(1, nextStep);
+
+        if (ver >= 3u) {
+            int32_t xfRot = 0, xfW = 0, xfH = 0;
+            uint8_t xfFlags = 0;
+            if (!readPod(ifs, xfRot) || !readPod(ifs, xfFlags) ||
+                !readPod(ifs, xfW) || !readPod(ifs, xfH)) {
+                return false;
+            }
+            st.transform.rotationQuarterTurns = xfRot;
+            st.transform.flipH = (xfFlags & 1) != 0;
+            st.transform.flipV = (xfFlags & 2) != 0;
+            st.transform.lockAspect = (xfFlags & 4) != 0;
+            st.transform.targetWidth = xfW;
+            st.transform.targetHeight = xfH;
+            st.transform.canonicalize(st.image.width, st.image.height);
+        }
 
         uint32_t annCount = 0;
         if (!readPod(ifs, annCount) || annCount > 10000u) return false;
@@ -403,6 +437,12 @@ bool LayeredDocumentIO::load(D2DContext& d2d, const std::wstring& filePath, Capt
                     }
                 }
             }
+            if (ver >= 3u) {
+                if (!readPod(ifs, a.cloneSourceOffset.x) || !readPod(ifs, a.cloneSourceOffset.y) ||
+                    !readPod(ifs, a.cloneSoftness)) {
+                    return false;
+                }
+            }
             st.annotations.push_back(std::move(a));
         }
         states.push_back(std::move(st));
@@ -416,6 +456,13 @@ bool LayeredDocumentIO::load(D2DContext& d2d, const std::wstring& filePath, Capt
     for (size_t i = 0; i < states.size(); ++i) {
         outDoc.frameAt(i).restoreState(states[i]);
     }
+    ImageMetadata meta;
+    meta.filePath = filePath;
+    meta.formatName = L"FastSnip Layered (.fsnip)";
+    std::error_code ec;
+    const auto sz = fs::file_size(filePath, ec);
+    if (!ec) meta.fileSizeBytes = static_cast<uint64_t>(sz);
+    outDoc.setMetadata(std::move(meta));
     return !outDoc.empty();
 }
 

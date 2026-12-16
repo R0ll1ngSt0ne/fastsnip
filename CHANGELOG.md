@@ -2,6 +2,29 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [2.0.0] - 2026-12-16
+
+### Added
+- **Default Windows Image Viewer & Instant Folder Gallery (`ImageFileLoader`, `FolderGalleryService`, `ImageViewerRegistry`)**:
+  - Added per-user Windows Default Apps & Explorer **"Open with"** registration (`HKCU\Software\RegisteredApplications`, `Capabilities\FileAssociations`, `Applications\FastSnip.exe`, zero admin privileges required) for **`.png`, `.jpg`, `.jpeg`, `.jfif`, `.bmp`, `.gif`, `.webp`, `.tif`, `.tiff`, `.ico`**, and **`.fsnip`**, with a toggle and 1-click **`Set as Default Image Viewer...`** button in **Settings → General & Capture** (and matching default-checked Inno Setup installer task).
+  - Added **EXIF Orientation (1–8) auto-rotation** via WIC `IWICBitmapFlipRotator`, full multi-frame **Animated GIF** canvas compositing (honoring logical canvas size, per-frame offsets, frame delays, and disposal modes), and **`Ctrl+V` Paste Image** (`PNG`, `CF_DIBV5`, `CF_DIB`).
+  - Added instant **Folder Gallery** browsing (**`←` / `→` / `Home` / `End`** and inline menu-bar pager) using natural Windows Explorer filename sorting (`StrCmpLogicalW`) and a bounded 1-ahead/1-behind asynchronous prefetch cache running on the existing background worker thread (zero extra idle threads).
+  - External disk images open in **viewer-safe mode** (never duplicated into the screenshot auto-save folder on close) with dedicated **Save (`Ctrl+S`)** vs **Save As (`Ctrl+Shift+S`)** and **`F11` Fullscreen** toggle.
+- **Slim Custom-Themed Direct2D Menu Bar (`EditorMenuBar`)**:
+  - Added a `26 px` Light/Dark/System-themed top menu bar (**`File | Edit | Image | View | Help`**) with shadowed themed dropdown popups, keyboard shortcut hints, checkmarks, hover-switching, and inline folder-gallery position pager (`‹ 3 / 18 ›`) so the primary icon toolbar stays uncluttered.
+- **Non-Destructive Resize, Flip & Rotate Layer (`ImageTransform`)**:
+  - Added **`Image → Resize Image…` (`Ctrl+Alt+I`)**, **Rotate 90° CW (`Ctrl+Right`) / CCW (`Ctrl+Left`) / 180°**, **Flip Horizontal (`Shift+H`) / Vertical (`Shift+V`)**, and **Reset Image Transforms**.
+  - Transforms apply cleanly on top of the untouched original lossless `FrameBuffer` (zero generational resampling blur across repeated resizes or rotations), automatically remap existing vector annotations, eraser masks, and Clone Stamp offsets together as one unified canvas, support atomic Undo/Redo, and persist in **`.fsnip` v3** (backwards-compatible with v1 and v2; `FastSnipShellExt.dll` updated for v3 thumbnails).
+- **Non-Destructive Clone Stamp Tool (`S`)**:
+  - Added **`AnnotationKind::CloneStamp`** with `Alt+Click` source picking, aligned painting with live circular brush + live tracking source crosshair overlay, selectable edge feathering (**Hard / Soft / Airbrush**), `Ctrl+Wheel` / `[` `]` diameter sizing, full compatibility with the non-destructive circular eraser mask, and `.fsnip` v3 persistence without mutating base pixels.
+- **Native Windows Printing (`Ctrl+P`, `PrintService`) & Image Info / EXIF Modal (`Alt+Enter`, `EditorFeatureDialogs`)**:
+  - Added native Win32 `PrintDlgExW` + `StretchDIBits` printing for the full composited output (transforms, annotations, Clone Stamp, torn borders) with automatic portrait/landscape orientation suggestion and aspect-preserving page fit.
+  - Added a Light/Dark-themed **Image Info & Properties (`Alt+Enter`)** dialog showing original lossless vs transformed dimensions, active transforms, aspect ratio, file path/size/format, DPI, memory footprint, frame/layer counts, and EXIF camera metadata (Make, Model, Date Taken, Shutter Speed, Aperture, ISO, Focal Length) with 1-click **Copy Info** and **Open Folder**.
+  - Added themed **Keyboard Shortcuts (`F1`)** and **About FastSnip** dialogs.
+
+### Breaking / Format Notes
+- `.fsnip` layered project files now write **format version 3** to persist non-destructive `ImageTransform` layers and `CloneStamp` strokes (FastSnip v2.0.0 seamlessly reads legacy v1 and v2 `.fsnip` files; older FastSnip `< 2.0.0` builds require upgrading to open v3 files).
+
 ## [1.10.0] - 2026-12-15
 
 ### Added

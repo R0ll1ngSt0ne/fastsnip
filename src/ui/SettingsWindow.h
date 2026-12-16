@@ -9,6 +9,7 @@
 #include <d2d1.h>
 #include <wrl/client.h>
 
+#include <optional>
 #include <string>
 #include <vector>
 #include <windows.h>
@@ -37,7 +38,8 @@ public:
         const std::wstring& appVersion,
         const std::wstring& availableUpdateVersion,
         SettingsCategory initialCategory = SettingsCategory::GeneralCapture,
-        bool isElevated = false);
+        bool isElevated = false,
+        bool viewerRegistered = false);
 
     void syncState(
         const AppConfig& config,
@@ -45,7 +47,8 @@ public:
         bool fsnipAssociated,
         const std::wstring& availableUpdateVersion,
         const std::wstring& statusBanner = L"",
-        bool isElevated = false);
+        bool isElevated = false,
+        bool viewerRegistered = false);
 
     void refreshFolderStats();
     void applyTheme();
@@ -54,6 +57,13 @@ public:
     HWND hwnd() const noexcept { return hwnd_; }
 
     void renderToTarget(ID2D1RenderTarget* rt, int width, int height, bool isMaximized = false);
+
+    // Copies the matching hit callback out of `hits_` before invoking so re-entrant paints
+    // (e.g. ShellExecuteW / modal pickers / showToast) can never destroy the active closure.
+    bool dispatchClickAt(float mx, float my);
+
+    // Inspection helper for hit-test & re-entrancy regression tests.
+    std::optional<D2D1_RECT_F> hitRectForId(int hitId) const noexcept;
 
     void setStateForPreview(
         const AppConfig& config,
@@ -103,6 +113,7 @@ private:
     AppConfig config_{};
     bool autoStartEnabled_ = false;
     bool fsnipAssociated_ = false;
+    bool viewerRegistered_ = false;
     bool isElevated_ = false;
     std::wstring appVersion_ = L"1.3.2";
     std::wstring availableUpdateVersion_;

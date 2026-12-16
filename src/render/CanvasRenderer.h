@@ -17,10 +17,14 @@ struct RenderOptions {
     bool drawPixelGrid = false;
     float zoom = 1.0f;
     std::optional<uint64_t> selectedAnnotationId;
+    std::optional<uint64_t> hiddenAnnotationId;
     const Annotation* activeDraftAnnotation = nullptr;
+    bool draftAtBottomOfStack = false;
+    const std::vector<Annotation>* overrideAnnotations = nullptr;
     bool showTextCaret = false;
     std::optional<uint64_t> editingTextId;
     const FrameBuffer* onionSkinPrev = nullptr;
+    const FrameBuffer* cachedEffectiveImage = nullptr;
     float onionSkinOpacity = 0.35f;
     D2D1_COLOR_F checkerLight = {0.22f, 0.24f, 0.28f, 1.0f};
     D2D1_COLOR_F checkerDark = {0.16f, 0.18f, 0.22f, 1.0f};
@@ -32,7 +36,10 @@ class CanvasRenderer {
 public:
     explicit CanvasRenderer(D2DContext& ctx);
 
-    static FrameBuffer buildEffectiveImage(const FrameDocument& doc, const Annotation* draftAnn = nullptr);
+    static FrameBuffer buildEffectiveImage(
+        const FrameDocument& doc,
+        const Annotation* draftAnn = nullptr,
+        std::optional<uint64_t> hiddenAnnotationId = std::nullopt);
 
     static Microsoft::WRL::ComPtr<ID2D1Bitmap> createBitmapFromBuffer(
         ID2D1RenderTarget* rt,

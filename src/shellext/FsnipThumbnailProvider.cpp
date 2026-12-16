@@ -243,14 +243,14 @@ IFACEMETHODIMP FsnipThumbnailProvider::GetThumbnail(UINT cx, HBITMAP* phbmp, WTS
         return E_FAIL;
     }
 
-    // 1. Parse .fsnip v1/v2 header
+    // 1. Parse .fsnip v1/v2/v3/v4 header
     uint32_t magic = 0, ver = 0, frameCount = 0;
     int32_t fps = 30;
     if (!readPod(stream_.Get(), magic) || !readPod(stream_.Get(), ver) ||
         !readPod(stream_.Get(), frameCount) || !readPod(stream_.Get(), fps)) {
         return E_FAIL;
     }
-    if (magic != kFsnipMagic || (ver != 1u && ver != 2u) || frameCount == 0 || frameCount > 512u) {
+    if (magic != kFsnipMagic || ver < 1u || ver > 4u || frameCount == 0 || frameCount > 512u) {
         return E_FAIL;
     }
 
@@ -302,12 +302,21 @@ IFACEMETHODIMP FsnipThumbnailProvider::GetThumbnail(UINT cx, HBITMAP* phbmp, WTS
             float toothSize = 0.0f, toothDepth = 0.0f;
             uint32_t seed = 0;
             int32_t nextStep = 1;
+            int32_t xfRot = 0, xfW = 0, xfH = 0;
+            uint8_t xfFlags = 0;
             uint32_t annCount = 0;
-            if (readExact(stream_.Get(), pngBytes.data(), pngSize) &&
-                readPod(stream_.Get(), tbFlags) && readPod(stream_.Get(), toothSize) &&
-                readPod(stream_.Get(), toothDepth) && readPod(stream_.Get(), seed) &&
-                readPod(stream_.Get(), nextStep) && readPod(stream_.Get(), annCount)) {
-                if (!hasValidEmbedded || (tbFlags == 0 && annCount == 0)) {
+            bool metaOk = readExact(stream_.Get(), pngBytes.data(), pngSize) &&
+                          readPod(stream_.Get(), tbFlags) && readPod(stream_.Get(), toothSize) &&
+                          readPod(stream_.Get(), toothDepth) && readPod(stream_.Get(), seed) &&
+                          readPod(stream_.Get(), nextStep);
+            if (metaOk && ver >= 3u) {
+                metaOk = readPod(stream_.Get(), xfRot) && readPod(stream_.Get(), xfFlags) &&
+                         readPod(stream_.Get(), xfW) && readPod(stream_.Get(), xfH);
+            }
+            const bool transformIdentity = (ver < 3u) ||
+                (((xfRot % 4) == 0) && ((xfFlags & 3u) == 0u) && xfW <= 0 && xfH <= 0);
+            if (metaOk && readPod(stream_.Get(), annCount)) {
+                if (!hasValidEmbedded || (tbFlags == 0 && annCount == 0 && transformIdentity)) {
                     std::vector<uint8_t> decoded;
                     int dw = 0, dh = 0;
                     if (decodeAndScalePngToPbgra(ensureWic(), pngBytes, cx, decoded, dw, dh)) {

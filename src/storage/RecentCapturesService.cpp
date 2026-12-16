@@ -2,6 +2,7 @@
 
 #include "model/AutoSaveConfig.h"
 #include "render/D2DContext.h"
+#include "storage/ImageFileLoader.h"
 #include "storage/LayeredDocumentIO.h"
 
 #include <windows.h>
@@ -51,7 +52,7 @@ std::wstring lowerExt(const fs::path& p) {
 }
 
 bool isSupportedImageExt(const std::wstring& ext) {
-    return ext == L".fsnip" || ext == L".png" || ext == L".jpg" || ext == L".jpeg" || ext == L".bmp" || ext == L".gif";
+    return ImageFileLoader::isSupportedViewerExtension(ext);
 }
 
 std::wstring extractDisplayTime(const std::wstring& name) {
@@ -97,62 +98,6 @@ fs::path resolveRepresentativeImage(const fs::path& entryPath, bool isDir) {
         }
     }
     return best;
-}
-
-bool decodeImageToFrames(IWICImagingFactory* wic, const fs::path& filePath, std::vector<FrameBuffer>& outFrames, int maxW, int maxH, bool firstFrameOnly) {
-    if (!wic || filePath.empty()) return false;
-
-    ComPtr<IWICBitmapDecoder> decoder;
-    if (FAILED(wic->CreateDecoderFromFilename(
-            filePath.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &decoder))) {
-        return false;
-    }
-
-    UINT count = 0;
-    if (FAILED(decoder->GetFrameCount(&count)) || count == 0) return false;
-    const UINT limit = firstFrameOnly ? 1u : std::min<UINT>(count, 180u);
-
-    for (UINT i = 0; i < limit; ++i) {
-        ComPtr<IWICBitmapFrameDecode> frame;
-        if (FAILED(decoder->GetFrame(i, &frame))) continue;
-
-        UINT w = 0, h = 0;
-        if (FAILED(frame->GetSize(&w, &h)) || w == 0 || h == 0) continue;
-
-        ComPtr<IWICBitmapSource> source = frame;
-        if (maxW > 0 && maxH > 0 && (static_cast<int>(w) > maxW || static_cast<int>(h) > maxH)) {
-            const float scale = std::min(static_cast<float>(maxW) / static_cast<float>(w),
-                                         static_cast<float>(maxH) / static_cast<float>(h));
-            const UINT tw = std::max(1u, static_cast<UINT>(w * scale));
-            const UINT th = std::max(1u, static_cast<UINT>(h * scale));
-            ComPtr<IWICBitmapScaler> scaler;
-            if (SUCCEEDED(wic->CreateBitmapScaler(&scaler)) &&
-                SUCCEEDED(scaler->Initialize(frame.Get(), tw, th, WICBitmapInterpolationModeFant))) {
-                source = scaler;
-                w = tw;
-                h = th;
-            }
-        }
-
-        ComPtr<IWICFormatConverter> conv;
-        if (FAILED(wic->CreateFormatConverter(&conv))) continue;
-        if (FAILED(conv->Initialize(
-                source.Get(),
-                GUID_WICPixelFormat32bppPBGRA,
-                WICBitmapDitherTypeNone,
-                nullptr,
-                0.0,
-                WICBitmapPaletteTypeCustom))) {
-            continue;
-        }
-
-        FrameBuffer fb;
-        fb.allocate(static_cast<int>(w), static_cast<int>(h));
-        if (SUCCEEDED(conv->CopyPixels(nullptr, static_cast<UINT>(fb.stride), static_cast<UINT>(fb.pixels.size()), fb.pixels.data()))) {
-            outFrames.push_back(std::move(fb));
-        }
-    }
-    return !outFrames.empty();
 }
 
 } // namespace
@@ -243,18 +188,52 @@ void RecentCapturesService::refreshAsync(
 void RecentCapturesService::loadCaptureAsync(
     const std::wstring& entryPath,
     bool isDirectory,
-    std::function<void(CaptureDocument, std::wstring)> onLoaded) {
+    std::function<void(CaptureDocument, std::wstring)> onLoaded,
+    bool isExternalViewer) {
     Request req;
     req.kind = Request::Kind::LoadCapture;
     req.path = entryPath;
     req.isDirectory = isDirectory;
+    req.isExternalViewer = isExternalViewer;
     req.onLoaded = std::move(onLoaded);
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!running_ || stopping_) return;
-        // Prioritize user click loads ahead of background scans
+        // Cancel stale pending prefetches and prioritize user click loads ahead of background scans
+        requests_.erase(
+            std::remove_if(requests_.begin(), requests_.end(),
+                           [](const Request& r) { return r.kind == Request::Kind::PrefetchCapture; }),
+            requests_.end());
         requests_.push_front(std::move(req));
+    }
+    cv_.notify_one();
+}
+
+void RecentCapturesService::prefetchCaptureAsync(
+    const std::wstring& entryPath,
+    std::function<void(CaptureDocument, std::wstring)> onPrefetched) {
+    if (entryPath.empty()) return;
+    Request req;
+    req.kind = Request::Kind::PrefetchCapture;
+    req.path = entryPath;
+    req.isDirectory = false;
+    req.isExternalViewer = true;
+    req.onLoaded = std::move(onPrefetched);
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!running_ || stopping_) return;
+        // Bound queued prefetches to at most 2 (next + prev)
+        size_t queuedPrefetches = 0;
+        for (const auto& r : requests_) {
+            if (r.kind == Request::Kind::PrefetchCapture) {
+                if (_wcsicmp(r.path.c_str(), entryPath.c_str()) == 0) return;
+                ++queuedPrefetches;
+            }
+        }
+        if (queuedPrefetches >= 2) return;
+        requests_.push_back(std::move(req));
     }
     cv_.notify_one();
 }
@@ -365,30 +344,36 @@ void RecentCapturesService::workerLoop() {
             busy_ = true;
         }
 
-        if (req.kind == Request::Kind::LoadCapture) {
+        if (req.kind == Request::Kind::LoadCapture || req.kind == Request::Kind::PrefetchCapture) {
             CaptureDocument doc;
             if (!req.isDirectory && lowerExt(fs::path(req.path)) == L".fsnip") {
-                LayeredDocumentIO::load(d2d, req.path, doc);
-            } else {
+                if (LayeredDocumentIO::load(d2d, req.path, doc)) {
+                    doc.mutableMetadata().isExternalViewerFile = req.isExternalViewer;
+                }
+            } else if (req.isDirectory) {
                 std::vector<FrameBuffer> frames;
-                if (req.isDirectory) {
-                    std::error_code ec;
-                    std::vector<fs::path> imgFiles;
-                    for (const auto& f : fs::directory_iterator(req.path, fs::directory_options::skip_permission_denied, ec)) {
-                        if (f.is_regular_file(ec) && isSupportedImageExt(lowerExt(f.path()))) {
-                            imgFiles.push_back(f.path());
-                        }
+                std::error_code ec;
+                std::vector<fs::path> imgFiles;
+                for (const auto& f : fs::directory_iterator(req.path, fs::directory_options::skip_permission_denied, ec)) {
+                    if (f.is_regular_file(ec) && ImageFileLoader::isSupportedImageExtension(lowerExt(f.path()))) {
+                        imgFiles.push_back(f.path());
                     }
-                    std::sort(imgFiles.begin(), imgFiles.end());
-                    for (const auto& fp : imgFiles) {
-                        decodeImageToFrames(wic, fp, frames, 0, 0, true);
+                }
+                std::sort(imgFiles.begin(), imgFiles.end());
+                for (const auto& fp : imgFiles) {
+                    CaptureDocument one;
+                    if (ImageFileLoader::loadImageFile(wic, fp.wstring(), one, req.isExternalViewer) && !one.empty()) {
+                        frames.push_back(one.frameAt(0).image());
                     }
-                } else {
-                    decodeImageToFrames(wic, req.path, frames, 0, 0, false);
                 }
                 if (!frames.empty()) {
                     doc.loadFrames(std::move(frames), frames.size() > 1 ? 15 : 30);
+                    doc.mutableMetadata().filePath = req.path;
+                    doc.mutableMetadata().formatName = L"PNG Sequence Folder";
+                    doc.mutableMetadata().isExternalViewerFile = req.isExternalViewer;
                 }
+            } else {
+                ImageFileLoader::loadImageFile(wic, req.path, doc, req.isExternalViewer);
             }
             if (req.onLoaded && !stopping_) {
                 req.onLoaded(std::move(doc), req.path);
@@ -519,9 +504,7 @@ void RecentCapturesService::workerLoop() {
                             }
                         } else {
                             const fs::path repImg = resolveRepresentativeImage(c.path, c.isDir);
-                            std::vector<FrameBuffer> decoded;
-                            if (decodeImageToFrames(wic, repImg, decoded, kMaxThumbW, kMaxThumbH, true) && !decoded.empty()) {
-                                entries[idx].thumbnail = std::move(decoded[0]);
+                            if (ImageFileLoader::loadThumbnailPremul(wic, repImg.wstring(), kMaxThumbW, kMaxThumbH, entries[idx].thumbnail)) {
                                 gotThumb = true;
                             }
                         }

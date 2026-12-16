@@ -18,8 +18,9 @@ namespace {
 GUID containerFormatForPath(const std::wstring& path) {
     std::wstring ext = std::filesystem::path(path).extension().wstring();
     for (auto& ch : ext) ch = static_cast<wchar_t>(std::towlower(ch));
-    if (ext == L".jpg" || ext == L".jpeg") return GUID_ContainerFormatJpeg;
+    if (ext == L".jpg" || ext == L".jpeg" || ext == L".jfif") return GUID_ContainerFormatJpeg;
     if (ext == L".bmp") return GUID_ContainerFormatBmp;
+    if (ext == L".tif" || ext == L".tiff") return GUID_ContainerFormatTiff;
     return GUID_ContainerFormatPng;
 }
 
@@ -56,8 +57,8 @@ FrameBuffer Exporter::renderFrame(const FrameDocument& doc) const {
     FrameBuffer out;
     if (!doc.image().isValid() || !ctx_.wicFactory() || !ctx_.d2dFactory()) return out;
 
-    const int w = doc.image().width;
-    const int h = doc.image().height;
+    const int w = doc.displayWidth();
+    const int h = doc.displayHeight();
     const int shadowPad = (doc.tearBorder().anyEnabled() && doc.tearBorder().dropShadow) ? 8 : 0;
     const int outW = w + shadowPad * 2;
     const int outH = h + shadowPad * 2;
@@ -109,7 +110,7 @@ FrameBuffer Exporter::renderFrame(const FrameDocument& doc) const {
 
 FrameBuffer Exporter::renderFrameRegion(const FrameDocument& doc, const PixelRect& region) const {
     if (!doc.image().isValid()) return {};
-    const PixelRect clamped = region.clampedTo(doc.image().width, doc.image().height);
+    const PixelRect clamped = region.clampedTo(doc.displayWidth(), doc.displayHeight());
     if (clamped.isEmpty()) return {};
 
     const FrameBuffer full = renderFrame(doc);
@@ -256,6 +257,113 @@ bool Exporter::copyBufferToClipboard(HWND owner, const FrameBuffer& premulBgra) 
     return ok;
 }
 
+bool Exporter::clipboardHasImage() noexcept {
+    const UINT pngFmt = RegisterClipboardFormatW(L"PNG");
+    return (pngFmt != 0 && IsClipboardFormatAvailable(pngFmt)) ||
+           IsClipboardFormatAvailable(CF_DIBV5) ||
+           IsClipboardFormatAvailable(CF_DIB);
+}
+
+FrameBuffer Exporter::readImageFromClipboard(HWND owner) const {
+    FrameBuffer out;
+    if (!OpenClipboard(owner)) return out;
+
+    const UINT pngFmt = RegisterClipboardFormatW(L"PNG");
+    if (pngFmt != 0 && IsClipboardFormatAvailable(pngFmt) && ctx_.wicFactory()) {
+        if (HANDLE hData = GetClipboardData(pngFmt)) {
+            const SIZE_T sz = GlobalSize(hData);
+            if (const void* ptr = GlobalLock(hData)) {
+                if (sz > 0) {
+                    ComPtr<IWICStream> stream;
+                    ComPtr<IWICBitmapDecoder> decoder;
+                    ComPtr<IWICBitmapFrameDecode> frame;
+                    ComPtr<IWICFormatConverter> conv;
+                    UINT w = 0, h = 0;
+                    if (SUCCEEDED(ctx_.wicFactory()->CreateStream(&stream)) &&
+                        SUCCEEDED(stream->InitializeFromMemory(reinterpret_cast<BYTE*>(const_cast<void*>(ptr)), static_cast<DWORD>(sz))) &&
+                        SUCCEEDED(ctx_.wicFactory()->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder)) &&
+                        SUCCEEDED(decoder->GetFrame(0, &frame)) &&
+                        SUCCEEDED(frame->GetSize(&w, &h)) && w > 0 && h > 0 &&
+                        SUCCEEDED(ctx_.wicFactory()->CreateFormatConverter(&conv)) &&
+                        SUCCEEDED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+                        out.allocate(static_cast<int>(w), static_cast<int>(h));
+                        if (FAILED(conv->CopyPixels(nullptr, static_cast<UINT>(out.stride), static_cast<UINT>(out.pixels.size()), out.pixels.data()))) {
+                            out = {};
+                        }
+                    }
+                }
+                GlobalUnlock(hData);
+            }
+        }
+    }
+
+    if (!out.isValid()) {
+        const UINT dibFmt = IsClipboardFormatAvailable(CF_DIBV5) ? CF_DIBV5 : (IsClipboardFormatAvailable(CF_DIB) ? CF_DIB : 0);
+        if (dibFmt != 0) {
+            if (HANDLE hData = GetClipboardData(dibFmt)) {
+                const SIZE_T sz = GlobalSize(hData);
+                if (const auto* bytes = static_cast<const uint8_t*>(GlobalLock(hData))) {
+                    if (sz >= sizeof(BITMAPINFOHEADER)) {
+                        const auto* bih = reinterpret_cast<const BITMAPINFOHEADER*>(bytes);
+                        const int w = bih->biWidth;
+                        const bool topDown = bih->biHeight < 0;
+                        const int h = std::abs(bih->biHeight);
+                        if (w > 0 && h > 0 && w <= 16384 && h <= 16384 &&
+                            (bih->biBitCount == 32 || bih->biBitCount == 24) &&
+                            (bih->biCompression == BI_RGB || bih->biCompression == BI_BITFIELDS)) {
+                            size_t pixelOffset = bih->biSize;
+                            if (bih->biCompression == BI_BITFIELDS && bih->biSize == sizeof(BITMAPINFOHEADER)) {
+                                pixelOffset += 12u;
+                            }
+                            if (bih->biClrUsed > 0) {
+                                pixelOffset += static_cast<size_t>(bih->biClrUsed) * 4u;
+                            }
+                            const size_t srcStride = ((static_cast<size_t>(w) * bih->biBitCount + 31u) / 32u) * 4u;
+                            if (pixelOffset + srcStride * static_cast<size_t>(h) <= sz) {
+                                out.allocate(w, h);
+                                bool anyNonZeroAlpha = false;
+                                const uint8_t* srcBase = bytes + pixelOffset;
+                                for (int y = 0; y < h; ++y) {
+                                    const int srcY = topDown ? y : (h - 1 - y);
+                                    const uint8_t* sRow = srcBase + static_cast<size_t>(srcY) * srcStride;
+                                    uint8_t* dRow = out.pixels.data() + static_cast<size_t>(y) * out.stride;
+                                    if (bih->biBitCount == 32) {
+                                        for (int x = 0; x < w; ++x) {
+                                            dRow[x * 4 + 0] = sRow[x * 4 + 0];
+                                            dRow[x * 4 + 1] = sRow[x * 4 + 1];
+                                            dRow[x * 4 + 2] = sRow[x * 4 + 2];
+                                            dRow[x * 4 + 3] = sRow[x * 4 + 3];
+                                            if (sRow[x * 4 + 3] != 0) anyNonZeroAlpha = true;
+                                        }
+                                    } else {
+                                        for (int x = 0; x < w; ++x) {
+                                            dRow[x * 4 + 0] = sRow[x * 3 + 0];
+                                            dRow[x * 4 + 1] = sRow[x * 3 + 1];
+                                            dRow[x * 4 + 2] = sRow[x * 3 + 2];
+                                            dRow[x * 4 + 3] = 255;
+                                        }
+                                        anyNonZeroAlpha = true;
+                                    }
+                                }
+                                // Legacy 32bpp CF_DIBs often leave the alpha byte 0 even for opaque images
+                                if (!anyNonZeroAlpha) {
+                                    for (size_t i = 0; i < static_cast<size_t>(w) * static_cast<size_t>(h); ++i) {
+                                        out.pixels[i * 4 + 3] = 255;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    GlobalUnlock(hData);
+                }
+            }
+        }
+    }
+
+    CloseClipboard();
+    return out;
+}
+
 bool Exporter::saveFrameToFile(const FrameDocument& doc, const std::wstring& filePath) const {
     return saveBufferToFile(renderFrame(doc), filePath);
 }
@@ -277,7 +385,7 @@ bool Exporter::saveBufferToFile(const FrameBuffer& premulBgra, const std::wstrin
     if (FAILED(frame->Initialize(nullptr))) return false;
     if (FAILED(frame->SetSize(static_cast<UINT>(premulBgra.width), static_cast<UINT>(premulBgra.height)))) return false;
 
-    if (containerFmt == GUID_ContainerFormatPng) {
+    if (containerFmt == GUID_ContainerFormatPng || containerFmt == GUID_ContainerFormatTiff) {
         WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
         if (FAILED(frame->SetPixelFormat(&fmt))) return false;
         auto straight = unpremultiplyBgra(premulBgra);

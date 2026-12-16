@@ -565,20 +565,50 @@ void OverlayHudRenderer::drawMultiFrameBar(
     }
 }
 
-void OverlayHudRenderer::drawHelpPill(ID2D1RenderTarget* rt, const HelpPillPlacement& placement) const {
+void OverlayHudRenderer::drawHelpPill(
+    ID2D1RenderTarget* rt,
+    const HelpPillPlacement& placement,
+    bool shiftHeld,
+    bool ctrlHeld,
+    bool altHeld) const {
     if (!rt || !placement.visible) return;
     const D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(placement.rect, 8.0f, 8.0f);
 
-    ComPtr<ID2D1SolidColorBrush> bg, border, fg;
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.07f, 0.09f, 0.14f, 0.86f), &bg);
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.28f, 0.34f, 0.44f, 0.90f), &border);
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.90f, 0.93f, 0.98f, 1.0f), &fg);
-    rt->FillRoundedRectangle(pill, bg.Get());
-    rt->DrawRoundedRectangle(pill, border.Get(), 1.0f);
-
-    const std::wstring txt =
+    D2D1_COLOR_F bgCol = D2D1::ColorF(0.07f, 0.09f, 0.14f, 0.86f);
+    D2D1_COLOR_F borderCol = D2D1::ColorF(0.28f, 0.34f, 0.44f, 0.90f);
+    D2D1_COLOR_F fgCol = D2D1::ColorF(0.90f, 0.93f, 0.98f, 1.0f);
+    std::wstring txt =
         L"Drag to Snip  •  Alt: Slow Precision  •  Shift+Release: Fine-Tune  •  Ctrl+Release: Copy Only  •  Esc: Cancel";
-    auto fmt = d2d_.createTextFormat(11.5f, false);
+    bool bold = false;
+
+    if (altHeld) {
+        bgCol = D2D1::ColorF(0.18f, 0.13f, 0.04f, 0.94f);
+        borderCol = D2D1::ColorF(0.98f, 0.75f, 0.14f, 0.98f);
+        fgCol = D2D1::ColorF(1.0f, 0.86f, 0.42f, 1.0f);
+        txt = L"ALT HELD  •  PRECISION 0.2× SLOW MOUSE + 16× MAGNIFIER LOUPE ACTIVE";
+        bold = true;
+    } else if (shiftHeld) {
+        bgCol = D2D1::ColorF(0.18f, 0.13f, 0.04f, 0.94f);
+        borderCol = D2D1::ColorF(0.98f, 0.75f, 0.14f, 0.98f);
+        fgCol = D2D1::ColorF(1.0f, 0.86f, 0.42f, 1.0f);
+        txt = L"SHIFT HELD  •  RELEASE MOUSE TO ENTER FINE-TUNE HANDLES (ARROWS RESIZE 1px)";
+        bold = true;
+    } else if (ctrlHeld) {
+        bgCol = D2D1::ColorF(0.06f, 0.14f, 0.24f, 0.94f);
+        borderCol = D2D1::ColorF(0.22f, 0.78f, 1.0f, 0.98f);
+        fgCol = D2D1::ColorF(0.76f, 0.93f, 1.0f, 1.0f);
+        txt = L"CTRL HELD  •  RELEASE MOUSE TO COPY DIRECTLY TO CLIPBOARD (SKIP EDITOR)";
+        bold = true;
+    }
+
+    ComPtr<ID2D1SolidColorBrush> bg, border, fg;
+    rt->CreateSolidColorBrush(bgCol, &bg);
+    rt->CreateSolidColorBrush(borderCol, &border);
+    rt->CreateSolidColorBrush(fgCol, &fg);
+    rt->FillRoundedRectangle(pill, bg.Get());
+    rt->DrawRoundedRectangle(pill, border.Get(), bold ? 1.6f : 1.0f);
+
+    auto fmt = d2d_.createTextFormat(11.5f, bold);
     if (fmt) {
         fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
         fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);

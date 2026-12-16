@@ -1,6 +1,7 @@
 #pragma once
 
 #include "model/AutoSaveConfig.h"
+#include "model/ToolbarConfig.h"
 #include "ui/EditorTheme.h"
 
 #include <cstdint>
@@ -18,6 +19,9 @@ struct AppConfig {
 
     // Background auto-save queue & retention settings
     AutoSaveConfig autoSave{};
+
+    // Configurable Row 1 editor toolbar icons
+    ToolbarConfig toolbar{};
 
     // Lightweight update checker settings
     bool autoCheckUpdates = true;

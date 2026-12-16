@@ -48,6 +48,17 @@ void carveEraseStroke(FrameBuffer& buf, const Annotation& stroke) {
     }
 }
 
+void carveCutoutRect(FrameBuffer& buf, const PixelRect& rect) noexcept {
+    if (!buf.isValid() || rect.isEmpty()) return;
+    const PixelRect c = rect.clampedTo(buf.width, buf.height);
+    if (c.isEmpty()) return;
+    const size_t rowBytes = static_cast<size_t>(c.width) * 4u;
+    for (int y = c.y; y < c.bottom(); ++y) {
+        uint8_t* dst = buf.pixels.data() + static_cast<size_t>(y) * buf.stride + static_cast<size_t>(c.x) * 4u;
+        std::memset(dst, 0, rowBytes);
+    }
+}
+
 void premultiplyAlphaInPlace(FrameBuffer& buf) noexcept {
     if (!buf.isValid()) return;
     const size_t total = static_cast<size_t>(buf.width) * static_cast<size_t>(buf.height);
@@ -69,23 +80,90 @@ void premultiplyAlphaInPlace(FrameBuffer& buf) noexcept {
     }
 }
 
+void compositeTransformedRegionIntoPremul(FrameBuffer& dst, const Annotation& tr) noexcept {
+    if (!dst.isValid() || !tr.visible || tr.kind != AnnotationKind::TransformedRegion || !tr.sourcePatch.isValid()) return;
+    if (tr.transformWidth < 1.0f || tr.transformHeight < 1.0f) return;
+
+    const RectF bb = tr.boundingBox();
+    const int minX = std::clamp(static_cast<int>(std::floor(bb.left)), 0, dst.width);
+    const int minY = std::clamp(static_cast<int>(std::floor(bb.top)), 0, dst.height);
+    const int maxX = std::clamp(static_cast<int>(std::ceil(bb.right)), 0, dst.width);
+    const int maxY = std::clamp(static_cast<int>(std::ceil(bb.bottom)), 0, dst.height);
+    if (maxX <= minX || maxY <= minY) return;
+
+    const float rad = -tr.transformAngleDeg * 3.14159265358979323846f / 180.0f;
+    const float cosA = std::cos(rad);
+    const float sinA = std::sin(rad);
+    const float hw = tr.transformWidth * 0.5f;
+    const float hh = tr.transformHeight * 0.5f;
+    const float invW = static_cast<float>(tr.sourcePatch.width) / tr.transformWidth;
+    const float invH = static_cast<float>(tr.sourcePatch.height) / tr.transformHeight;
+
+    for (int y = minY; y < maxY; ++y) {
+        uint8_t* dstRow = dst.pixels.data() + static_cast<size_t>(y) * dst.stride;
+        const float dy = static_cast<float>(y) + 0.5f - tr.transformCenter.y;
+        for (int x = minX; x < maxX; ++x) {
+            const float dx = static_cast<float>(x) + 0.5f - tr.transformCenter.x;
+            const float lx = dx * cosA - dy * sinA + hw;
+            const float ly = dx * sinA + dy * cosA + hh;
+            const int sx = static_cast<int>(std::floor(lx * invW));
+            const int sy = static_cast<int>(std::floor(ly * invH));
+            if (sx < 0 || sx >= tr.sourcePatch.width || sy < 0 || sy >= tr.sourcePatch.height) continue;
+
+            const uint8_t* sp = tr.sourcePatch.pixels.data() + static_cast<size_t>(sy) * tr.sourcePatch.stride + static_cast<size_t>(sx) * 4u;
+            const uint32_t sa = sp[3];
+            if (sa == 0) continue;
+            uint8_t* dp = dstRow + static_cast<size_t>(x) * 4u;
+            const uint32_t sb = (static_cast<uint32_t>(sp[0]) * sa + 127u) / 255u;
+            const uint32_t sg = (static_cast<uint32_t>(sp[1]) * sa + 127u) / 255u;
+            const uint32_t sr = (static_cast<uint32_t>(sp[2]) * sa + 127u) / 255u;
+            const uint32_t invA = 255u - sa;
+            dp[0] = static_cast<uint8_t>(std::min<uint32_t>(255u, sb + (dp[0] * invA + 127u) / 255u));
+            dp[1] = static_cast<uint8_t>(std::min<uint32_t>(255u, sg + (dp[1] * invA + 127u) / 255u));
+            dp[2] = static_cast<uint8_t>(std::min<uint32_t>(255u, sr + (dp[2] * invA + 127u) / 255u));
+            dp[3] = static_cast<uint8_t>(std::min<uint32_t>(255u, sa + (dp[3] * invA + 127u) / 255u));
+        }
+    }
+}
+
+const Annotation* findOverride(const std::vector<Annotation>* overrides, uint64_t id) noexcept {
+    if (!overrides) return nullptr;
+    for (const auto& ov : *overrides) {
+        if (ov.id == id) return &ov;
+    }
+    return nullptr;
+}
+
 } // namespace
 
 CanvasRenderer::CanvasRenderer(D2DContext& ctx) : ctx_(ctx), painter_(ctx) {}
 
-FrameBuffer CanvasRenderer::buildEffectiveImage(const FrameDocument& doc, const Annotation* draftAnn) {
-    FrameBuffer copy = doc.image();
+FrameBuffer CanvasRenderer::buildEffectiveImage(
+    const FrameDocument& doc,
+    const Annotation* draftAnn,
+    std::optional<uint64_t> hiddenAnnotationId) {
+    FrameBuffer copy = doc.transform().isIdentity()
+        ? doc.image()
+        : applyTransformToBuffer(doc.image(), doc.transform());
     if (!copy.isValid()) return copy;
 
     premultiplyAlphaInPlace(copy);
 
     for (const auto& ann : doc.annotations()) {
+        if (!ann.visible) continue;
+        if (hiddenAnnotationId.has_value() && ann.id == *hiddenAnnotationId) continue;
         if (ann.kind == AnnotationKind::PixelErase) {
             carveEraseStroke(copy, ann);
+        } else if (ann.kind == AnnotationKind::TransformedRegion && ann.eraseSourceCutout) {
+            carveCutoutRect(copy, ann.sourceCutoutRect);
         }
     }
-    if (draftAnn && draftAnn->kind == AnnotationKind::PixelErase) {
-        carveEraseStroke(copy, *draftAnn);
+    if (draftAnn && draftAnn->visible) {
+        if (draftAnn->kind == AnnotationKind::PixelErase) {
+            carveEraseStroke(copy, *draftAnn);
+        } else if (draftAnn->kind == AnnotationKind::TransformedRegion && draftAnn->eraseSourceCutout) {
+            carveCutoutRect(copy, draftAnn->sourceCutoutRect);
+        }
     }
     return copy;
 }
@@ -158,20 +236,72 @@ void CanvasRenderer::renderDocument(
     const RenderOptions& opts) const {
     if (!rt || !doc.image().isValid()) return;
 
-    const float w = static_cast<float>(doc.image().width);
-    const float h = static_cast<float>(doc.image().height);
+    const float w = static_cast<float>(doc.displayWidth());
+    const float h = static_cast<float>(doc.displayHeight());
 
     if (opts.drawCheckerboard) {
         drawCheckerboard(rt, w, h, 12.0f / std::max(0.25f, std::min(opts.zoom, 2.0f)), opts.checkerLight, opts.checkerDark);
     }
 
     ComPtr<ID2D1Bitmap> localBmp;
+    FrameBuffer localEffective;
+    const FrameBuffer* effectivePtr = opts.cachedEffectiveImage;
     ID2D1Bitmap* imgBmp = cachedImageBitmap;
-    if (!imgBmp) {
-        FrameBuffer eff = buildEffectiveImage(doc, opts.activeDraftAnnotation);
-        localBmp = createBitmapFromBuffer(rt, eff);
-        imgBmp = localBmp.Get();
+    bool needsSampleBuf = (opts.activeDraftAnnotation &&
+                           (opts.activeDraftAnnotation->kind == AnnotationKind::Pixelate ||
+                            opts.activeDraftAnnotation->kind == AnnotationKind::CloneStamp));
+    bool hasAnyTransformed = (opts.activeDraftAnnotation &&
+                              opts.activeDraftAnnotation->kind == AnnotationKind::TransformedRegion);
+    for (const auto& ann : doc.annotations()) {
+        const Annotation* ov = findOverride(opts.overrideAnnotations, ann.id);
+        const Annotation& eff = ov ? *ov : ann;
+        if (!eff.visible) continue;
+        if (eff.kind == AnnotationKind::Pixelate || eff.kind == AnnotationKind::CloneStamp) {
+            needsSampleBuf = true;
+        }
+        if (eff.kind == AnnotationKind::TransformedRegion) {
+            hasAnyTransformed = true;
+        }
     }
+
+    if (!imgBmp) {
+        localEffective = buildEffectiveImage(doc, opts.activeDraftAnnotation, opts.hiddenAnnotationId);
+        effectivePtr = &localEffective;
+        localBmp = createBitmapFromBuffer(rt, localEffective);
+        imgBmp = localBmp.Get();
+    } else if (!effectivePtr && needsSampleBuf) {
+        localEffective = buildEffectiveImage(doc, opts.activeDraftAnnotation, opts.hiddenAnnotationId);
+        effectivePtr = &localEffective;
+    }
+
+    FrameBuffer compositeSample;
+    if (needsSampleBuf && hasAnyTransformed && effectivePtr && effectivePtr->isValid()) {
+        compositeSample = *effectivePtr;
+        if (opts.activeDraftAnnotation && opts.draftAtBottomOfStack &&
+            opts.activeDraftAnnotation->kind == AnnotationKind::TransformedRegion) {
+            compositeTransformedRegionIntoPremul(compositeSample, *opts.activeDraftAnnotation);
+        }
+        for (const auto& ann : doc.annotations()) {
+            if (opts.hiddenAnnotationId.has_value() && ann.id == *opts.hiddenAnnotationId) {
+                if (opts.activeDraftAnnotation && !opts.draftAtBottomOfStack &&
+                    opts.activeDraftAnnotation->kind == AnnotationKind::TransformedRegion) {
+                    compositeTransformedRegionIntoPremul(compositeSample, *opts.activeDraftAnnotation);
+                }
+                continue;
+            }
+            const Annotation* ov = findOverride(opts.overrideAnnotations, ann.id);
+            const Annotation& eff = ov ? *ov : ann;
+            if (eff.visible && eff.kind == AnnotationKind::TransformedRegion) {
+                compositeTransformedRegionIntoPremul(compositeSample, eff);
+            }
+        }
+        if (opts.activeDraftAnnotation && !opts.draftAtBottomOfStack && !opts.hiddenAnnotationId.has_value() &&
+            opts.activeDraftAnnotation->kind == AnnotationKind::TransformedRegion) {
+            compositeTransformedRegionIntoPremul(compositeSample, *opts.activeDraftAnnotation);
+        }
+        effectivePtr = &compositeSample;
+    }
+    const FrameBuffer& sampleBase = effectivePtr ? *effectivePtr : doc.image();
 
     ComPtr<ID2D1PathGeometry> tearGeo;
     if (doc.tearBorder().anyEnabled()) {
@@ -208,14 +338,33 @@ void CanvasRenderer::renderDocument(
         rt->DrawBitmap(cachedOnionBitmap, D2D1::RectF(0.0f, 0.0f, w, h), opts.onionSkinOpacity, interp);
     }
 
-    for (const auto& ann : doc.annotations()) {
-        if (ann.kind == AnnotationKind::PixelErase) continue;
-        const bool isEditing = opts.editingTextId.has_value() && *opts.editingTextId == ann.id;
-        painter_.drawWithMask(rt, doc.image(), ann, isEditing, opts.showTextCaret);
+    bool draftDrawn = false;
+    if (opts.activeDraftAnnotation && opts.draftAtBottomOfStack &&
+        opts.activeDraftAnnotation->visible &&
+        opts.activeDraftAnnotation->kind != AnnotationKind::PixelErase) {
+        painter_.drawWithMask(rt, sampleBase, *opts.activeDraftAnnotation, false, false);
+        draftDrawn = true;
     }
 
-    if (opts.activeDraftAnnotation && opts.activeDraftAnnotation->kind != AnnotationKind::PixelErase) {
-        painter_.draw(rt, doc.image(), *opts.activeDraftAnnotation, false, false);
+    for (const auto& ann : doc.annotations()) {
+        if (opts.hiddenAnnotationId.has_value() && ann.id == *opts.hiddenAnnotationId) {
+            if (!draftDrawn && opts.activeDraftAnnotation && opts.activeDraftAnnotation->visible &&
+                opts.activeDraftAnnotation->kind != AnnotationKind::PixelErase) {
+                painter_.drawWithMask(rt, sampleBase, *opts.activeDraftAnnotation, false, false);
+                draftDrawn = true;
+            }
+            continue;
+        }
+        const Annotation* ov = findOverride(opts.overrideAnnotations, ann.id);
+        const Annotation& eff = ov ? *ov : ann;
+        if (!eff.visible || eff.kind == AnnotationKind::PixelErase) continue;
+        const bool isEditing = opts.editingTextId.has_value() && *opts.editingTextId == eff.id;
+        painter_.drawWithMask(rt, sampleBase, eff, isEditing, opts.showTextCaret);
+    }
+
+    if (!draftDrawn && opts.activeDraftAnnotation && opts.activeDraftAnnotation->visible &&
+        opts.activeDraftAnnotation->kind != AnnotationKind::PixelErase) {
+        painter_.drawWithMask(rt, sampleBase, *opts.activeDraftAnnotation, false, false);
     }
 
     if (clipLayer) {

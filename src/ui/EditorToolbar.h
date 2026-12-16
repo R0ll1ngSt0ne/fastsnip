@@ -2,6 +2,7 @@
 
 #include "model/Annotation.h"
 #include "model/TearEffect.h"
+#include "model/ToolbarConfig.h"
 #include "render/D2DContext.h"
 #include "ui/CanvasToolController.h"
 #include "ui/EditorTheme.h"
@@ -23,6 +24,7 @@ enum class ToolbarActionKind {
     SaveAllPng,
     SaveGif,
     ToggleRecents,
+    ToggleLayers,
     OpenSettings,
     SelectColor,
     PickCustomColor,
@@ -34,10 +36,31 @@ enum class ToolbarActionKind {
     TextSizeDown,
     TextSizeUp,
     CycleEraseMode,
+    CycleCloneSoftness,
     CropApply,
     CropCancel,
     CropToSelection,
     ClearSelection,
+    StartFreeTransform,
+    TransformApply,
+    TransformCancel,
+    TransformToggleCutMode,
+    TransformToggleLockAspect,
+    TransformRotateMinus90,
+    TransformRotateZero,
+    TransformRotatePlus90,
+    TransformReset,
+    TransformWholeImage,
+    ResizeImage,
+    RotateCW,
+    RotateCCW,
+    FlipHorizontal,
+    FlipVertical,
+    ResetTransforms,
+    PasteImage,
+    Print,
+    ImageInfo,
+    ToggleFullscreen,
     ToggleApplyAllFrames,
     TearToggleTop,
     TearToggleBottom,
@@ -76,6 +99,8 @@ struct ToolbarState {
     bool textBold = true;
     bool textBackdrop = true;
     EraserMode eraserMode = EraserMode::SelectiveDrawing;
+    float cloneSoftness = 0.35f;
+    bool hasCloneSource = false;
     bool applyAllFrames = true;
     TearBorderConfig tearBorder{};
     bool canUndo = false;
@@ -85,8 +110,18 @@ struct ToolbarState {
     bool hasRegionSelection = false;
     PixelRect regionSelection{};
     bool recentsOpen = true;
+    bool layersOpen = false;
     float zoom = 1.0f;
     bool showPixelGrid = true;
+    ToolbarConfig config{};
+    bool hasDocument = true;
+    bool hasImageTransform = false;
+    bool canPasteImage = false;
+    bool isFullscreen = false;
+    bool freeTransformActive = false;
+    bool freeTransformCutMode = true;
+    bool freeTransformLockAspect = false;
+    float freeTransformAngleDeg = 0.0f;
 };
 
 class EditorToolbar {
@@ -96,6 +131,10 @@ public:
     static constexpr float kTotalH = kPrimaryH + kSubH;
 
     explicit EditorToolbar(D2DContext& d2d);
+
+    void setTopOffset(float y) noexcept { topOffset_ = y; }
+    float topOffset() const noexcept { return topOffset_; }
+    float bottomY() const noexcept { return topOffset_ + kTotalH; }
 
     void layout(float windowWidth, const ToolbarState& state);
     void render(ID2D1RenderTarget* rt, const ToolbarState& state) const;
@@ -107,11 +146,18 @@ public:
     void onMouseUp();
     bool isDraggingSlider() const noexcept { return draggingSlider_; }
 
+    // Right-click hit test on Row 1: returns ToolbarSlot of clicked button (ToolbarSlot::None on empty Row 1 space),
+    // or std::nullopt if (x, y) is outside Row 1.
+    std::optional<ToolbarSlot> hitTestPrimarySlot(float x, float y) const noexcept;
+
     // Inspection helpers for contextual UI regression tests
     bool hasColorSwatches() const noexcept;
     bool hasSizeSlider() const noexcept { return sliderMode_ != SliderMode::None; }
     bool hasPixelateSlider() const noexcept { return sliderMode_ == SliderMode::PixelateBlock; }
     bool hasButtonAction(ToolbarActionKind kind) const noexcept;
+    bool isButtonEnabled(ToolbarActionKind kind) const noexcept;
+    bool hasToolButton(ToolKind tool) const noexcept;
+    bool isToolButtonEnabled(ToolKind tool) const noexcept;
     std::wstring tooltipForSwatchIndex(size_t idx) const;
     bool customColorButtonHasIcon() const noexcept;
 
@@ -121,6 +167,7 @@ private:
     struct ButtonItem {
         D2D1_RECT_F rect{};
         ToolbarAction action{};
+        ToolbarSlot slot = ToolbarSlot::None;
         std::optional<IconId> icon;
         std::wstring label;
         std::wstring tooltip;
@@ -136,6 +183,7 @@ private:
     ToolbarAction makeSliderAction(float x) const noexcept;
 
     D2DContext& d2d_;
+    float topOffset_ = 0.0f;
     float width_ = 0.0f;
     std::vector<ButtonItem> items_;
     int hoverIndex_ = -1;

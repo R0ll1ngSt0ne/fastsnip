@@ -115,7 +115,12 @@ public:
         OverlayHudAction hoverAction,
         bool dockBottom = false) const;
 
-    void drawHelpPill(ID2D1RenderTarget* rt, const HelpPillPlacement& placement) const;
+    void drawHelpPill(
+        ID2D1RenderTarget* rt,
+        const HelpPillPlacement& placement,
+        bool shiftHeld = false,
+        bool ctrlHeld = false,
+        bool altHeld = false) const;
 
 private:
     static void primaryMonitorAnchor(

@@ -184,6 +184,8 @@ AppConfig AppConfig::load() {
     if (GetPrivateProfileStringW(L"Updates", L"LastNotifiedVersion", L"", verBuf, 64, path.c_str()) > 0) {
         cfg.lastNotifiedVersion = verBuf;
     }
+
+    cfg.toolbar = ToolbarConfig::loadFromIni(path);
     return cfg;
 }
 
@@ -209,6 +211,8 @@ void AppConfig::save() const {
     WritePrivateProfileStringW(L"Updates", L"AutoCheck", autoCheckUpdates ? L"1" : L"0", path.c_str());
     WritePrivateProfileStringW(L"Updates", L"LastCheckEpoch", std::to_wstring(lastUpdateCheckEpoch).c_str(), path.c_str());
     WritePrivateProfileStringW(L"Updates", L"LastNotifiedVersion", lastNotifiedVersion.c_str(), path.c_str());
+
+    toolbar.saveToIni(path);
 }
 
 bool AppConfig::isRunKeyAutoStartEnabled() {
@@ -328,6 +332,7 @@ bool AppConfig::setFsnipAssociated(bool enable) {
         ok = ok && writeRegStr(L"Software\\Classes\\.fsnip", L"Content Type", L"image/x-fastsnip");
         ok = ok && writeRegStr(L"Software\\Classes\\FastSnip.Document", nullptr, L"FastSnip Layered Capture");
         ok = ok && writeRegStr(L"Software\\Classes\\FastSnip.Document\\DefaultIcon", nullptr, L"\"" + exeStr + L"\",0");
+        ok = ok && writeRegStr(L"Software\\Classes\\FastSnip.Document\\shell", nullptr, L"open");
         ok = ok && writeRegStr(L"Software\\Classes\\FastSnip.Document\\shell\\open\\command", nullptr, L"\"" + exeStr + L"\" \"%1\"");
 
         // Register per-user Windows Explorer IThumbnailProvider shell extension if FastSnipShellExt.dll sits beside FastSnip.exe.

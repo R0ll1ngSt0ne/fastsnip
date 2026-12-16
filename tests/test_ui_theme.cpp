@@ -166,9 +166,54 @@ void testThemeResolutionWcagAndLiveLightDarkRendering() {
     EditorPalette::setActiveThemeMode(prevMode);
 }
 
+void testToolbarSettingsIconPreviewsLightDark() {
+    const ThemeMode prevMode = EditorPalette::activeThemeMode();
+    D2DContext d2d;
+    CHECK(d2d.initialize());
+    SettingsWindow sw(GetModuleHandleW(nullptr), d2d);
+
+    AppConfig cfg;
+    cfg.toolbar = ToolbarConfig::defaults();
+    FolderUsageStats stats{};
+
+    auto countDistinctChipColors = [](const FrameBuffer& fb, int x0, int y0, int w, int h) -> int {
+        int diffCount = 0;
+        const uint8_t* corner = fb.pixels.data() + static_cast<size_t>(y0) * fb.stride + static_cast<size_t>(x0) * 4u;
+        for (int y = y0; y < y0 + h && y < fb.height; ++y) {
+            const uint8_t* row = fb.pixels.data() + static_cast<size_t>(y) * fb.stride;
+            for (int x = x0; x < x0 + w && x < fb.width; ++x) {
+                const uint8_t* p = row + static_cast<size_t>(x) * 4u;
+                const int d = std::abs(int(p[0]) - int(corner[0])) +
+                              std::abs(int(p[1]) - int(corner[1])) +
+                              std::abs(int(p[2]) - int(corner[2]));
+                if (d > 45) ++diffCount;
+            }
+        }
+        return diffCount;
+    };
+
+    for (ThemeMode m : {ThemeMode::Light, ThemeMode::Dark}) {
+        EditorPalette::setActiveThemeMode(m);
+        cfg.themeMode = m;
+        sw.setStateForPreview(cfg, true, true, L"2.0.0", L"", SettingsCategory::Toolbar, stats);
+        const FrameBuffer snap = renderSettingsSnapshot(d2d, sw, 884, 720);
+        const double luma = averageBrightness(snap);
+        if (m == ThemeMode::Light) CHECK(luma > 0.75);
+        else CHECK(luma < 0.25);
+
+        // Leading icon rail starts at sidebar(210) + pagePad(24) + cardPad(16) = 250;
+        // verify icon pixels are painted inside the "Transforms & Image Editing" card rail.
+        const int paintedIconPixels = countDistinctChipColors(snap, 250, 210, 48, 360);
+        CHECK(paintedIconPixels > 300);
+    }
+
+    EditorPalette::setActiveThemeMode(prevMode);
+}
+
 struct UiThemeTestRegistrar {
     UiThemeTestRegistrar() {
         fastsnip_test::registerTest("UiTheme: System/Light/Dark resolution, WCAG AA contrast & Light/Dark render", testThemeResolutionWcagAndLiveLightDarkRendering);
+        fastsnip_test::registerTest("Settings Toolbar Icons: matching Light/Dark vector icon previews", testToolbarSettingsIconPreviewsLightDark);
     }
 } g_uiThemeTestRegistrar;
 

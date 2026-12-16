@@ -88,12 +88,14 @@ void SettingsWindow::open(
     const std::wstring& appVersion,
     const std::wstring& availableUpdateVersion,
     SettingsCategory initialCategory,
-    bool isElevated) {
+    bool isElevated,
+    bool viewerRegistered) {
     if (!hwnd_) return;
 
     config_ = config;
     autoStartEnabled_ = autoStartEnabled;
     fsnipAssociated_ = fsnipAssociated;
+    viewerRegistered_ = viewerRegistered;
     isElevated_ = isElevated;
     appVersion_ = appVersion;
     availableUpdateVersion_ = availableUpdateVersion;
@@ -127,10 +129,12 @@ void SettingsWindow::syncState(
     bool fsnipAssociated,
     const std::wstring& availableUpdateVersion,
     const std::wstring& statusBanner,
-    bool isElevated) {
+    bool isElevated,
+    bool viewerRegistered) {
     config_ = config;
     autoStartEnabled_ = autoStartEnabled;
     fsnipAssociated_ = fsnipAssociated;
+    viewerRegistered_ = viewerRegistered;
     isElevated_ = isElevated;
     availableUpdateVersion_ = availableUpdateVersion;
     refreshFolderStats();
@@ -201,6 +205,7 @@ SettingsPageContext SettingsWindow::buildPageContext() {
     ctx.config = &config_;
     ctx.autoStartEnabled = &autoStartEnabled_;
     ctx.fsnipAssociated = &fsnipAssociated_;
+    ctx.viewerRegistered = &viewerRegistered_;
     ctx.isElevated = isElevated_;
     ctx.appVersion = &appVersion_;
     ctx.availableUpdateVersion = &availableUpdateVersion_;
@@ -271,6 +276,7 @@ void SettingsWindow::renderSidebar(ID2D1RenderTarget* rt, float h) {
     };
     const NavItem navs[] = {
         {SettingsCategory::GeneralCapture, L"General & Capture"},
+        {SettingsCategory::Toolbar, L"Toolbar Icons"},
         {SettingsCategory::AutoSaveQueue, L"Auto-Save Queue"},
         {SettingsCategory::RetentionCleanup, L"Retention & Cleanup"},
         {SettingsCategory::UpdatesAbout, L"Updates & About"},
@@ -280,7 +286,7 @@ void SettingsWindow::renderSidebar(ID2D1RenderTarget* rt, float h) {
     if (navFmt) navFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 
     float y = 82.0f;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         const int hitId = 10 + i;
         const D2D1_RECT_F r = D2D1::RectF(kSidePadX, y, kSidebarW - kSidePadX, y + 38.0f);
         const bool isActive = (activeCategory_ == navs[i].cat);
@@ -405,6 +411,26 @@ void SettingsWindow::renderToast(ID2D1RenderTarget* rt, float clientW, float cli
     rt->DrawTextLayout(D2D1::Point2F(x + 13.0f, y + 6.0f), layout.Get(), fg.Get());
 }
 
+bool SettingsWindow::dispatchClickAt(float mx, float my) {
+    std::function<void()> action;
+    for (const auto& item : hits_) {
+        if (mx >= item.rect.left && mx <= item.rect.right && my >= item.rect.top && my <= item.rect.bottom) {
+            action = item.onClick;
+            break;
+        }
+    }
+    if (!action) return false;
+    action();
+    return true;
+}
+
+std::optional<D2D1_RECT_F> SettingsWindow::hitRectForId(int hitId) const noexcept {
+    for (const auto& item : hits_) {
+        if (item.id == hitId) return item.rect;
+    }
+    return std::nullopt;
+}
+
 LRESULT CALLBACK SettingsWindow::wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     SettingsWindow* self = nullptr;
     if (msg == WM_NCCREATE) {
@@ -505,12 +531,7 @@ LRESULT SettingsWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_LBUTTONUP: {
             const float mx = static_cast<float>(GET_X_LPARAM(lParam));
             const float my = static_cast<float>(GET_Y_LPARAM(lParam));
-            for (const auto& item : hits_) {
-                if (mx >= item.rect.left && mx <= item.rect.right && my >= item.rect.top && my <= item.rect.bottom) {
-                    if (item.onClick) item.onClick();
-                    break;
-                }
-            }
+            dispatchClickAt(mx, my);
             return 0;
         }
         case WM_KEYDOWN:

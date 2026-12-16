@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(FASTSNIP_VERSION "1.10.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
+set(FASTSNIP_VERSION "2.0.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
 project(FastSnip VERSION ${FASTSNIP_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -24,6 +24,8 @@ endif()
 # Core pure model library (UI-free, unit-testable)
 add_library(fastsnip_core STATIC
     src/model/Annotation.cpp
+    src/model/AnnotationTransform.cpp
+    src/model/ImageTransform.cpp
     src/model/TearEffect.cpp
     src/model/FrameDocument.cpp
     src/model/CaptureDocument.cpp
@@ -40,6 +42,9 @@ add_library(fastsnip_engine STATIC
     src/render/AnnotationPainter.cpp
     src/render/CanvasRenderer.cpp
     src/render/Exporter.cpp
+    src/render/PrintService.cpp
+    src/storage/ImageFileLoader.cpp
+    src/storage/FolderGalleryService.cpp
     src/storage/LayeredDocumentIO.cpp
     src/storage/AutoSaveCleaner.cpp
     src/storage/AutoSaveQueue.cpp
@@ -58,6 +63,8 @@ target_link_libraries(fastsnip_engine PUBLIC
     user32
     ole32
     shell32
+    comdlg32
+    shlwapi
     winhttp
 )
 
@@ -74,6 +81,7 @@ add_executable(FastSnip WIN32
     src/main.cpp
     src/app/AppConfig.cpp
     src/app/ElevationService.cpp
+    src/app/ImageViewerRegistry.cpp
     src/app/GlobalHotkeyHook.cpp
     src/app/TrayIcon.cpp
     src/app/UpdateChecker.cpp
@@ -84,20 +92,26 @@ add_executable(FastSnip WIN32
     src/ui/OverlayWindow.cpp
     src/ui/EditorTheme.cpp
     src/ui/EditorDialogs.cpp
+    src/ui/ScaleSliderControl.cpp
+    src/ui/EditorFeatureDialogs.cpp
     src/ui/EditorChromeRenderer.cpp
     src/ui/EditorCommandController.cpp
     src/ui/EditorDocumentHistory.cpp
     src/ui/EditorViewport.cpp
     src/ui/ImageRegionSelection.cpp
     src/ui/CanvasToolController.cpp
+    src/ui/FreeTransformController.cpp
+    src/ui/TransformOverlayRenderer.cpp
     src/ui/ReviewOverlayController.cpp
+    src/ui/EditorMenuBar.cpp
     src/ui/EditorToolbar.cpp
+    src/ui/ToolbarContextMenu.cpp
     src/ui/FilmstripBar.cpp
     src/ui/RecentCapturesPanel.cpp
+    src/ui/LayersPanel.cpp
     src/ui/SettingsWidgets.cpp
     src/ui/SettingsPageRenderer.cpp
     src/ui/SettingsWindow.cpp
-    src/ui/ReviewOverlayController.cpp
     src/ui/EditorWindow.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/FastSnip.rc
     src/FastSnip.manifest
@@ -151,20 +165,29 @@ enable_testing()
 add_executable(fastsnip_tests
     src/app/AppConfig.cpp
     src/app/ElevationService.cpp
+    src/app/ImageViewerRegistry.cpp
     src/app/GlobalHotkeyHook.cpp
     src/ui/BurstPreviewComposer.cpp
     src/ui/OverlayHudRenderer.cpp
     src/ui/EditorTheme.cpp
     src/ui/EditorDialogs.cpp
+    src/ui/ScaleSliderControl.cpp
+    src/ui/EditorFeatureDialogs.cpp
+    src/ui/EditorChromeRenderer.cpp
     src/ui/EditorDocumentHistory.cpp
     src/ui/EditorViewport.cpp
+    src/ui/EditorMenuBar.cpp
     src/ui/EditorToolbar.cpp
+    src/ui/ToolbarContextMenu.cpp
     src/ui/RecentCapturesPanel.cpp
+    src/ui/LayersPanel.cpp
     src/ui/SettingsWidgets.cpp
     src/ui/SettingsPageRenderer.cpp
     src/ui/SettingsWindow.cpp
     src/ui/ImageRegionSelection.cpp
     src/ui/CanvasToolController.cpp
+    src/ui/FreeTransformController.cpp
+    src/ui/TransformOverlayRenderer.cpp
     src/ui/ReviewOverlayController.cpp
     tests/test_main.cpp
     tests/test_geometry_and_tear.cpp
@@ -186,6 +209,10 @@ add_executable(fastsnip_tests
     tests/test_viewport_zoom.cpp
     tests/test_precision_cursor.cpp
     tests/test_elevation_service.cpp
+    tests/test_image_transform_and_clone.cpp
+    tests/test_viewer_gallery_and_menu.cpp
+    tests/test_free_transform_and_toolbar_config.cpp
+    tests/test_annotation_transform_and_layers.cpp
 )
 target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine dwmapi shell32 comdlg32 advapi32 shlwapi uxtheme)
 add_dependencies(fastsnip_tests FastSnipShellExt)

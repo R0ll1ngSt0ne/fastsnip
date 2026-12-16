@@ -42,6 +42,9 @@ void SettingsPageRenderer::renderPageHeader(
         case SettingsCategory::GeneralCapture:
             widgets_.drawPageHeader(rt, x, y, w, L"General & Capture", L"Configure theme appearance, startup behavior, file associations, and burst defaults.");
             break;
+        case SettingsCategory::Toolbar:
+            widgets_.drawPageHeader(rt, x, y, w, L"Toolbar Icons", L"Choose which tools and action buttons appear on the Editor toolbar (all remain in menus).");
+            break;
         case SettingsCategory::AutoSaveQueue:
             widgets_.drawPageHeader(rt, x, y, w, L"Auto-Save Queue", L"Persist screenshots asynchronously on a dedicated background thread with zero UI delay.");
             break;
@@ -63,6 +66,7 @@ float SettingsPageRenderer::renderCategoryCards(
     const SettingsPageContext& ctx) const {
     switch (category) {
         case SettingsCategory::GeneralCapture: return renderGeneralCards(rt, x, y, w, ctx);
+        case SettingsCategory::Toolbar: return renderToolbarCards(rt, x, y, w, ctx);
         case SettingsCategory::AutoSaveQueue: return renderAutoSaveCards(rt, x, y, w, ctx);
         case SettingsCategory::RetentionCleanup: return renderRetentionCards(rt, x, y, w, ctx);
         case SettingsCategory::UpdatesAbout: return renderUpdatesCards(rt, x, y, w, ctx);
@@ -129,6 +133,29 @@ float SettingsPageRenderer::renderGeneralCards(
                                         ctx.showToast(*ctx.fsnipAssociated ? L".fsnip associated for current user" : L".fsnip association removed");
                                     });
         cy = widgets_.drawDivider(t, ix, cy, iw);
+        if (ctx.viewerRegistered) {
+            cy = widgets_.drawToggleRow(t, ix, cy, iw, 105,
+                                        L"Register as Windows Image Viewer (PNG, JPG, GIF, WebP, BMP, TIFF)",
+                                        L"Adds FastSnip to Windows Default Apps & Explorer 'Open with' (per-user, no admin)",
+                                        *ctx.viewerRegistered, [ctx]() {
+                                            *ctx.viewerRegistered = !(*ctx.viewerRegistered);
+                                            if (ctx.callbacks->onViewerRegistryToggled) ctx.callbacks->onViewerRegistryToggled(*ctx.viewerRegistered);
+                                            ctx.showToast(*ctx.viewerRegistered
+                                                              ? L"Registered as Windows Image Viewer — click Set Default Apps"
+                                                              : L"Image Viewer registration removed");
+                                        });
+            cy += 4.0f;
+            widgets_.drawButton(t, D2D1::RectF(ix, cy, ix + 224.0f, cy + 30.0f), 106, L"Set as Default Image Viewer...", false, [ctx]() {
+                if (ctx.viewerRegistered && !(*ctx.viewerRegistered)) {
+                    *ctx.viewerRegistered = true;
+                    if (ctx.callbacks->onViewerRegistryToggled) ctx.callbacks->onViewerRegistryToggled(true);
+                }
+                if (ctx.callbacks->onOpenDefaultAppsSettings) ctx.callbacks->onOpenDefaultAppsSettings();
+                ctx.showToast(L"Opened Windows Default Apps — select FastSnip to set defaults");
+            });
+            cy += 36.0f;
+            cy = widgets_.drawDivider(t, ix, cy, iw);
+        }
         cy = widgets_.drawToggleRow(t, ix, cy, iw, 101,
                                     L"Auto-copy selection to clipboard",
                                     L"Immediately places PNG + CF_DIB on clipboard after region selection",
@@ -176,6 +203,80 @@ float SettingsPageRenderer::renderGeneralCards(
         cy = widgets_.drawKeyValueRow(t, ix, cy, iw, L"Start / Stop Rapid Burst", L"Shift + PrintScreen");
         cy += 4.0f;
         cy = widgets_.drawKeyValueRow(t, ix, cy, iw, L"Step-by-Step Multi-Tap", L"Ctrl + PrintScreen");
+        return cy;
+    });
+    return y;
+}
+
+float SettingsPageRenderer::renderToolbarCards(
+    ID2D1RenderTarget* rt,
+    float x,
+    float y,
+    float w,
+    const SettingsPageContext& ctx) const {
+    auto addToggle = [&](ID2D1RenderTarget* t, float ix, float cy, float iw, int hitId,
+                         const std::vector<IconId>& icons,
+                         const wchar_t* title, const wchar_t* sub, bool ToolbarConfig::* member, bool withDiv) -> float {
+        if (withDiv) cy = widgets_.drawDivider(t, ix, cy, iw);
+        const bool current = ctx.config->toolbar.*member;
+        return widgets_.drawToggleRow(t, ix, cy, iw, hitId, title, sub, current, [ctx, member]() {
+            ctx.config->toolbar.*member = !(ctx.config->toolbar.*member);
+            ctx.commitConfigChange(L"Toolbar updated");
+        }, icons);
+    };
+
+    y = widgets_.drawCard(rt, x, y, w, L"QUICK PRESETS", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
+        constexpr float kBtnW = 190.0f;
+        widgets_.drawButton(t, D2D1::RectF(ix, iy, ix + kBtnW, iy + 32.0f), 500, L"Restore Default Toolbar", false, [ctx]() {
+            ctx.config->toolbar = ToolbarConfig::defaults();
+            ctx.commitConfigChange(L"Toolbar restored to defaults");
+        });
+        const float x2 = ix + kBtnW + SettingsWidgets::kControlGap;
+        widgets_.drawButton(t, D2D1::RectF(x2, iy, std::min(ix + iw, x2 + kBtnW + 10.0f), iy + 32.0f), 501, L"Show All Editing Icons", true, [ctx]() {
+            ctx.config->toolbar = ToolbarConfig::allEditingVisible();
+            ctx.commitConfigChange(L"All editing icons enabled");
+        });
+        return iy + 32.0f;
+    });
+
+    y = widgets_.drawCard(rt, x, y, w, L"TRANSFORMS & IMAGE EDITING", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
+        float cy = iy;
+        cy = addToggle(t, ix, cy, iw, 510, {IconId::TransformRegion}, L"Visual Free Transform (Q / Ctrl+T)", L"Interactive on-canvas rotate, translate, and scale handles with editable value boxes", &ToolbarConfig::showFreeTransform, false);
+        cy = addToggle(t, ix, cy, iw, 511, {IconId::CloneStamp}, L"Clone Stamp Tool (S)", L"Non-destructive Alt+Click pixel cloning brush", &ToolbarConfig::showCloneStamp, true);
+        cy = addToggle(t, ix, cy, iw, 512, {IconId::Crop}, L"Crop Canvas (C)", L"Interactive canvas cropping tool", &ToolbarConfig::showCrop, true);
+        cy = addToggle(t, ix, cy, iw, 513, {IconId::Tear}, L"Jagged Edge Tear (J)", L"Torn paper border and horizontal/vertical split-cut tool", &ToolbarConfig::showTear, true);
+        cy = addToggle(t, ix, cy, iw, 514, {IconId::Resize}, L"Resize Image Button (Ctrl+Alt+I)", L"Quick non-destructive Resize dialog with scale drag bar", &ToolbarConfig::showResizeBtn, true);
+        cy = addToggle(t, ix, cy, iw, 515, {IconId::RotateCCW, IconId::RotateCW}, L"Rotate 90° ↺ & ↻ Buttons", L"One-click non-destructive counter-clockwise and clockwise rotation", &ToolbarConfig::showRotateButtons, true);
+        cy = addToggle(t, ix, cy, iw, 516, {IconId::FlipH, IconId::FlipV}, L"Flip Horizontal & Vertical Buttons", L"One-click non-destructive horizontal and vertical mirror buttons", &ToolbarConfig::showFlipButtons, true);
+        cy = addToggle(t, ix, cy, iw, 517, {IconId::ResetTransform}, L"Reset Image Transforms Button", L"Restores the untouched original lossless image layer in one click", &ToolbarConfig::showResetTransformBtn, true);
+        return cy;
+    });
+
+    y = widgets_.drawCard(rt, x, y, w, L"ANNOTATION TOOLS", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
+        float cy = iy;
+        cy = addToggle(t, ix, cy, iw, 520, {IconId::Select}, L"Select / Region Copy (V)", L"Select annotations or drag a region to copy, crop, or transform", &ToolbarConfig::showSelect, false);
+        cy = addToggle(t, ix, cy, iw, 521, {IconId::Arrow}, L"Arrow (A)", L"Crisp directional callout arrow", &ToolbarConfig::showArrow, true);
+        cy = addToggle(t, ix, cy, iw, 522, {IconId::Pen}, L"Freehand Pen (P)", L"Smooth pressure-clean freehand drawing brush", &ToolbarConfig::showPen, true);
+        cy = addToggle(t, ix, cy, iw, 523, {IconId::Highlighter}, L"Highlighter (H)", L"Translucent marker highlight stroke", &ToolbarConfig::showHighlighter, true);
+        cy = addToggle(t, ix, cy, iw, 524, {IconId::Line}, L"Line (L)", L"Straight vector line", &ToolbarConfig::showLine, true);
+        cy = addToggle(t, ix, cy, iw, 525, {IconId::Rect}, L"Rectangle (R)", L"Outlined or translucent-filled rectangle", &ToolbarConfig::showRect, true);
+        cy = addToggle(t, ix, cy, iw, 526, {IconId::Ellipse}, L"Ellipse (E)", L"Outlined or translucent-filled ellipse", &ToolbarConfig::showEllipse, true);
+        cy = addToggle(t, ix, cy, iw, 527, {IconId::Text}, L"Text Label (T)", L"Inline editable text callout with optional backdrop pill", &ToolbarConfig::showText, true);
+        cy = addToggle(t, ix, cy, iw, 528, {IconId::StepBadge}, L"Step Number Badge (N)", L"Auto-incrementing numbered badges with auto-renumbering on delete", &ToolbarConfig::showStepBadge, true);
+        cy = addToggle(t, ix, cy, iw, 529, {IconId::Pixelate}, L"Pixelate / Redact (B)", L"Mosaic blur redaction box with adjustable block size", &ToolbarConfig::showPixelate, true);
+        cy = addToggle(t, ix, cy, iw, 530, {IconId::Eraser}, L"Circular Eraser (X)", L"Selective annotation mask, pixel eraser, or whole-object delete", &ToolbarConfig::showEraser, true);
+        return cy;
+    });
+
+    y = widgets_.drawCard(rt, x, y, w, L"QUICK ACTIONS & VIEWER", [&](ID2D1RenderTarget* t, float ix, float iy, float iw) {
+        float cy = iy;
+        cy = addToggle(t, ix, cy, iw, 540, {IconId::Recents}, L"Recent Captures Sidebar Button (Ctrl+R)", L"Toggle recent captures thumbnail strip", &ToolbarConfig::showRecentsBtn, false);
+        cy = addToggle(t, ix, cy, iw, 546, {IconId::Layers}, L"Layers Panel Button (Ctrl+L)", L"Toggle interactive right-side layer stack, visibility, and reorder panel", &ToolbarConfig::showLayersBtn, true);
+        cy = addToggle(t, ix, cy, iw, 541, {IconId::Undo, IconId::Redo}, L"Undo & Redo Buttons (Ctrl+Z / Ctrl+Y)", L"Quick history buttons on the toolbar", &ToolbarConfig::showUndoRedo, true);
+        cy = addToggle(t, ix, cy, iw, 542, {IconId::Paste}, L"Paste Image Button (Ctrl+V)", L"Open an image directly from the Windows clipboard", &ToolbarConfig::showPasteBtn, true);
+        cy = addToggle(t, ix, cy, iw, 543, {IconId::Print}, L"Print Button (Ctrl+P)", L"Print the composited image via Windows Print Dialog", &ToolbarConfig::showPrintBtn, true);
+        cy = addToggle(t, ix, cy, iw, 544, {IconId::Info}, L"Image Info & EXIF Button (Alt+Enter)", L"View dimensions, lossless layer info, and EXIF camera metadata", &ToolbarConfig::showImageInfoBtn, true);
+        cy = addToggle(t, ix, cy, iw, 545, {IconId::Fullscreen}, L"Fullscreen Viewer Button (F11)", L"Toggle borderless distraction-free image viewer mode", &ToolbarConfig::showFullscreenBtn, true);
         return cy;
     });
     return y;

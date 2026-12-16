@@ -4,6 +4,7 @@
 #include "ui/EditorTheme.h"
 #include "ui/ImageRegionSelection.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -39,13 +40,19 @@ public:
 
     ToolKind activeTool() const noexcept { return activeTool_; }
     ColorRGBA activeColor() const noexcept { return activeColor_; }
-    float strokeWidth() const noexcept { return strokeWidth_; }
+    float strokeWidth() const noexcept;
+    float strokeWidthForTool(ToolKind tool) const noexcept;
     bool shapeFilled() const noexcept { return shapeFilled_; }
     float textFontSize() const noexcept { return textFontSize_; }
     bool textBold() const noexcept { return textBold_; }
     bool textBackdrop() const noexcept { return textBackdrop_; }
     int pixelateBlockSize() const noexcept { return pixelateBlockSize_; }
     EraserMode eraserMode() const noexcept { return eraserMode_; }
+    float cloneSoftness() const noexcept { return cloneSoftness_; }
+    bool hasCloneSource() const noexcept { return hasCloneSource_; }
+    std::optional<Vec2> cloneSourcePreviewPoint(Vec2 cursorImg) const noexcept;
+    void cycleCloneSoftness() noexcept;
+    void clearCloneSource() noexcept { hasCloneSource_ = false; hasCloneOffset_ = false; }
     bool applyAllFrames() const noexcept { return applyAllFrames_; }
 
     std::optional<AnnotationKind> selectedAnnotationKind(const CaptureDocument& doc) const noexcept;
@@ -93,7 +100,7 @@ public:
     Vec2 tearDragStart() const noexcept { return tearDragStart_; }
     Vec2 tearDragCurr() const noexcept { return tearDragCurr_; }
 
-    ToolEventOutcome onPointerDown(CaptureDocument& doc, Vec2 imgPt, float zoom, bool shiftHeld = false);
+    ToolEventOutcome onPointerDown(CaptureDocument& doc, Vec2 imgPt, float zoom, bool shiftHeld = false, bool altHeld = false);
     ToolEventOutcome onPointerMove(CaptureDocument& doc, Vec2 imgPt, bool shiftHeld);
     ToolEventOutcome onPointerUp(CaptureDocument& doc, uint32_t tickSeed);
     ToolEventOutcome onTextChar(CaptureDocument& doc, wchar_t ch, bool ctrlHeld);
@@ -101,22 +108,35 @@ public:
     ToolEventOutcome applyPendingCrop(CaptureDocument& doc);
     ToolEventOutcome cancelPendingCrop();
     ToolEventOutcome deleteSelected(CaptureDocument& doc);
+    bool selectAnnotationById(CaptureDocument& doc, uint64_t id);
     bool handleEscape(CaptureDocument& doc, ToolEventOutcome& out);
 
 private:
+    static constexpr size_t kToolSizeSlotCount = 10;
+    static size_t sizeSlotForTool(ToolKind tool) noexcept;
     ToolKind toolForEraserMode(EraserMode mode) const noexcept;
     static void expandCanvasIfNeeded(CaptureDocument& doc, ToolEventOutcome& out);
     static void mergeOutcome(ToolEventOutcome& dst, const ToolEventOutcome& src);
 
     ToolKind activeTool_ = ToolKind::Arrow;
     ColorRGBA activeColor_ = EditorPalette::kSwatches[0];
-    float strokeWidth_ = 4.0f;
+    // Independent per-tool stroke/brush sizes:
+    // [0:Pen, 1:Highlighter, 2:Arrow, 3:Line, 4:Rect, 5:Ellipse, 6:StepBadge, 7:CloneStamp, 8:Eraser, 9:Fallback]
+    std::array<float, kToolSizeSlotCount> toolSizes_{
+        4.0f, 6.0f, 4.0f, 4.0f, 4.0f, 4.0f, 5.0f, 10.0f, 8.0f, 4.0f
+    };
+    float selectedStrokeWidth_ = 4.0f;
     bool shapeFilled_ = false;
     float textFontSize_ = 22.0f;
     bool textBold_ = true;
     bool textBackdrop_ = true;
     int pixelateBlockSize_ = 12;
     EraserMode eraserMode_ = EraserMode::SelectiveDrawing;
+    float cloneSoftness_ = 0.35f;
+    bool hasCloneSource_ = false;
+    bool hasCloneOffset_ = false;
+    Vec2 cloneAnchorImg_{};
+    Vec2 cloneActiveOffset_{};
     bool applyAllFrames_ = true;
 
     bool isDrawing_ = false;

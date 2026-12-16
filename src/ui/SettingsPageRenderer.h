@@ -14,9 +14,10 @@ namespace fastsnip {
 
 enum class SettingsCategory : int {
     GeneralCapture = 0,
-    AutoSaveQueue = 1,
-    RetentionCleanup = 2,
-    UpdatesAbout = 3,
+    Toolbar = 1,
+    AutoSaveQueue = 2,
+    RetentionCleanup = 3,
+    UpdatesAbout = 4,
 };
 
 struct SettingsCallbacks {
@@ -24,6 +25,8 @@ struct SettingsCallbacks {
     std::function<void(bool)> onAutoStartToggled;
     std::function<void(bool)> onRunElevatedToggled;
     std::function<void(bool)> onFileAssocToggled;
+    std::function<void(bool)> onViewerRegistryToggled;
+    std::function<void()> onOpenDefaultAppsSettings;
     std::function<void()> onRunCleanupNow;
     std::function<void()> onCheckUpdatesNow;
     std::function<void()> onOpenUpdateUrl;
@@ -37,6 +40,7 @@ struct SettingsPageContext {
     AppConfig* config = nullptr;
     bool* autoStartEnabled = nullptr;
     bool* fsnipAssociated = nullptr;
+    bool* viewerRegistered = nullptr;
     bool isElevated = false;
     const std::wstring* appVersion = nullptr;
     const std::wstring* availableUpdateVersion = nullptr;
@@ -47,8 +51,8 @@ struct SettingsPageContext {
     std::function<void()> refreshFolderStats;
 };
 
-// Dedicated Direct2D page renderer for the 4 SettingsWindow categories
-// (General & Capture, Auto-Save Queue, Retention & Cleanup, Updates & About).
+// Dedicated Direct2D page renderer for the 5 SettingsWindow categories
+// (General & Capture, Toolbar Icons, Auto-Save Queue, Retention & Cleanup, Updates & About).
 class SettingsPageRenderer {
 public:
     SettingsPageRenderer(D2DContext& d2d, SettingsWidgets& widgets);
@@ -66,6 +70,7 @@ public:
 
 private:
     float renderGeneralCards(ID2D1RenderTarget* rt, float x, float y, float w, const SettingsPageContext& ctx) const;
+    float renderToolbarCards(ID2D1RenderTarget* rt, float x, float y, float w, const SettingsPageContext& ctx) const;
     float renderAutoSaveCards(ID2D1RenderTarget* rt, float x, float y, float w, const SettingsPageContext& ctx) const;
     float renderRetentionCards(ID2D1RenderTarget* rt, float x, float y, float w, const SettingsPageContext& ctx) const;
     float renderUpdatesCards(ID2D1RenderTarget* rt, float x, float y, float w, const SettingsPageContext& ctx) const;

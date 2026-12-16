@@ -28,10 +28,16 @@ EditorWindow::EditorWindow(HINSTANCE hInstance, D2DContext& d2d)
       renderer_(d2d),
       chrome_(d2d),
       commands_(d2d),
+      menuBar_(d2d),
       toolbar_(d2d),
       filmstrip_(d2d),
       recentsPanel_(d2d),
-      review_(d2d) {}
+      layersPanel_(d2d),
+      review_(d2d),
+      transformOverlay_(d2d),
+      toolbarMenu_(d2d) {
+    toolbar_.setTopOffset(EditorMenuBar::kHeight);
+}
 
 EditorWindow::~EditorWindow() {
     destroy();
@@ -64,6 +70,11 @@ bool EditorWindow::create() {
 void EditorWindow::applyTheme() {
     if (!hwnd_) return;
     EditorPalette::applyWindowTitleBarTheme(hwnd_);
+    if (isVisible()) render();
+}
+
+void EditorWindow::setToolbarConfig(const ToolbarConfig& cfg) {
+    toolbarConfig_ = cfg;
     if (isVisible()) render();
 }
 
@@ -118,7 +129,7 @@ void EditorWindow::bringToFront() {
 }
 
 void EditorWindow::flushPendingEditsIfNeeded() {
-    if (onClosingWithEdits_ && !doc_.empty()) {
+    if (onClosingWithEdits_ && !doc_.empty() && !doc_.isExternalViewerFile()) {
         const uint64_t curSig = EditorCommandController::computeRevisionSignature(doc_);
         if (curSig != initialRevisionSig_ && curSig != lastManualSaveSig_) {
             onClosingWithEdits_(std::move(doc_), backedFilePath_);
@@ -128,6 +139,10 @@ void EditorWindow::flushPendingEditsIfNeeded() {
 
 void EditorWindow::hideAndReleaseMemory() {
     if (!hwnd_) return;
+    menuBar_.dismiss();
+    toolbarMenu_.dismiss();
+    if (isFullscreen_) toggleFullscreen();
+    commitActiveFreeTransformIfNeeded();
     applyOutcome(tools_.commitTextEdit(doc_));
     isPlaying_ = false;
     updatePlaybackTimer();
@@ -146,6 +161,7 @@ void EditorWindow::hideAndReleaseMemory() {
     backedFilePath_.clear();
     viewport_.resetTransient();
     viewport_.setAutoFitActive(false);
+    freeTransform_.cancel();
     tools_.resetForNewDocument();
     invalidateBitmapCache();
     filmstrip_.clearCache();
@@ -180,7 +196,7 @@ void EditorWindow::flushOrCancelSnapshot(EditorDocumentSnapshot snap) {
         }
         return;
     }
-    if (onClosingWithEdits_ && !snap.doc.empty()) {
+    if (onClosingWithEdits_ && !snap.doc.empty() && !snap.doc.isExternalViewerFile()) {
         const uint64_t curSig = EditorCommandController::computeRevisionSignature(snap.doc);
         if (snap.hasUnsavedNonReviewEdits(curSig)) {
             onClosingWithEdits_(std::move(snap.doc), snap.backedFilePath);
@@ -201,6 +217,7 @@ void EditorWindow::restoreDocumentSnapshot(EditorDocumentSnapshot snap, const st
         review_.resetForNonReviewDoc();
     }
 
+    freeTransform_.cancel();
     tools_.resetForNewDocument();
     isPlaying_ = false;
     onionSkin_ = false;
@@ -220,8 +237,7 @@ void EditorWindow::restoreDocumentSnapshot(EditorDocumentSnapshot snap, const st
     ensureRenderTarget();
     if (rt_) rt_->Resize(D2D1::SizeU(static_cast<UINT32>(clientW_), static_cast<UINT32>(clientH_)));
 
-    const auto& img = doc_.activeFrame().image();
-    viewport_.zoomToFit(canvasViewport(), img.width, img.height);
+    viewport_.zoomToFit(canvasViewport(), doc_.activeFrame().displayWidth(), doc_.activeFrame().displayHeight());
     if (!toastMsg.empty()) showToast(toastMsg);
     else render();
 }
@@ -287,6 +303,7 @@ void EditorWindow::openBrowserOnly() {
 void EditorWindow::presentDocumentWindow(bool allowResizeIfVisible, const std::wstring& toastMsg) {
     initialRevisionSig_ = EditorCommandController::computeRevisionSignature(doc_);
     lastManualSaveSig_ = initialRevisionSig_;
+    freeTransform_.cancel();
     tools_.resetForNewDocument();
     isPlaying_ = false;
     onionSkin_ = false;
@@ -311,7 +328,8 @@ void EditorWindow::presentDocumentWindow(bool allowResizeIfVisible, const std::w
     const int workW = std::max(320, static_cast<int>(mi.rcWork.right - mi.rcWork.left));
     const int workH = std::max(240, static_cast<int>(mi.rcWork.bottom - mi.rcWork.top));
 
-    const auto& img = doc_.activeFrame().image();
+    const int dispW = doc_.activeFrame().displayWidth();
+    const int dispH = doc_.activeFrame().displayHeight();
     RECT frameRc{0, 0, 0, 0};
     const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_STYLE));
     const DWORD exStyle = static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_EXSTYLE));
@@ -319,21 +337,22 @@ void EditorWindow::presentDocumentWindow(bool allowResizeIfVisible, const std::w
     AdjustWindowRectExForDpi(&frameRc, style, FALSE, exStyle, dpi);
 
     EditorWindowSizingInput sizing;
-    sizing.imgW = img.width;
-    sizing.imgH = img.height;
+    sizing.imgW = dispW;
+    sizing.imgH = dispH;
     sizing.workW = workW;
     sizing.workH = workH;
     sizing.nonClientW = frameRc.right - frameRc.left;
     sizing.nonClientH = frameRc.bottom - frameRc.top;
-    sizing.chromeW = showRecentsPanel_ ? RecentCapturesPanel::kWidth : 0.0f;
-    sizing.chromeH = EditorToolbar::kTotalH +
+    sizing.chromeW = (showRecentsPanel_ ? RecentCapturesPanel::kWidth : 0.0f) +
+                     (showLayersPanel_ ? LayersPanel::kWidth : 0.0f);
+    sizing.chromeH = kChromeTopH +
                      review_.bannerHeight(activePausedReview()) +
                      kStatusBarH +
                      (doc_.frameCount() > 1 ? FilmstripBar::kHeight : 0.0f);
     sizing.isReview = review_.isActive();
     const EditorWindowSize desired = EditorViewport::computeInitialWindowSize(sizing);
 
-    if (!IsZoomed(hwnd_) && (allowResizeIfVisible || wasHidden)) {
+    if (!IsZoomed(hwnd_) && !isFullscreen_ && (allowResizeIfVisible || wasHidden)) {
         SetWindowPos(
             hwnd_,
             nullptr,
@@ -355,7 +374,7 @@ void EditorWindow::presentDocumentWindow(bool allowResizeIfVisible, const std::w
     ensureRenderTarget();
     if (rt_) rt_->Resize(D2D1::SizeU(static_cast<UINT32>(clientW_), static_cast<UINT32>(clientH_)));
 
-    viewport_.zoomToFit(canvasViewport(), img.width, img.height);
+    viewport_.zoomToFit(canvasViewport(), dispW, dispH);
     if (!toastMsg.empty()) showToast(toastMsg);
     else render();
 }
@@ -363,6 +382,8 @@ void EditorWindow::presentDocumentWindow(bool allowResizeIfVisible, const std::w
 void EditorWindow::openDocument(CaptureDocument doc, bool autoCopiedToast, std::wstring backedPath) {
     if (!hwnd_ || doc.empty()) return;
 
+    const bool wasHiddenOrEmpty = !IsWindowVisible(hwnd_) || doc_.empty();
+    commitActiveFreeTransformIfNeeded();
     applyOutcome(tools_.commitTextEdit(doc_));
     if (!doc_.empty()) {
         // Preserve outgoing document (AND any active Visual Review session!) in reversible history
@@ -372,6 +393,17 @@ void EditorWindow::openDocument(CaptureDocument doc, bool autoCopiedToast, std::
         }
     }
     review_.resetForNonReviewDoc();
+
+    const bool externalViewer = doc.isExternalViewerFile();
+    if (wasHiddenOrEmpty && externalViewer) {
+        showRecentsPanel_ = false;
+    } else if (!externalViewer && wasHiddenOrEmpty) {
+        showRecentsPanel_ = true;
+    }
+    if (!externalViewer) {
+        hasFolderGallery_ = false;
+        galleryPositionLabel_.clear();
+    }
 
     doc_ = std::move(doc);
     backedFilePath_ = std::move(backedPath);
@@ -395,6 +427,7 @@ void EditorWindow::openDocument(CaptureDocument doc, bool autoCopiedToast, std::
 void EditorWindow::openReviewSession(CaptureDocument doc, ReviewSessionConfig cfg) {
     if (!hwnd_ || doc.empty()) return;
 
+    commitActiveFreeTransformIfNeeded();
     applyOutcome(tools_.commitTextEdit(doc_));
     if (review_.isActive()) {
         finishActiveReview(ReviewVerdict::Cancel, false);
@@ -530,6 +563,15 @@ void EditorWindow::handleReviewBannerAction(const ReviewBannerAction& action) {
     }
 }
 
+void EditorWindow::setGalleryStatus(bool hasGallery, std::wstring positionLabel) {
+    hasFolderGallery_ = hasGallery;
+    galleryPositionLabel_ = std::move(positionLabel);
+    if (isVisible()) {
+        updateWindowTitle();
+        render();
+    }
+}
+
 void EditorWindow::clearBackedFileIfMatches(const std::wstring& deletedPath) {
     docHistory_.clearBackedFileIfMatches(deletedPath);
     if (backedFilePath_.empty() || deletedPath.empty()) return;
@@ -564,6 +606,7 @@ void EditorWindow::ensureRenderTarget() {
 }
 
 void EditorWindow::invalidateBitmapCache() {
+    cachedEffectiveImg_ = {};
     cachedFrameBmp_.Reset();
     cachedOnionBmp_.Reset();
     cachedCompareBmp_.Reset();
@@ -571,20 +614,43 @@ void EditorWindow::invalidateBitmapCache() {
     cachedFrameRev_ = 0;
     cachedCompareIdx_ = static_cast<size_t>(-1);
     cachedCompareRev_ = 0;
+    cachedTransformCutoutSig_ = 0;
+}
+
+uint64_t EditorWindow::currentFreeTransformCutoutSig() const noexcept {
+    if (!freeTransform_.isActive()) return 0;
+    const Annotation* d = freeTransform_.draftAnnotation();
+    if (!d) return 0;
+    uint64_t sig = 1469598103934665603ULL;
+    auto mix = [&](uint64_t v) {
+        sig ^= v;
+        sig *= 1099511628211ULL;
+    };
+    mix(d->eraseSourceCutout ? 1u : 2u);
+    mix(freeTransform_.editingExistingId().value_or(0u));
+    mix(static_cast<uint64_t>(static_cast<uint32_t>(d->sourceCutoutRect.x)));
+    mix(static_cast<uint64_t>(static_cast<uint32_t>(d->sourceCutoutRect.y)));
+    mix(static_cast<uint64_t>(static_cast<uint32_t>(d->sourceCutoutRect.width)));
+    mix(static_cast<uint64_t>(static_cast<uint32_t>(d->sourceCutoutRect.height)));
+    return sig;
 }
 
 void EditorWindow::ensureCachedBitmaps() {
     if (!rt_ || doc_.empty()) return;
     const size_t idx = doc_.activeIndex();
     const auto& fd = doc_.activeFrame();
-    const Annotation* draft = tools_.activeDraft();
+    const Annotation* draft = freeTransform_.isActive() ? freeTransform_.draftAnnotation() : tools_.activeDraft();
     const bool draftPixelErase = draft && draft->kind == AnnotationKind::PixelErase;
+    const uint64_t trCutSig = currentFreeTransformCutoutSig();
 
-    if (!cachedFrameBmp_ || cachedFrameIdx_ != idx || cachedFrameRev_ != fd.revision() || draftPixelErase) {
-        const FrameBuffer eff = CanvasRenderer::buildEffectiveImage(fd, draftPixelErase ? draft : nullptr);
-        cachedFrameBmp_ = CanvasRenderer::createBitmapFromBuffer(rt_.Get(), eff);
+    if (!cachedFrameBmp_ || cachedFrameIdx_ != idx || cachedFrameRev_ != fd.revision() ||
+        draftPixelErase || cachedTransformCutoutSig_ != trCutSig) {
+        const Annotation* baseDraft = (draftPixelErase || freeTransform_.isActive()) ? draft : nullptr;
+        cachedEffectiveImg_ = CanvasRenderer::buildEffectiveImage(fd, baseDraft, freeTransform_.editingExistingId());
+        cachedFrameBmp_ = CanvasRenderer::createBitmapFromBuffer(rt_.Get(), cachedEffectiveImg_);
         cachedFrameIdx_ = idx;
         cachedFrameRev_ = fd.revision();
+        cachedTransformCutoutSig_ = trCutSig;
 
         cachedOnionBmp_.Reset();
         if (onionSkin_ && doc_.frameCount() > 1) {
@@ -614,45 +680,64 @@ void EditorWindow::ensureCachedBitmaps() {
 }
 
 D2D1_RECT_F EditorWindow::reviewBannerRect() const noexcept {
-    const float top = EditorToolbar::kTotalH;
+    const float top = kChromeTopH;
     return D2D1::RectF(0.0f, top, static_cast<float>(clientW_), top + review_.bannerHeight(activePausedReview()));
 }
 
 D2D1_RECT_F EditorWindow::recentsPanelRect() const noexcept {
-    const float top = EditorToolbar::kTotalH + review_.bannerHeight(activePausedReview());
+    const float top = kChromeTopH + review_.bannerHeight(activePausedReview());
     const float bottom = static_cast<float>(clientH_) - kStatusBarH;
     return D2D1::RectF(0.0f, top, showRecentsPanel_ ? RecentCapturesPanel::kWidth : 0.0f, std::max(top + 20.0f, bottom));
 }
 
+D2D1_RECT_F EditorWindow::layersPanelRect() const noexcept {
+    const float top = kChromeTopH + review_.bannerHeight(activePausedReview());
+    const float bottom = static_cast<float>(clientH_) - kStatusBarH;
+    const float right = static_cast<float>(clientW_);
+    const float left = showLayersPanel_ ? std::max(0.0f, right - LayersPanel::kWidth) : right;
+    return D2D1::RectF(left, top, right, std::max(top + 20.0f, bottom));
+}
+
 D2D1_RECT_F EditorWindow::canvasViewport() const noexcept {
     const float left = showRecentsPanel_ ? RecentCapturesPanel::kWidth : 0.0f;
-    const float top = EditorToolbar::kTotalH + review_.bannerHeight(activePausedReview());
+    const float rightLimit = showLayersPanel_
+        ? std::max(left + 20.0f, static_cast<float>(clientW_) - LayersPanel::kWidth)
+        : std::max(left + 20.0f, static_cast<float>(clientW_));
+    const float top = kChromeTopH + review_.bannerHeight(activePausedReview());
     const float bottom = static_cast<float>(clientH_) - kStatusBarH - (doc_.frameCount() > 1 ? FilmstripBar::kHeight : 0.0f);
-    return D2D1::RectF(left, top, std::max(left + 20.0f, static_cast<float>(clientW_)), std::max(top + 20.0f, bottom));
+    return D2D1::RectF(left, top, rightLimit, std::max(top + 20.0f, bottom));
 }
 
 float EditorWindow::currentSplitScreenX() const noexcept {
     if (doc_.empty()) return canvasViewport().left;
-    const float imgX = static_cast<float>(doc_.activeFrame().image().width) * review_.splitWipeRatio();
+    const float imgX = static_cast<float>(doc_.activeFrame().displayWidth()) * review_.splitWipeRatio();
     return imageToScreen({imgX, 0.0f}).x;
 }
 
 D2D1_RECT_F EditorWindow::filmstripRect() const noexcept {
     const float left = showRecentsPanel_ ? RecentCapturesPanel::kWidth : 0.0f;
+    const float rightLimit = showLayersPanel_
+        ? std::max(left + 20.0f, static_cast<float>(clientW_) - LayersPanel::kWidth)
+        : std::max(left + 20.0f, static_cast<float>(clientW_));
     const float bottom = static_cast<float>(clientH_) - kStatusBarH;
-    return D2D1::RectF(left, bottom - FilmstripBar::kHeight, std::max(left + 20.0f, static_cast<float>(clientW_)), bottom);
+    return D2D1::RectF(left, bottom - FilmstripBar::kHeight, rightLimit, bottom);
 }
 
 Vec2 EditorWindow::screenToImage(float sx, float sy) const noexcept {
-    const int w = doc_.empty() ? 1 : doc_.activeFrame().image().width;
-    const int h = doc_.empty() ? 1 : doc_.activeFrame().image().height;
+    const int w = doc_.empty() ? 1 : doc_.activeFrame().displayWidth();
+    const int h = doc_.empty() ? 1 : doc_.activeFrame().displayHeight();
     return viewport_.screenToImage(sx, sy, canvasViewport(), w, h);
 }
 
 Vec2 EditorWindow::imageToScreen(Vec2 img) const noexcept {
-    const int w = doc_.empty() ? 1 : doc_.activeFrame().image().width;
-    const int h = doc_.empty() ? 1 : doc_.activeFrame().image().height;
+    const int w = doc_.empty() ? 1 : doc_.activeFrame().displayWidth();
+    const int h = doc_.empty() ? 1 : doc_.activeFrame().displayHeight();
     return viewport_.imageToScreen(img, canvasViewport(), w, h);
+}
+
+TransformViewport EditorWindow::buildTransformViewport() const noexcept {
+    const Vec2 origin = imageToScreen({0.0f, 0.0f});
+    return TransformViewport{viewport_.zoom(), origin.x, origin.y, canvasViewport()};
 }
 
 ToolbarState EditorWindow::buildToolbarState() const noexcept {
@@ -668,6 +753,8 @@ ToolbarState EditorWindow::buildToolbarState() const noexcept {
     s.textBold = tools_.textBold();
     s.textBackdrop = tools_.textBackdrop();
     s.eraserMode = tools_.eraserMode();
+    s.cloneSoftness = tools_.cloneSoftness();
+    s.hasCloneSource = tools_.hasCloneSource();
     s.applyAllFrames = tools_.applyAllFrames();
     if (!doc_.empty()) s.tearBorder = doc_.activeFrame().tearBorder();
     s.canUndo = doc_.canUndo() || docHistory_.canUndoSwap();
@@ -677,9 +764,38 @@ ToolbarState EditorWindow::buildToolbarState() const noexcept {
     s.hasRegionSelection = tools_.hasRegionSelection();
     s.regionSelection = tools_.regionSelection();
     s.recentsOpen = showRecentsPanel_;
+    s.layersOpen = showLayersPanel_;
     s.zoom = viewport_.zoom();
     s.showPixelGrid = showPixelGrid_;
+    s.config = toolbarConfig_;
+    s.hasDocument = !doc_.empty();
+    s.hasImageTransform = !doc_.empty() && !doc_.activeFrame().transform().isIdentity();
+    s.canPasteImage = Exporter::clipboardHasImage();
+    s.isFullscreen = isFullscreen_;
+    s.freeTransformActive = freeTransform_.isActive();
+    s.freeTransformCutMode = freeTransform_.isCutSource();
+    s.freeTransformLockAspect = freeTransform_.isLockAspect();
+    s.freeTransformAngleDeg = freeTransform_.angleDeg();
     return s;
+}
+
+MenuBarState EditorWindow::buildMenuBarState() const noexcept {
+    MenuBarState m;
+    m.hasDocument = !doc_.empty();
+    m.isMultiFrame = doc_.frameCount() > 1;
+    m.canUndo = doc_.canUndo() || docHistory_.canUndoSwap();
+    m.canRedo = doc_.canRedo() || docHistory_.canRedoSwap();
+    m.hasRegionSelection = tools_.hasRegionSelection();
+    m.hasAnnotationSelected = tools_.selectedAnnotationId().has_value();
+    m.hasImageTransform = !doc_.empty() && !doc_.activeFrame().transform().isIdentity();
+    m.canPasteImage = Exporter::clipboardHasImage();
+    m.showPixelGrid = showPixelGrid_;
+    m.recentsOpen = showRecentsPanel_;
+    m.layersOpen = showLayersPanel_;
+    m.isFullscreen = isFullscreen_;
+    m.hasGallery = hasFolderGallery_ && doc_.frameCount() <= 1;
+    m.galleryPosition = galleryPositionLabel_;
+    return m;
 }
 
 void EditorWindow::applyOutcome(const ToolEventOutcome& outcome) {
@@ -696,8 +812,7 @@ void EditorWindow::applyOutcome(const ToolEventOutcome& outcome) {
     }
     if (outcome.invalidateBitmap) invalidateBitmapCache();
     if (outcome.zoomFitRequested && !doc_.empty()) {
-        const auto& img = doc_.activeFrame().image();
-        viewport_.zoomToFit(canvasViewport(), img.width, img.height);
+        viewport_.zoomToFit(canvasViewport(), doc_.activeFrame().displayWidth(), doc_.activeFrame().displayHeight());
     }
     if (outcome.titleChanged) updateWindowTitle();
     if (!outcome.toastMessage.empty()) showToast(outcome.toastMessage);
@@ -722,15 +837,21 @@ void EditorWindow::updateWindowTitle() {
         SetWindowTextW(hwnd_, L"FastSnip Editor — Recent Captures");
         return;
     }
-    const auto& img = doc_.activeFrame().image();
+    const auto& fd = doc_.activeFrame();
+    const int dw = fd.displayWidth();
+    const int dh = fd.displayHeight();
     std::wostringstream oss;
     if (review_.isActive() && review_.session()) {
-        oss << L"FastSnip Review — " << review_.session()->title << L"  (" << img.width << L"×" << img.height << L")";
+        oss << L"FastSnip Review — " << review_.session()->title << L"  (" << dw << L"×" << dh << L")";
+    } else if (doc_.isExternalViewerFile()) {
+        oss << L"FastSnip Viewer — " << dw << L"×" << dh;
     } else {
-        oss << L"FastSnip Editor — " << img.width << L"×" << img.height;
+        oss << L"FastSnip Editor — " << dw << L"×" << dh;
     }
     if (doc_.frameCount() > 1) {
         oss << L"  [Frame " << (doc_.activeIndex() + 1) << L" / " << doc_.frameCount() << L"]";
+    } else if (hasFolderGallery_ && !galleryPositionLabel_.empty()) {
+        oss << L"  [" << galleryPositionLabel_ << L"]";
     }
     if (!backedFilePath_.empty()) {
         oss << L"  •  " << std::filesystem::path(backedFilePath_).filename().wstring();
@@ -753,6 +874,8 @@ void EditorWindow::render() {
     ensureRenderTarget();
     if (!rt_) return;
 
+    const MenuBarState mbState = buildMenuBarState();
+    menuBar_.layout(static_cast<float>(clientW_), mbState);
     const ToolbarState tbState = buildToolbarState();
     toolbar_.layout(static_cast<float>(clientW_), tbState);
     const auto& pal = EditorPalette::current();
@@ -776,24 +899,30 @@ void EditorWindow::render() {
             ComPtr<ID2D1SolidColorBrush> sh;
             rt_->CreateSolidColorBrush(pal.canvasShadow, &sh);
             const float pad = 4.0f / std::max(0.25f, z);
-            rt_->FillRectangle(D2D1::RectF(pad, pad, static_cast<float>(fd.image().width) + pad, static_cast<float>(fd.image().height) + pad), sh.Get());
+            rt_->FillRectangle(D2D1::RectF(pad, pad, static_cast<float>(fd.displayWidth()) + pad, static_cast<float>(fd.displayHeight()) + pad), sh.Get());
         }
 
         RenderOptions ro;
         ro.drawCheckerboard = true;
         ro.drawPixelGrid = showPixelGrid_;
         ro.zoom = z;
-        ro.selectedAnnotationId = tools_.selectedAnnotationId();
-        ro.activeDraftAnnotation = tools_.activeDraft();
+        ro.selectedAnnotationId = freeTransform_.isActive() ? std::nullopt : tools_.selectedAnnotationId();
+        ro.hiddenAnnotationId = freeTransform_.editingExistingId();
+        ro.activeDraftAnnotation = freeTransform_.isActive() ? freeTransform_.draftAnnotation() : tools_.activeDraft();
+        ro.draftAtBottomOfStack = freeTransform_.isActive() && !freeTransform_.editingExistingId().has_value();
+        ro.overrideAnnotations = (freeTransform_.isActive() && !freeTransform_.liveCompanionAnnotations().empty())
+            ? &freeTransform_.liveCompanionAnnotations()
+            : nullptr;
         ro.editingTextId = tools_.editingTextId();
         ro.showTextCaret = tools_.caretVisible();
+        ro.cachedEffectiveImage = cachedEffectiveImg_.isValid() ? &cachedEffectiveImg_ : nullptr;
         ro.onionSkinOpacity = onionSkin_ ? 0.35f : 0.0f;
         ro.checkerLight = pal.checkerLight;
         ro.checkerDark = pal.checkerDark;
 
         if (review_.isSplitWipeActive() && doc_.frameCount() >= 2 && cachedCompareBmp_) {
-            const float imgW = static_cast<float>(fd.image().width);
-            const float imgH = static_cast<float>(fd.image().height);
+            const float imgW = static_cast<float>(fd.displayWidth());
+            const float imgH = static_cast<float>(fd.displayHeight());
             const float splitImgX = imgW * review_.splitWipeRatio();
             const size_t cmpIdx = review_.compareBeforeFrameIndex(doc_);
             RenderOptions roLeft = ro;
@@ -818,6 +947,10 @@ void EditorWindow::render() {
         }
         chrome_.renderCanvasToolOverlays(rt_.Get(), fd, tools_, z);
         rt_->SetTransform(prevXform);
+
+        if (freeTransform_.isActive() || freeTransform_.isDraggingRegionPick()) {
+            transformOverlay_.render(rt_.Get(), freeTransform_, buildTransformViewport(), transformCaretVisible_, shiftHeld_, altHeld_, &fd);
+        }
 
         if (review_.isSplitWipeActive() && doc_.frameCount() >= 2) {
             const size_t cmpIdx = review_.compareBeforeFrameIndex(doc_);
@@ -847,7 +980,15 @@ void EditorWindow::render() {
     if (showRecentsPanel_) {
         recentsPanel_.render(rt_.Get(), recentsPanelRect());
     }
+    if (showLayersPanel_) {
+        layersPanel_.render(
+            rt_.Get(),
+            layersPanelRect(),
+            doc_.empty() ? nullptr : &doc_.activeFrame(),
+            freeTransform_.isActive() ? freeTransform_.editingExistingId() : tools_.selectedAnnotationId());
+    }
     toolbar_.render(rt_.Get(), tbState);
+    menuBar_.renderBar(rt_.Get(), mbState);
     const ReviewSessionSnapshot* pausedRev = activePausedReview();
     if (review_.isActive() || pausedRev != nullptr) {
         const auto br = reviewBannerRect();
@@ -859,10 +1000,14 @@ void EditorWindow::render() {
     chrome_.renderStatusBar(rt_.Get(), doc_, tools_, chromeState);
     chrome_.renderResizeGrip(rt_.Get(), chromeState);
     chrome_.renderToast(rt_.Get(), chromeState);
-    toolbar_.renderTooltip(rt_.Get(), static_cast<float>(clientW_));
-    if (showRecentsPanel_) {
-        recentsPanel_.renderTooltip(rt_.Get(), recentsPanelRect(), static_cast<float>(clientW_));
+    if (!menuBar_.isDropdownOpen() && !toolbarMenu_.isOpen()) {
+        toolbar_.renderTooltip(rt_.Get(), static_cast<float>(clientW_));
+        if (showRecentsPanel_) {
+            recentsPanel_.renderTooltip(rt_.Get(), recentsPanelRect(), static_cast<float>(clientW_));
+        }
     }
+    menuBar_.renderOpenDropdown(rt_.Get());
+    toolbarMenu_.render(rt_.Get());
 
     if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
         invalidateBitmapCache();
@@ -877,10 +1022,10 @@ EditorChromeState EditorWindow::buildChromeState() const noexcept {
     s.clientW = clientW_;
     s.clientH = clientH_;
     s.statusBarH = kStatusBarH;
-    s.toolbarTotalH = EditorToolbar::kTotalH;
+    s.toolbarTotalH = kChromeTopH;
     s.canvasViewport = canvasViewport();
     s.zoom = viewport_.zoom();
-    s.isZoomedWindow = hwnd_ && IsZoomed(hwnd_) != FALSE;
+    s.isZoomedWindow = isFullscreen_ || (hwnd_ && IsZoomed(hwnd_) != FALSE);
     s.isPanning = viewport_.isPanning();
     s.spaceDown = viewport_.isSpaceDown();
     s.isBrushSizingDrag = isBrushSizingDrag_;
@@ -892,25 +1037,169 @@ EditorChromeState EditorWindow::buildChromeState() const noexcept {
     s.cursorScreenY = cursorScreenY_;
     s.cursorImgX = cursorImgX_;
     s.cursorImgY = cursorImgY_;
+    s.effectiveSampleImage = cachedEffectiveImg_.isValid() ? &cachedEffectiveImg_ : nullptr;
+    if (!doc_.empty()) {
+        const Vec2 curImg = screenToImage(cursorScreenX_, cursorScreenY_);
+        if (auto srcImg = tools_.cloneSourcePreviewPoint(curImg)) {
+            const Vec2 srcScr = imageToScreen(*srcImg);
+            s.hasCloneSourceScreen = true;
+            s.cloneSourceScreenX = srcScr.x;
+            s.cloneSourceScreenY = srcScr.y;
+        }
+    }
+    if (hasFolderGallery_ && doc_.frameCount() <= 1) {
+        s.galleryPosition = galleryPositionLabel_;
+    }
     if (!toastText_.empty() && GetTickCount() <= toastExpireTick_) {
         s.toastText = toastText_;
     }
+    s.shiftHeld = shiftHeld_;
+    s.ctrlHeld = ctrlHeld_;
+    s.altHeld = altHeld_;
+
+    EditorModifierContext modCtx;
+    modCtx.hasDocument = !doc_.empty();
+    modCtx.activeTool = tools_.activeTool();
+    modCtx.selectedAnnotationKind = tools_.selectedAnnotationKind(doc_);
+    modCtx.hasAdjustableControlSize = modCtx.hasDocument && tools_.hasAdjustableControlSize(doc_);
+    modCtx.freeTransformActive = freeTransform_.isActive();
+    modCtx.freeTransformEditingField = freeTransform_.isEditingField();
+    modCtx.freeTransformLockAspect = freeTransform_.isLockAspect();
+    modCtx.freeTransformHandle = freeTransform_.isDraggingHandle()
+        ? freeTransform_.activeHandle()
+        : freeTransform_.hoveredHandle();
+    modCtx.isDrawingOrReshaping = tools_.isDrawing();
+    modCtx.shiftHeld = shiftHeld_;
+    modCtx.ctrlHeld = ctrlHeld_;
+    modCtx.altHeld = altHeld_;
+    modCtx.spaceHeld = viewport_.isSpaceDown();
+    s.activeModifiers = resolveEditorModifierBadges(modCtx);
     return s;
+}
+
+bool EditorWindow::syncModifierStates() noexcept {
+    const bool s = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+    const bool c = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    const bool a = (GetKeyState(VK_MENU) & 0x8000) != 0;
+    const bool changed = (s != shiftHeld_) || (c != ctrlHeld_) || (a != altHeld_);
+    shiftHeld_ = s;
+    ctrlHeld_ = c;
+    altHeld_ = a;
+    return changed;
 }
 
 bool EditorWindow::toggleRecentsPanel() {
     showRecentsPanel_ = !showRecentsPanel_;
     if (!doc_.empty()) {
-        const auto& img = doc_.activeFrame().image();
-        viewport_.onViewportResized(canvasViewport(), img.width, img.height);
+        viewport_.onViewportResized(canvasViewport(), doc_.activeFrame().displayWidth(), doc_.activeFrame().displayHeight());
     }
     if (showRecentsPanel_ && onRequestRecentsRefresh_) onRequestRecentsRefresh_();
     render();
     return showRecentsPanel_;
 }
 
+bool EditorWindow::toggleLayersPanel() {
+    showLayersPanel_ = !showLayersPanel_;
+    if (!doc_.empty()) {
+        viewport_.onViewportResized(canvasViewport(), doc_.activeFrame().displayWidth(), doc_.activeFrame().displayHeight());
+    }
+    render();
+    return showLayersPanel_;
+}
+
+void EditorWindow::handleLayerPanelAction(const LayerPanelAction& action) {
+    if (action.kind == LayerPanelActionKind::ClosePanel) {
+        toggleLayersPanel();
+        return;
+    }
+    if (doc_.empty() || action.kind == LayerPanelActionKind::None) return;
+
+    commitActiveFreeTransformIfNeeded();
+    applyOutcome(tools_.commitTextEdit(doc_));
+
+    auto& fd = doc_.activeFrame();
+    switch (action.kind) {
+        case LayerPanelActionKind::SelectLayer:
+            if (tools_.selectAnnotationById(doc_, action.layerId)) {
+                render();
+            }
+            return;
+        case LayerPanelActionKind::EditTransformLayer:
+            if (freeTransform_.beginFromExistingAnnotation(fd, action.layerId)) {
+                ToolEventOutcome out;
+                tools_.setActiveTool(doc_, ToolKind::Transform, out);
+                invalidateBitmapCache();
+                showToast(L"Re-opened Free Transform on lossless original patch");
+            }
+            return;
+        case LayerPanelActionKind::ToggleVisibility: {
+            if (const Annotation* cur = fd.findAnnotation(action.layerId)) {
+                const bool nextVis = !cur->visible;
+                doc_.pushUndoSingleFrame(doc_.activeIndex());
+                if (doc_.activeFrame().setAnnotationVisible(action.layerId, nextVis)) {
+                    invalidateBitmapCache();
+                    render();
+                }
+            }
+            return;
+        }
+        case LayerPanelActionKind::DeleteLayer: {
+            doc_.pushUndoSingleFrame(doc_.activeIndex());
+            if (doc_.activeFrame().removeAnnotation(action.layerId)) {
+                if (tools_.selectedAnnotationId().has_value() && *tools_.selectedAnnotationId() == action.layerId) {
+                    tools_.clearSelectionAndTransientState();
+                }
+                invalidateBitmapCache();
+                showToast(L"Deleted layer (Ctrl+Z to undo)");
+            }
+            return;
+        }
+        case LayerPanelActionKind::MoveUp:
+        case LayerPanelActionKind::MoveDown: {
+            const int delta = (action.kind == LayerPanelActionKind::MoveUp) ? +1 : -1;
+            doc_.pushUndoSingleFrame(doc_.activeIndex());
+            if (doc_.activeFrame().moveAnnotationLayer(action.layerId, delta)) {
+                invalidateBitmapCache();
+                render();
+            }
+            return;
+        }
+        case LayerPanelActionKind::ReorderLayer: {
+            doc_.pushUndoSingleFrame(doc_.activeIndex());
+            if (doc_.activeFrame().moveAnnotationToIndex(action.layerId, action.targetDocIndex)) {
+                invalidateBitmapCache();
+                render();
+            }
+            return;
+        }
+        case LayerPanelActionKind::DuplicateLayer: {
+            doc_.pushUndoSingleFrame(doc_.activeIndex());
+            if (auto newId = doc_.activeFrame().duplicateAnnotation(action.layerId)) {
+                const CanvasExpansion exp = doc_.activeFrame().expandCanvasToFitAnnotations(8);
+                if (exp.expanded()) {
+                    viewport_.compensateCanvasExpansion(exp.padLeft, exp.padTop, exp.padRight, exp.padBottom);
+                }
+                tools_.selectAnnotationById(doc_, *newId);
+                invalidateBitmapCache();
+                showToast(L"Duplicated layer");
+            }
+            return;
+        }
+        default:
+            return;
+    }
+}
+
 void EditorWindow::openSettingsDialog() {
     if (onOpenSettings_) onOpenSettings_();
+}
+
+void EditorWindow::requestNewCapture() {
+    if (onNewCapture_) onNewCapture_();
+}
+
+void EditorWindow::requestCheckUpdates() {
+    if (onCheckUpdates_) onCheckUpdates_();
 }
 
 void EditorWindow::requestOpenDocumentPath(const std::wstring& path) {
@@ -920,11 +1209,58 @@ void EditorWindow::requestOpenDocumentPath(const std::wstring& path) {
     }
 }
 
+void EditorWindow::loadPastedDocument(CaptureDocument doc) {
+    if (doc.empty()) return;
+    openDocument(std::move(doc), false, L"");
+    showToast(L"Pasted image from clipboard");
+}
+
+void EditorWindow::toggleFullscreen() {
+    if (!hwnd_) return;
+    menuBar_.dismiss();
+    if (!isFullscreen_) {
+        preFullscreenStyle_ = static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_STYLE));
+        preFullscreenExStyle_ = static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_EXSTYLE));
+        preFullscreenPlacement_.length = sizeof(WINDOWPLACEMENT);
+        GetWindowPlacement(hwnd_, &preFullscreenPlacement_);
+        HMONITOR mon = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{sizeof(mi)};
+        GetMonitorInfoW(mon, &mi);
+        isFullscreen_ = true;
+        SetWindowLongPtrW(hwnd_, GWL_STYLE, preFullscreenStyle_ & ~WS_OVERLAPPEDWINDOW);
+        SetWindowPos(
+            hwnd_, HWND_TOP,
+            mi.rcMonitor.left, mi.rcMonitor.top,
+            mi.rcMonitor.right - mi.rcMonitor.left,
+            mi.rcMonitor.bottom - mi.rcMonitor.top,
+            SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    } else {
+        isFullscreen_ = false;
+        SetWindowLongPtrW(hwnd_, GWL_STYLE, preFullscreenStyle_);
+        SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, preFullscreenExStyle_);
+        SetWindowPlacement(hwnd_, &preFullscreenPlacement_);
+        SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    }
+    if (!doc_.empty()) {
+        viewport_.onViewportResized(canvasViewport(), doc_.activeFrame().displayWidth(), doc_.activeFrame().displayHeight());
+    }
+    render();
+}
+
+void EditorWindow::navigateGallery(int delta) {
+    if (onGalleryNavigate_) onGalleryNavigate_(delta);
+}
+
 void EditorWindow::zoomStepCentered(float factor) {
     if (doc_.empty()) return;
     const auto vp = canvasViewport();
-    const auto& img = doc_.activeFrame().image();
-    viewport_.setZoomCentered(viewport_.zoom() * factor, (vp.left + vp.right) * 0.5f, (vp.top + vp.bottom) * 0.5f, vp, img.width, img.height);
+    viewport_.setZoomCentered(
+        viewport_.zoom() * factor,
+        (vp.left + vp.right) * 0.5f,
+        (vp.top + vp.bottom) * 0.5f,
+        vp,
+        doc_.activeFrame().displayWidth(),
+        doc_.activeFrame().displayHeight());
     render();
 }
 
@@ -935,8 +1271,7 @@ void EditorWindow::resetZoom100() {
 
 void EditorWindow::fitCanvasToWindow() {
     if (!doc_.empty()) {
-        const auto& img = doc_.activeFrame().image();
-        viewport_.zoomToFit(canvasViewport(), img.width, img.height);
+        viewport_.zoomToFit(canvasViewport(), doc_.activeFrame().displayWidth(), doc_.activeFrame().displayHeight());
     }
     render();
 }
@@ -960,6 +1295,162 @@ void EditorWindow::togglePlayback() {
 
 void EditorWindow::setSpacePanHeld(bool down) {
     if (down) viewport_.setSpaceDown();
+}
+
+void EditorWindow::handleToolbarMenuAction(const ToolbarMenuAction& action) {
+    auto persist = [&](const std::wstring& toast) {
+        if (onToolbarConfigChanged_) onToolbarConfigChanged_(toolbarConfig_);
+        showToast(toast);
+    };
+    switch (action.kind) {
+        case ToolbarMenuActionKind::HideSlot:
+            if (action.slot != ToolbarSlot::None) {
+                toolbarConfig_.setSlotVisible(action.slot, false);
+                const std::wstring name = ToolbarConfig::slotDisplayName(action.slot);
+                persist(L"Hidden \"" + name + L"\" (right-click toolbar to restore)");
+            }
+            return;
+        case ToolbarMenuActionKind::ToggleSlot:
+            if (action.slot != ToolbarSlot::None) {
+                const bool next = !toolbarConfig_.isSlotVisible(action.slot);
+                toolbarConfig_.setSlotVisible(action.slot, next);
+                const std::wstring name = ToolbarConfig::slotDisplayName(action.slot);
+                persist((next ? L"Added \"" : L"Hidden \"") + name + L"\" on toolbar");
+            }
+            return;
+        case ToolbarMenuActionKind::ShowAllEditingIcons:
+            toolbarConfig_ = ToolbarConfig::allEditingVisible();
+            persist(L"All editing icons shown on toolbar");
+            return;
+        case ToolbarMenuActionKind::RestoreDefaults:
+            toolbarConfig_ = ToolbarConfig::defaults();
+            persist(L"Toolbar restored to defaults");
+            return;
+        case ToolbarMenuActionKind::OpenCustomizeSettings:
+            if (onOpenToolbarSettings_) onOpenToolbarSettings_();
+            else if (onOpenSettings_) onOpenSettings_();
+            return;
+    }
+}
+
+void EditorWindow::startFreeTransform(bool wholeImageFallback) {
+    if (doc_.empty()) return;
+    applyOutcome(tools_.commitTextEdit(doc_));
+
+    bool started = freeTransform_.isActive();
+    if (!started) {
+        if (auto selId = tools_.selectedAnnotationId()) {
+            const Annotation* sel = doc_.activeFrame().findAnnotation(*selId);
+            if (sel && sel->kind == AnnotationKind::TransformedRegion) {
+                started = freeTransform_.beginFromExistingAnnotation(doc_.activeFrame(), *selId);
+            }
+        }
+        if (!started && tools_.hasRegionSelection() && !tools_.regionSelection().isEmpty()) {
+            started = freeTransform_.beginFromRegion(doc_.activeFrame(), tools_.regionSelection(), true);
+        }
+        if (!started && wholeImageFallback) {
+            started = freeTransform_.beginFromWholeImage(doc_.activeFrame(), true);
+        }
+    }
+
+    ToolEventOutcome out;
+    tools_.setActiveTool(doc_, ToolKind::Transform, out);
+    applyOutcome(out);
+    invalidateBitmapCache();
+    if (started) {
+        if (freeTransform_.partialOverlapCount() > 0) {
+            const size_t pc = freeTransform_.partialOverlapCount();
+            showToast(L"⚠ Partial overlap: " + std::to_wstring(pc) +
+                      (pc == 1 ? L" annotation kept untouched on top" : L" annotations kept untouched on top"));
+        } else if (freeTransform_.includedAnnotationCount() > 0) {
+            const size_t ic = freeTransform_.includedAnnotationCount();
+            showToast(L"Free Transform + " + std::to_wstring(ic) +
+                      (ic == 1 ? L" annotation included (Enter: Apply, Esc: Cancel)"
+                               : L" annotations included (Enter: Apply, Esc: Cancel)"));
+        } else {
+            showToast(L"Free Transform — drag handles or click ∠/X/Y/W/H boxes (Enter: Apply, Esc: Cancel)");
+        }
+    } else {
+        showToast(L"Drag a region to rotate/scale/move — or click Transform Whole Image");
+    }
+}
+
+void EditorWindow::handleFreeTransformToolbarAction(ToolbarActionKind kind) {
+    if (doc_.empty()) return;
+    switch (kind) {
+        case ToolbarActionKind::TransformApply:
+            commitActiveFreeTransformIfNeeded();
+            return;
+        case ToolbarActionKind::TransformCancel:
+            cancelActiveFreeTransform();
+            return;
+        case ToolbarActionKind::TransformToggleCutMode:
+            freeTransform_.setCutSource(!freeTransform_.isCutSource());
+            render();
+            return;
+        case ToolbarActionKind::TransformToggleLockAspect:
+            freeTransform_.setLockAspect(!freeTransform_.isLockAspect());
+            render();
+            return;
+        case ToolbarActionKind::TransformRotateMinus90:
+            freeTransform_.nudgeAngleDeg(-90.0f);
+            render();
+            return;
+        case ToolbarActionKind::TransformRotateZero:
+            freeTransform_.setAngleDeg(0.0f);
+            render();
+            return;
+        case ToolbarActionKind::TransformRotatePlus90:
+            freeTransform_.nudgeAngleDeg(90.0f);
+            render();
+            return;
+        case ToolbarActionKind::TransformReset:
+            freeTransform_.resetTransformValues();
+            render();
+            return;
+        case ToolbarActionKind::TransformWholeImage:
+            if (freeTransform_.beginFromWholeImage(doc_.activeFrame(), freeTransform_.isCutSource())) {
+                invalidateBitmapCache();
+                if (freeTransform_.includedAnnotationCount() > 0) {
+                    const size_t ic = freeTransform_.includedAnnotationCount();
+                    showToast(L"Transforming whole image + " + std::to_wstring(ic) +
+                              (ic == 1 ? L" annotation as live vector" : L" annotations as live vectors"));
+                } else {
+                    showToast(L"Transforming whole image — drag handles or edit ∠/X/Y/W/H boxes");
+                }
+            }
+            return;
+        default:
+            return;
+    }
+}
+
+bool EditorWindow::commitActiveFreeTransformIfNeeded() {
+    if (!freeTransform_.isActive() || doc_.empty()) return false;
+    doc_.pushUndoSingleFrame(doc_.activeIndex());
+    freeTransform_.commit(doc_.activeFrame());
+    KillTimer(hwnd_, kTimerCaret);
+
+    const CanvasExpansion exp = doc_.activeFrame().expandCanvasToFitAnnotations(8);
+    if (exp.expanded()) {
+        viewport_.compensateCanvasExpansion(exp.padLeft, exp.padTop, exp.padRight, exp.padBottom);
+    }
+
+    ToolEventOutcome out;
+    tools_.setActiveTool(doc_, ToolKind::Select, out);
+    invalidateBitmapCache();
+    updateWindowTitle();
+    showToast(L"Free Transform applied (Ctrl+Z to undo)");
+    return true;
+}
+
+bool EditorWindow::cancelActiveFreeTransform() {
+    if (!freeTransform_.isActive() && !freeTransform_.isDraggingRegionPick()) return false;
+    freeTransform_.cancel();
+    KillTimer(hwnd_, kTimerCaret);
+    invalidateBitmapCache();
+    showToast(L"Transform cancelled");
+    return true;
 }
 
 LRESULT CALLBACK EditorWindow::wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -1026,8 +1517,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             clientH_ = newH;
             if (rt_) rt_->Resize(D2D1::SizeU(static_cast<UINT32>(clientW_), static_cast<UINT32>(clientH_)));
             if (!doc_.empty()) {
-                const auto& img = doc_.activeFrame().image();
-                viewport_.onViewportResized(canvasViewport(), img.width, img.height);
+                viewport_.onViewportResized(canvasViewport(), doc_.activeFrame().displayWidth(), doc_.activeFrame().displayHeight());
             }
             render();
             return 0;
@@ -1040,9 +1530,14 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         case WM_TIMER:
-            if (wParam == kTimerCaret && tools_.editingTextId().has_value()) {
-                tools_.toggleCaretBlink();
-                render();
+            if (wParam == kTimerCaret) {
+                if (tools_.editingTextId().has_value()) {
+                    tools_.toggleCaretBlink();
+                    render();
+                } else if (freeTransform_.isEditingField()) {
+                    transformCaretVisible_ = !transformCaretVisible_;
+                    render();
+                }
             } else if (wParam == kTimerToast) {
                 KillTimer(hwnd_, kTimerToast);
                 toastText_.clear();
@@ -1059,15 +1554,22 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         case WM_ACTIVATE:
             if (LOWORD(wParam) == WA_INACTIVE) {
+                menuBar_.dismiss();
+                toolbarMenu_.dismiss();
                 isBrushSizingDrag_ = false;
+                shiftHeld_ = false;
+                ctrlHeld_ = false;
+                altHeld_ = false;
                 tools_.endContinuousStrokeEdit();
                 viewport_.resetTransient();
+                render();
             }
             return 0;
         case WM_CAPTURECHANGED:
             if (reinterpret_cast<HWND>(lParam) != hwnd_) {
                 isBrushSizingDrag_ = false;
                 tools_.endContinuousStrokeEdit();
+                freeTransform_.onMouseUp();
                 viewport_.endPan();
             }
             return 0;
@@ -1080,10 +1582,17 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (delta == 0) return 0;
 
             const auto recRect = recentsPanelRect();
+            const auto layRect = layersPanelRect();
             const auto filmRect = filmstripRect();
             auto ptInRect = [](float x, float y, D2D1_RECT_F r) {
                 return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
             };
+            if (showLayersPanel_ && ptInRect(mx, my, layRect)) {
+                if (layersPanel_.onMouseWheel(delta, mx, my, layRect, doc_.empty() ? nullptr : &doc_.activeFrame())) {
+                    render();
+                }
+                return 0;
+            }
 
             EditorWheelInput wi;
             wi.hasDocument = !doc_.empty();
@@ -1115,13 +1624,15 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                     render();
                     return 0;
                 case EditorWheelAction::ZoomCanvas: {
-                    const auto& img = doc_.activeFrame().image();
                     const auto vp = canvasViewport();
                     const float ax = std::clamp(mx, vp.left, vp.right);
                     const float ay = std::clamp(my, vp.top, vp.bottom);
                     const float notches = static_cast<float>(delta) / static_cast<float>(WHEEL_DELTA);
                     const float factor = std::pow(1.18f, notches);
-                    viewport_.setZoomCentered(viewport_.zoom() * factor, ax, ay, vp, img.width, img.height);
+                    viewport_.setZoomCentered(
+                        viewport_.zoom() * factor, ax, ay, vp,
+                        doc_.activeFrame().displayWidth(),
+                        doc_.activeFrame().displayHeight());
                     render();
                     return 0;
                 }
@@ -1133,6 +1644,19 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_RBUTTONDOWN: {
             const float mx = static_cast<float>(GET_X_LPARAM(lParam));
             const float my = static_cast<float>(GET_Y_LPARAM(lParam));
+            if (menuBar_.isDropdownOpen()) {
+                menuBar_.dismiss();
+            }
+            if (auto slot = toolbar_.hitTestPrimarySlot(mx, my)) {
+                toolbarMenu_.openAt(mx, my, static_cast<float>(clientW_), static_cast<float>(clientH_), *slot, toolbarConfig_);
+                render();
+                return 0;
+            }
+            if (toolbarMenu_.isOpen()) {
+                toolbarMenu_.dismiss();
+                render();
+                return 0;
+            }
             // Ctrl + Right-Drag horizontal brush/control size resize (verified with live hardware Ctrl state)
             const bool ctrlDown = ((wParam & MK_CONTROL) != 0) && ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0);
             if (ctrlDown && !doc_.empty() && tools_.hasAdjustableControlSize(doc_)) {
@@ -1162,12 +1686,37 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_LBUTTONDBLCLK: {
             const float mx = static_cast<float>(GET_X_LPARAM(lParam));
             const float my = static_cast<float>(GET_Y_LPARAM(lParam));
+            if (showLayersPanel_) {
+                LayerPanelAction lAct;
+                if (layersPanel_.onDoubleClick(mx, my, layersPanelRect(), doc_.empty() ? nullptr : &doc_.activeFrame(), lAct)) {
+                    handleLayerPanelAction(lAct);
+                    return 0;
+                }
+            }
             if (review_.isTileFlagMode() && !doc_.empty()) {
                 const auto vp = canvasViewport();
                 if (mx >= vp.left && mx <= vp.right && my >= vp.top && my <= vp.bottom) {
                     if (auto tileIdx = review_.session()->grid->hitTestTile(screenToImage(mx, my))) {
                         promptTileNoteAt(*tileIdx);
                         return 0;
+                    }
+                }
+            }
+            if (!doc_.empty() && tools_.activeTool() == ToolKind::Select && !freeTransform_.isActive()) {
+                const auto vp = canvasViewport();
+                if (mx >= vp.left && mx <= vp.right && my >= vp.top && my <= vp.bottom) {
+                    const Vec2 imgPt = screenToImage(mx, my);
+                    if (auto hitId = doc_.activeFrame().hitTestTopAnnotation(imgPt, 7.0f / std::max(0.25f, viewport_.zoom()))) {
+                        const Annotation* ann = doc_.activeFrame().findAnnotation(*hitId);
+                        if (ann && ann->kind == AnnotationKind::TransformedRegion) {
+                            if (freeTransform_.beginFromExistingAnnotation(doc_.activeFrame(), *hitId)) {
+                                ToolEventOutcome out;
+                                tools_.setActiveTool(doc_, ToolKind::Transform, out);
+                                invalidateBitmapCache();
+                                showToast(L"Re-opened Free Transform on lossless original patch");
+                                return 0;
+                            }
+                        }
                     }
                 }
             }
@@ -1193,7 +1742,29 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_LBUTTONDOWN: {
             const float mx = static_cast<float>(GET_X_LPARAM(lParam));
             const float my = static_cast<float>(GET_Y_LPARAM(lParam));
-            if (my <= EditorToolbar::kTotalH) {
+            if (toolbarMenu_.isOpen()) {
+                bool tbMenuConsumed = false;
+                if (auto tbAct = toolbarMenu_.onMouseDown(mx, my, tbMenuConsumed)) {
+                    handleToolbarMenuAction(*tbAct);
+                    render();
+                    return 0;
+                }
+                if (tbMenuConsumed) {
+                    render();
+                    return 0;
+                }
+            }
+            bool menuConsumed = false;
+            if (auto mAct = menuBar_.onMouseDown(mx, my, menuConsumed)) {
+                commands_.handleMenuAction(*this, *mAct);
+                render();
+                return 0;
+            }
+            if (menuConsumed) {
+                render();
+                return 0;
+            }
+            if (my <= kChromeTopH) {
                 if (auto act = toolbar_.onMouseDown(mx, my)) {
                     if (act->kind == ToolbarActionKind::Save && review_.isActive()) {
                         finishActiveReview(review_.hasAnyFeedback(doc_) ? ReviewVerdict::NeedsFix : ReviewVerdict::Approve, true);
@@ -1229,6 +1800,22 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
                 return 0;
             }
+            if (showLayersPanel_) {
+                const auto lRect = layersPanelRect();
+                if (mx >= lRect.left && mx <= lRect.right && my >= lRect.top && my <= lRect.bottom) {
+                    LayerPanelAction lAct;
+                    if (layersPanel_.onMouseDown(
+                            mx, my, lRect,
+                            doc_.empty() ? nullptr : &doc_.activeFrame(),
+                            freeTransform_.isActive() ? freeTransform_.editingExistingId() : tools_.selectedAnnotationId(),
+                            lAct)) {
+                        if (lAct.kind != LayerPanelActionKind::None) {
+                            handleLayerPanelAction(lAct);
+                        }
+                    }
+                    return 0;
+                }
+            }
             if (doc_.frameCount() > 1 && my >= filmstripRect().top && my <= filmstripRect().bottom && mx >= filmstripRect().left) {
                 if (auto act = filmstrip_.onClick(mx, my, doc_, filmstripRect())) commands_.handleFilmstripAction(*this, *act);
                 return 0;
@@ -1262,7 +1849,30 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                     return 0;
                 }
             }
-            applyOutcome(tools_.onPointerDown(doc_, screenToImage(mx, my), viewport_.zoom(), (GetKeyState(VK_SHIFT) & 0x8000) != 0));
+            const bool shiftHeld = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            const bool altHeld = (GetKeyState(VK_MENU) & 0x8000) != 0;
+            if (freeTransform_.isActive()) {
+                if (freeTransform_.onMouseDown({mx, my}, buildTransformViewport(), shiftHeld)) {
+                    if (freeTransform_.isDraggingHandle()) SetCapture(hwnd_);
+                    if (freeTransform_.isEditingField()) {
+                        transformCaretVisible_ = true;
+                        SetTimer(hwnd_, kTimerCaret, 520, nullptr);
+                    } else {
+                        KillTimer(hwnd_, kTimerCaret);
+                    }
+                    render();
+                } else {
+                    commitActiveFreeTransformIfNeeded();
+                }
+                return 0;
+            }
+            if (tools_.activeTool() == ToolKind::Transform) {
+                freeTransform_.beginRegionPick(screenToImage(mx, my));
+                SetCapture(hwnd_);
+                render();
+                return 0;
+            }
+            applyOutcome(tools_.onPointerDown(doc_, screenToImage(mx, my), viewport_.zoom(), shiftHeld, altHeld));
             return 0;
         }
         case WM_MOUSEMOVE: {
@@ -1270,10 +1880,11 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             const float my = static_cast<float>(GET_Y_LPARAM(lParam));
             cursorScreenX_ = mx;
             cursorScreenY_ = my;
+            const bool modChanged = syncModifierStates();
 
             if (review_.isDraggingWipe() && !doc_.empty()) {
                 const Vec2 imgLeft = imageToScreen({0.0f, 0.0f});
-                const float imgScreenW = static_cast<float>(doc_.activeFrame().image().width) * viewport_.zoom();
+                const float imgScreenW = static_cast<float>(doc_.activeFrame().displayWidth()) * viewport_.zoom();
                 review_.updateWipeDrag(mx, imgLeft.x, imgScreenW);
                 render();
                 return 0;
@@ -1286,6 +1897,38 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (viewport_.isPanning()) {
                 viewport_.updatePan(mx, my);
                 render();
+                return 0;
+            }
+            if (freeTransform_.isDraggingHandle() && !doc_.empty()) {
+                const bool shiftHeld = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                const bool altHeld = (GetKeyState(VK_MENU) & 0x8000) != 0;
+                if (freeTransform_.onMouseMove({mx, my}, buildTransformViewport(), shiftHeld, altHeld)) {
+                    render();
+                }
+                return 0;
+            }
+            if (freeTransform_.isDraggingRegionPick() && !doc_.empty()) {
+                freeTransform_.updateRegionPick(
+                    screenToImage(mx, my),
+                    doc_.activeFrame().displayWidth(),
+                    doc_.activeFrame().displayHeight());
+                render();
+                return 0;
+            }
+
+            if (toolbarMenu_.isOpen()) {
+                cursorInCanvas_ = false;
+                if (toolbarMenu_.onMouseMove(mx, my)) render();
+                TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd_, 0};
+                TrackMouseEvent(&tme);
+                return 0;
+            }
+            const bool menuChanged = menuBar_.onMouseMove(mx, my);
+            if (menuBar_.isDropdownOpen()) {
+                cursorInCanvas_ = false;
+                if (menuChanged) render();
+                TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd_, 0};
+                TrackMouseEvent(&tme);
                 return 0;
             }
 
@@ -1302,6 +1945,14 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 return 0;
             }
 
+            const bool wasLayerDrag = layersPanel_.isDraggingReorder();
+            const bool layersChanged = showLayersPanel_ &&
+                                       layersPanel_.onMouseMove(mx, my, layersPanelRect(), doc_.empty() ? nullptr : &doc_.activeFrame());
+            if (layersPanel_.isDraggingReorder()) {
+                if (!wasLayerDrag) SetCapture(hwnd_);
+                if (layersChanged) render();
+                return 0;
+            }
             const bool revBannerChanged = (review_.isActive() || activePausedReview() != nullptr) && review_.onBannerMouseMove(mx, my);
             const bool recChanged = showRecentsPanel_ && recentsPanel_.onMouseMove(mx, my, recentsPanelRect());
             const auto vp = canvasViewport();
@@ -1311,23 +1962,43 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 cursorImgX_ = static_cast<int>(std::floor(imgPt.x));
                 cursorImgY_ = static_cast<int>(std::floor(imgPt.y));
             }
+            const bool ftHoverChanged = freeTransform_.isActive() && cursorInCanvas_ &&
+                                        freeTransform_.updateHover({mx, my}, buildTransformViewport());
             const bool tileHoverChanged = review_.isTileFlagMode() && cursorInCanvas_ && review_.updateHoveredTile(imgPt);
-            const auto out = review_.isTileFlagMode()
+            const auto out = (review_.isTileFlagMode() || freeTransform_.isActive())
                 ? ToolEventOutcome{}
                 : tools_.onPointerMove(doc_, imgPt, (GetKeyState(VK_SHIFT) & 0x8000) != 0);
-            if (out.needsRepaint || tbChanged || revBannerChanged || recChanged || tileHoverChanged || cursorInCanvas_) render();
+            if (out.needsRepaint || modChanged || menuChanged || tbChanged || revBannerChanged || recChanged || layersChanged || tileHoverChanged || ftHoverChanged || cursorInCanvas_) render();
             TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd_, 0};
             TrackMouseEvent(&tme);
             return 0;
         }
         case WM_MOUSELEAVE:
+            menuBar_.onMouseLeave();
+            toolbarMenu_.onMouseLeave();
             toolbar_.onMouseLeave();
             recentsPanel_.onMouseLeave();
+            layersPanel_.onMouseLeave();
             review_.onMouseLeave();
             cursorInCanvas_ = false;
             render();
             return 0;
         case WM_LBUTTONUP:
+            if (showLayersPanel_) {
+                const bool wasDraggingLayer = layersPanel_.isDraggingReorder();
+                const float mxUp = static_cast<float>(GET_X_LPARAM(lParam));
+                const float myUp = static_cast<float>(GET_Y_LPARAM(lParam));
+                if (auto reorderAct = layersPanel_.onMouseUp(mxUp, myUp, layersPanelRect(), doc_.empty() ? nullptr : &doc_.activeFrame())) {
+                    if (wasDraggingLayer) ReleaseCapture();
+                    handleLayerPanelAction(*reorderAct);
+                    return 0;
+                }
+                if (wasDraggingLayer) {
+                    ReleaseCapture();
+                    render();
+                    return 0;
+                }
+            }
             if (review_.isDraggingWipe()) {
                 review_.endWipeDrag();
                 ReleaseCapture();
@@ -1342,9 +2013,43 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 return 0;
             }
             if (viewport_.endPan()) { ReleaseCapture(); return 0; }
+            if (freeTransform_.isDraggingHandle()) {
+                freeTransform_.onMouseUp();
+                ReleaseCapture();
+                render();
+                return 0;
+            }
+            if (freeTransform_.isDraggingRegionPick()) {
+                ReleaseCapture();
+                if (!doc_.empty() && freeTransform_.finishRegionPick(doc_.activeFrame())) {
+                    invalidateBitmapCache();
+                    if (freeTransform_.partialOverlapCount() > 0) {
+                        const size_t pc = freeTransform_.partialOverlapCount();
+                        showToast(L"⚠ Partial overlap: " + std::to_wstring(pc) +
+                                  (pc == 1 ? L" annotation kept untouched on top" : L" annotations kept untouched on top"));
+                    } else if (freeTransform_.includedAnnotationCount() > 0) {
+                        const size_t ic = freeTransform_.includedAnnotationCount();
+                        showToast(L"Free Transform + " + std::to_wstring(ic) +
+                                  (ic == 1 ? L" annotation included (Enter: Apply, Esc: Cancel)"
+                                           : L" annotations included (Enter: Apply, Esc: Cancel)"));
+                    } else {
+                        showToast(L"Drag handles or click ∠/X/Y/W/H boxes (Enter: Apply, Esc: Cancel)");
+                    }
+                } else {
+                    render();
+                }
+                return 0;
+            }
             applyOutcome(tools_.onPointerUp(doc_, GetTickCount()));
             return 0;
         case WM_CHAR:
+            if (freeTransform_.isEditingField()) {
+                if (freeTransform_.onChar(static_cast<wchar_t>(wParam))) {
+                    transformCaretVisible_ = true;
+                    render();
+                }
+                return 0;
+            }
             applyOutcome(tools_.onTextChar(doc_, static_cast<wchar_t>(wParam), (GetKeyState(VK_CONTROL) & 0x8000) != 0));
             return 0;
         case WM_SETCURSOR:
@@ -1373,6 +2078,43 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
                 if (inCanvas && review_.isTileFlagMode()) {
                     SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                    return TRUE;
+                }
+                if (layersPanel_.isDraggingReorder()) {
+                    SetCursor(LoadCursorW(nullptr, IDC_SIZENS));
+                    return TRUE;
+                }
+                if (menuBar_.isDropdownOpen() || toolbarMenu_.isOpen()) {
+                    SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+                    return TRUE;
+                }
+                if (inCanvas && freeTransform_.isActive()) {
+                    if (freeTransform_.hoveredAspectLink()) {
+                        SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                        return TRUE;
+                    }
+                    if (freeTransform_.hoveredField() != TransformField::None) {
+                        SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
+                        return TRUE;
+                    }
+                    const TransformHandle h = freeTransform_.isDraggingHandle()
+                        ? freeTransform_.activeHandle()
+                        : freeTransform_.hoveredHandle();
+                    LPCWSTR ftCur = IDC_ARROW;
+                    switch (h) {
+                        case TransformHandle::Rotate: ftCur = IDC_HAND; break;
+                        case TransformHandle::Move: ftCur = IDC_SIZEALL; break;
+                        case TransformHandle::ScaleTL:
+                        case TransformHandle::ScaleBR: ftCur = IDC_SIZENWSE; break;
+                        case TransformHandle::ScaleTR:
+                        case TransformHandle::ScaleBL: ftCur = IDC_SIZENESW; break;
+                        case TransformHandle::ScaleT:
+                        case TransformHandle::ScaleB: ftCur = IDC_SIZENS; break;
+                        case TransformHandle::ScaleL:
+                        case TransformHandle::ScaleR: ftCur = IDC_SIZEWE; break;
+                        default: break;
+                    }
+                    SetCursor(LoadCursorW(nullptr, ftCur));
                     return TRUE;
                 }
                 if (inCanvas && tools_.usesCircularCursor()) {
@@ -1411,19 +2153,88 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             return DefWindowProcW(hwnd_, msg, wParam, lParam);
         case WM_KEYUP:
+            if (wParam == VK_SHIFT || wParam == VK_CONTROL || wParam == VK_MENU) {
+                if (syncModifierStates()) render();
+                return 0;
+            }
             if (wParam == VK_SPACE) {
+                const bool wasDown = viewport_.isSpaceDown();
                 if (viewport_.releaseSpace() && doc_.frameCount() > 1 && !tools_.editingTextId().has_value()) {
                     if (doc_.frameCount() == 2 && !review_.isSplitWipeActive()) {
                         commands_.handleFilmstripAction(*this, {FilmstripActionKind::NextFrame});
                     } else if (doc_.frameCount() > 2) {
                         commands_.handleFilmstripAction(*this, {FilmstripActionKind::TogglePlay});
                     }
+                } else if (wasDown) {
+                    render();
                 }
             }
             return 0;
-        case WM_KEYDOWN: {
+        case WM_SYSKEYUP:
+            if (wParam == VK_MENU || wParam == VK_SHIFT || wParam == VK_CONTROL) {
+                if (syncModifierStates()) render();
+            }
+            return DefWindowProcW(hwnd_, msg, wParam, lParam);
+        case WM_SYSKEYDOWN: {
+            if (wParam == VK_MENU || wParam == VK_SHIFT || wParam == VK_CONTROL) {
+                if (syncModifierStates()) render();
+                return DefWindowProcW(hwnd_, msg, wParam, lParam);
+            }
             const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
             const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            if (wParam == VK_RETURN || (ctrl && wParam == 'I')) {
+                menuBar_.dismiss();
+                commands_.handleKeyDown(*this, wParam, ctrl, shift, true);
+                return 0;
+            }
+            return DefWindowProcW(hwnd_, msg, wParam, lParam);
+        }
+        case WM_KEYDOWN: {
+            if (wParam == VK_SHIFT || wParam == VK_CONTROL || wParam == VK_MENU) {
+                if (syncModifierStates()) render();
+                return 0;
+            }
+            const bool modChanged = syncModifierStates();
+            const bool ctrl = ctrlHeld_;
+            const bool shift = shiftHeld_;
+            const bool alt = altHeld_;
+            if (wParam == VK_SPACE && !tools_.editingTextId().has_value() && !freeTransform_.isEditingField()) {
+                const bool wasDown = viewport_.isSpaceDown();
+                viewport_.setSpaceDown();
+                if (!wasDown) render();
+                return 0;
+            }
+            (void)modChanged;
+            if (toolbarMenu_.isOpen() && wParam == VK_ESCAPE) {
+                toolbarMenu_.dismiss();
+                render();
+                return 0;
+            }
+            if (menuBar_.isDropdownOpen() && wParam == VK_ESCAPE) {
+                menuBar_.dismiss();
+                render();
+                return 0;
+            }
+            if (freeTransform_.isActive() && !(ctrl && wParam == 'Z')) {
+                bool reqCommit = false;
+                bool reqCancel = false;
+                if (freeTransform_.onKeyDown(wParam, shift, ctrl, reqCommit, reqCancel)) {
+                    if (reqCommit) {
+                        commitActiveFreeTransformIfNeeded();
+                    } else if (reqCancel) {
+                        cancelActiveFreeTransform();
+                    } else {
+                        if (freeTransform_.isEditingField()) {
+                            transformCaretVisible_ = true;
+                            SetTimer(hwnd_, kTimerCaret, 520, nullptr);
+                        } else {
+                            KillTimer(hwnd_, kTimerCaret);
+                        }
+                        render();
+                    }
+                    return 0;
+                }
+            }
             if (!tools_.editingTextId().has_value()) {
                 if (review_.isActive() && ctrl && (wParam == VK_RETURN || (wParam == 'S' && !shift))) {
                     if (wParam == VK_RETURN && shift) {
@@ -1443,7 +2254,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
             }
             const ToolKind prevTool = tools_.activeTool();
-            commands_.handleKeyDown(*this, wParam, ctrl, shift);
+            commands_.handleKeyDown(*this, wParam, ctrl, shift, alt);
             if (review_.isTileFlagMode() && tools_.activeTool() != prevTool) {
                 review_.setTileFlagMode(false);
                 render();

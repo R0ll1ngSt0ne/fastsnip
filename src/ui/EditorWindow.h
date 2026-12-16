@@ -1,6 +1,7 @@
 #pragma once
 
 #include "model/CaptureDocument.h"
+#include "model/ToolbarConfig.h"
 #include "render/CanvasRenderer.h"
 #include "render/D2DContext.h"
 #include "storage/RecentCapturesService.h"
@@ -8,11 +9,16 @@
 #include "ui/EditorChromeRenderer.h"
 #include "ui/EditorCommandController.h"
 #include "ui/EditorDocumentHistory.h"
+#include "ui/EditorMenuBar.h"
 #include "ui/EditorToolbar.h"
 #include "ui/EditorViewport.h"
 #include "ui/FilmstripBar.h"
+#include "ui/FreeTransformController.h"
+#include "ui/LayersPanel.h"
 #include "ui/RecentCapturesPanel.h"
 #include "ui/ReviewOverlayController.h"
+#include "ui/ToolbarContextMenu.h"
+#include "ui/TransformOverlayRenderer.h"
 
 #include <d2d1.h>
 #include <wrl/client.h>
@@ -42,12 +48,20 @@ public:
     void openReviewSession(CaptureDocument doc, ReviewSessionConfig cfg);
     void openBrowserOnly();
     void setBackedFilePath(std::wstring path) { backedFilePath_ = std::move(path); }
+    void setGalleryStatus(bool hasGallery, std::wstring positionLabel);
+    void setAppVersion(std::wstring version) { appVersion_ = std::move(version); }
+    void setToolbarConfig(const ToolbarConfig& cfg);
     void clearBackedFileIfMatches(const std::wstring& deletedPath);
     void setRecentEntries(std::vector<RecentCaptureEntry> entries, bool loading);
     void showStatusToast(const std::wstring& msg) override { showToast(msg); }
 
     void setOnClosingWithEdits(std::function<void(CaptureDocument, std::wstring)> cb) { onClosingWithEdits_ = std::move(cb); }
+    void setOnNewCapture(std::function<void()> cb) { onNewCapture_ = std::move(cb); }
+    void setOnCheckUpdates(std::function<void()> cb) { onCheckUpdates_ = std::move(cb); }
+    void setOnGalleryNavigate(std::function<void(int)> cb) { onGalleryNavigate_ = std::move(cb); }
     void setOnOpenSettings(std::function<void()> cb) { onOpenSettings_ = std::move(cb); }
+    void setOnOpenToolbarSettings(std::function<void()> cb) { onOpenToolbarSettings_ = std::move(cb); }
+    void setOnToolbarConfigChanged(std::function<void(const ToolbarConfig&)> cb) { onToolbarConfigChanged_ = std::move(cb); }
     void setOnOpenAutoSaveFolder(std::function<void()> cb) { onOpenAutoSaveFolder_ = std::move(cb); }
     void setOnSelectRecent(std::function<void(std::wstring, bool)> cb) { onSelectRecent_ = std::move(cb); }
     void setOnDeleteRecent(std::function<void(std::wstring, bool)> cb) { onDeleteRecent_ = std::move(cb); }
@@ -70,6 +84,7 @@ public:
     HWND hwnd() const noexcept { return hwnd_; }
 
 private:
+    static constexpr float kChromeTopH = EditorMenuBar::kHeight + EditorToolbar::kTotalH;
     static constexpr float kStatusBarH = 26.0f;
     static constexpr int kMinWindowW = 900;
     static constexpr int kMinWindowH = 540;
@@ -82,9 +97,18 @@ private:
     std::wstring& backedFilePath() noexcept override { return backedFilePath_; }
     uint64_t& lastManualSaveSignature() noexcept override { return lastManualSaveSig_; }
     bool toggleRecentsPanel() override;
+    bool toggleLayersPanel() override;
     void openSettingsDialog() override;
+    void requestNewCapture() override;
+    void requestCheckUpdates() override;
     void requestOpenDocumentPath(const std::wstring& path) override;
+    void loadPastedDocument(CaptureDocument doc) override;
     void hideEditorWindow() override { hideAndReleaseMemory(); }
+    void toggleFullscreen() override;
+    bool isFullscreen() const noexcept override { return isFullscreen_; }
+    bool hasFolderGallery() const noexcept override { return hasFolderGallery_; }
+    void navigateGallery(int delta) override;
+    std::wstring appVersionString() const override { return appVersion_; }
     void applyToolOutcome(const ToolEventOutcome& outcome) override { applyOutcome(outcome); }
     void invalidateCanvasCache() override { invalidateBitmapCache(); }
     void clearOnionSkinCache() override { cachedOnionBmp_.Reset(); }
@@ -102,6 +126,11 @@ private:
     bool tryUndoDocumentSwap() override;
     bool tryRedoDocumentSwap() override;
     bool tryResumePausedReview() override;
+    void startFreeTransform(bool wholeImageFallback = false) override;
+    void handleFreeTransformToolbarAction(ToolbarActionKind kind) override;
+    bool commitActiveFreeTransformIfNeeded() override;
+    bool cancelActiveFreeTransform() override;
+    bool isFreeTransformActive() const noexcept override { return freeTransform_.isActive(); }
 
     static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT handleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
@@ -112,16 +141,22 @@ private:
     void render();
     EditorChromeState buildChromeState() const noexcept;
     ToolbarState buildToolbarState() const noexcept;
+    MenuBarState buildMenuBarState() const noexcept;
 
     D2D1_RECT_F reviewBannerRect() const noexcept;
     D2D1_RECT_F recentsPanelRect() const noexcept;
+    D2D1_RECT_F layersPanelRect() const noexcept;
     D2D1_RECT_F canvasViewport() const noexcept;
     D2D1_RECT_F filmstripRect() const noexcept;
     Vec2 screenToImage(float sx, float sy) const noexcept;
     Vec2 imageToScreen(Vec2 img) const noexcept;
+    TransformViewport buildTransformViewport() const noexcept;
+    uint64_t currentFreeTransformCutoutSig() const noexcept;
     float currentSplitScreenX() const noexcept;
 
     void handleReviewBannerAction(const ReviewBannerAction& action);
+    void handleToolbarMenuAction(const ToolbarMenuAction& action);
+    void handleLayerPanelAction(const LayerPanelAction& action);
     void promptTileNoteAt(int tileIndex);
     void requestApproveActiveReview();
     void finishActiveReview(ReviewVerdict verdict, bool hideAfter);
@@ -138,18 +173,27 @@ private:
     void showBrushHudBriefly();
     void updateWindowTitle();
     void updatePlaybackTimer();
+    bool syncModifierStates() noexcept;
 
     HINSTANCE hInstance_;
     D2DContext& d2d_;
     CanvasRenderer renderer_;
     EditorChromeRenderer chrome_;
     EditorCommandController commands_;
+    EditorMenuBar menuBar_;
     EditorToolbar toolbar_;
     EditorViewport viewport_;
     FilmstripBar filmstrip_;
     RecentCapturesPanel recentsPanel_;
+    LayersPanel layersPanel_;
     ReviewOverlayController review_;
     CanvasToolController tools_;
+    FreeTransformController freeTransform_;
+    TransformOverlayRenderer transformOverlay_;
+    ToolbarContextMenu toolbarMenu_;
+    ToolbarConfig toolbarConfig_{};
+    bool transformCaretVisible_ = true;
+    uint64_t cachedTransformCutoutSig_ = 0;
 
     HWND hwnd_ = nullptr;
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> rt_;
@@ -159,6 +203,7 @@ private:
     CaptureDocument doc_;
     std::wstring backedFilePath_;
     EditorDocumentHistory docHistory_;
+    FrameBuffer cachedEffectiveImg_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> cachedFrameBmp_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> cachedOnionBmp_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> cachedCompareBmp_;
@@ -169,8 +214,16 @@ private:
 
     bool showPixelGrid_ = true;
     bool showRecentsPanel_ = true;
+    bool showLayersPanel_ = false;
     bool onionSkin_ = false;
     bool isPlaying_ = false;
+    bool isFullscreen_ = false;
+    DWORD preFullscreenStyle_ = 0;
+    DWORD preFullscreenExStyle_ = 0;
+    WINDOWPLACEMENT preFullscreenPlacement_{sizeof(WINDOWPLACEMENT)};
+    bool hasFolderGallery_ = false;
+    std::wstring galleryPositionLabel_;
+    std::wstring appVersion_ = L"2.0.0";
 
     bool isBrushSizingDrag_ = false;
     float brushDragAnchorX_ = 0.0f;
@@ -183,6 +236,9 @@ private:
     float cursorScreenY_ = 0.0f;
     int cursorImgX_ = 0;
     int cursorImgY_ = 0;
+    bool shiftHeld_ = false;
+    bool ctrlHeld_ = false;
+    bool altHeld_ = false;
 
     std::wstring toastText_;
     DWORD toastExpireTick_ = 0;
@@ -190,7 +246,12 @@ private:
     uint64_t initialRevisionSig_ = 0;
     uint64_t lastManualSaveSig_ = 0;
     std::function<void(CaptureDocument, std::wstring)> onClosingWithEdits_;
+    std::function<void()> onNewCapture_;
+    std::function<void()> onCheckUpdates_;
+    std::function<void(int)> onGalleryNavigate_;
     std::function<void()> onOpenSettings_;
+    std::function<void()> onOpenToolbarSettings_;
+    std::function<void(const ToolbarConfig&)> onToolbarConfigChanged_;
     std::function<void()> onOpenAutoSaveFolder_;
     std::function<void(std::wstring, bool)> onSelectRecent_;
     std::function<void(std::wstring, bool)> onDeleteRecent_;

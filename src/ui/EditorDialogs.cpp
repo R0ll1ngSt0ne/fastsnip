@@ -126,8 +126,11 @@ struct NoteDialogState {
     bool accepted = false;
     bool done = false;
     bool darkMode = false;
-    HBRUSH darkBgBrush = nullptr;
-    HBRUSH darkEditBrush = nullptr;
+    COLORREF bgColor = RGB(246, 248, 251);
+    COLORREF editBgColor = RGB(255, 255, 255);
+    COLORREF textColor = RGB(15, 23, 42);
+    HBRUSH bgBrush = nullptr;
+    HBRUSH editBrush = nullptr;
 
     void layoutControls(HWND dlg) const {
         if (!dlg) return;
@@ -186,32 +189,33 @@ LRESULT CALLBACK reviewNoteDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
             return 0;
         }
         case WM_ERASEBKGND:
-            if (st && st->darkMode && st->darkBgBrush) {
+            if (st && st->bgBrush) {
                 RECT rc{};
                 GetClientRect(hwnd, &rc);
-                FillRect(reinterpret_cast<HDC>(wParam), &rc, st->darkBgBrush);
+                FillRect(reinterpret_cast<HDC>(wParam), &rc, st->bgBrush);
                 return 1;
             }
             break;
         case WM_CTLCOLORDLG:
-            if (st && st->darkMode && st->darkBgBrush) {
-                return reinterpret_cast<LRESULT>(st->darkBgBrush);
+            if (st && st->bgBrush) {
+                return reinterpret_cast<LRESULT>(st->bgBrush);
             }
             break;
         case WM_CTLCOLORSTATIC:
-            if (st && st->darkMode && st->darkBgBrush) {
+        case WM_CTLCOLORBTN:
+            if (st && st->bgBrush) {
                 HDC hdc = reinterpret_cast<HDC>(wParam);
-                SetTextColor(hdc, RGB(236, 241, 248));
-                SetBkColor(hdc, RGB(28, 33, 43));
-                return reinterpret_cast<LRESULT>(st->darkBgBrush);
+                SetTextColor(hdc, st->textColor);
+                SetBkColor(hdc, st->bgColor);
+                return reinterpret_cast<LRESULT>(st->bgBrush);
             }
             break;
         case WM_CTLCOLOREDIT:
-            if (st && st->darkMode && st->darkEditBrush) {
+            if (st && st->editBrush) {
                 HDC hdc = reinterpret_cast<HDC>(wParam);
-                SetTextColor(hdc, RGB(240, 244, 250));
-                SetBkColor(hdc, RGB(20, 24, 33));
-                return reinterpret_cast<LRESULT>(st->darkEditBrush);
+                SetTextColor(hdc, st->textColor);
+                SetBkColor(hdc, st->editBgColor);
+                return reinterpret_cast<LRESULT>(st->editBrush);
             }
             break;
         case WM_SIZE:
@@ -357,10 +361,11 @@ std::optional<std::wstring> EditorDialogs::promptReviewNote(
     if (!dlg) return std::nullopt;
 
     st.darkMode = EditorPalette::isDark();
-    if (st.darkMode) {
-        st.darkBgBrush = CreateSolidBrush(RGB(28, 33, 43));
-        st.darkEditBrush = CreateSolidBrush(RGB(20, 24, 33));
-    }
+    st.bgColor = st.darkMode ? RGB(28, 33, 43) : RGB(246, 248, 251);
+    st.editBgColor = st.darkMode ? RGB(20, 24, 33) : RGB(255, 255, 255);
+    st.textColor = st.darkMode ? RGB(236, 241, 248) : RGB(15, 23, 42);
+    st.bgBrush = CreateSolidBrush(st.bgColor);
+    st.editBrush = CreateSolidBrush(st.editBgColor);
     EditorPalette::applyWindowTitleBarTheme(dlg);
 
     HFONT font = CreateFontW(
@@ -475,8 +480,8 @@ std::optional<std::wstring> EditorDialogs::promptReviewNote(
     DestroyWindow(dlg);
     if (font) DeleteObject(font);
     if (hintFont) DeleteObject(hintFont);
-    if (st.darkBgBrush) DeleteObject(st.darkBgBrush);
-    if (st.darkEditBrush) DeleteObject(st.darkEditBrush);
+    if (st.bgBrush) DeleteObject(st.bgBrush);
+    if (st.editBrush) DeleteObject(st.editBrush);
 
     if (st.accepted) return st.resultText;
     return std::nullopt;
@@ -492,7 +497,9 @@ struct ApproveWarnState {
     bool done = false;
     ApproveMarkupChoice choice = ApproveMarkupChoice::Cancel;
     bool darkMode = false;
-    HBRUSH darkBgBrush = nullptr;
+    COLORREF bgColor = RGB(246, 248, 251);
+    COLORREF textColor = RGB(15, 23, 42);
+    HBRUSH bgBrush = nullptr;
 };
 
 LRESULT CALLBACK approveWarnDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -504,24 +511,25 @@ LRESULT CALLBACK approveWarnDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             return DefWindowProcW(hwnd, msg, wParam, lParam);
         }
         case WM_ERASEBKGND:
-            if (st && st->darkMode && st->darkBgBrush) {
+            if (st && st->bgBrush) {
                 RECT rc{};
                 GetClientRect(hwnd, &rc);
-                FillRect(reinterpret_cast<HDC>(wParam), &rc, st->darkBgBrush);
+                FillRect(reinterpret_cast<HDC>(wParam), &rc, st->bgBrush);
                 return 1;
             }
             break;
         case WM_CTLCOLORDLG:
-            if (st && st->darkMode && st->darkBgBrush) {
-                return reinterpret_cast<LRESULT>(st->darkBgBrush);
+            if (st && st->bgBrush) {
+                return reinterpret_cast<LRESULT>(st->bgBrush);
             }
             break;
         case WM_CTLCOLORSTATIC:
-            if (st && st->darkMode && st->darkBgBrush) {
+        case WM_CTLCOLORBTN:
+            if (st && st->bgBrush) {
                 HDC hdc = reinterpret_cast<HDC>(wParam);
-                SetTextColor(hdc, RGB(236, 241, 248));
-                SetBkColor(hdc, RGB(28, 33, 43));
-                return reinterpret_cast<LRESULT>(st->darkBgBrush);
+                SetTextColor(hdc, st->textColor);
+                SetBkColor(hdc, st->bgColor);
+                return reinterpret_cast<LRESULT>(st->bgBrush);
             }
             break;
         case WM_COMMAND: {
@@ -603,9 +611,9 @@ ApproveMarkupChoice EditorDialogs::confirmApproveWithMarkup(HWND owner, const st
     if (!dlg) return ApproveMarkupChoice::Cancel;
 
     st.darkMode = EditorPalette::isDark();
-    if (st.darkMode) {
-        st.darkBgBrush = CreateSolidBrush(RGB(28, 33, 43));
-    }
+    st.bgColor = st.darkMode ? RGB(28, 33, 43) : RGB(246, 248, 251);
+    st.textColor = st.darkMode ? RGB(236, 241, 248) : RGB(15, 23, 42);
+    st.bgBrush = CreateSolidBrush(st.bgColor);
     EditorPalette::applyWindowTitleBarTheme(dlg);
 
     HFONT titleFont = CreateFontW(
@@ -709,7 +717,7 @@ ApproveMarkupChoice EditorDialogs::confirmApproveWithMarkup(HWND owner, const st
     DestroyWindow(dlg);
     if (titleFont) DeleteObject(titleFont);
     if (bodyFont) DeleteObject(bodyFont);
-    if (st.darkBgBrush) DeleteObject(st.darkBgBrush);
+    if (st.bgBrush) DeleteObject(st.bgBrush);
     return st.choice;
 }
 

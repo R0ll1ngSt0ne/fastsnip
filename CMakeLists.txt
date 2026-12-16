@@ -91,6 +91,7 @@ add_executable(FastSnip WIN32
     src/ui/OverlayWindow.cpp
     src/ui/EditorTheme.cpp
     src/ui/EditorDialogs.cpp
+    src/ui/ScaleSliderControl.cpp
     src/ui/EditorFeatureDialogs.cpp
     src/ui/EditorChromeRenderer.cpp
     src/ui/EditorCommandController.cpp
@@ -98,6 +99,8 @@ add_executable(FastSnip WIN32
     src/ui/EditorViewport.cpp
     src/ui/ImageRegionSelection.cpp
     src/ui/CanvasToolController.cpp
+    src/ui/FreeTransformController.cpp
+    src/ui/TransformOverlayRenderer.cpp
     src/ui/ReviewOverlayController.cpp
     src/ui/EditorMenuBar.cpp
     src/ui/EditorToolbar.cpp
@@ -165,6 +168,7 @@ add_executable(fastsnip_tests
     src/ui/OverlayHudRenderer.cpp
     src/ui/EditorTheme.cpp
     src/ui/EditorDialogs.cpp
+    src/ui/ScaleSliderControl.cpp
     src/ui/EditorFeatureDialogs.cpp
     src/ui/EditorDocumentHistory.cpp
     src/ui/EditorViewport.cpp
@@ -176,6 +180,8 @@ add_executable(fastsnip_tests
     src/ui/SettingsWindow.cpp
     src/ui/ImageRegionSelection.cpp
     src/ui/CanvasToolController.cpp
+    src/ui/FreeTransformController.cpp
+    src/ui/TransformOverlayRenderer.cpp
     src/ui/ReviewOverlayController.cpp
     tests/test_main.cpp
     tests/test_geometry_and_tear.cpp
@@ -199,6 +205,7 @@ add_executable(fastsnip_tests
     tests/test_elevation_service.cpp
     tests/test_image_transform_and_clone.cpp
     tests/test_viewer_gallery_and_menu.cpp
+    tests/test_free_transform_and_toolbar_config.cpp
 )
 target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine dwmapi shell32 comdlg32 advapi32 shlwapi uxtheme)
 add_dependencies(fastsnip_tests FastSnipShellExt)

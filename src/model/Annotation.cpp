@@ -66,6 +66,16 @@ RectF Annotation::boundingBox() const noexcept {
             const float r = std::max(14.0f, strokeWidth * 2.6f) + 4.0f;
             return {start.x - r, start.y - r, start.x + r, start.y + r};
         }
+        case AnnotationKind::TransformedRegion: {
+            const float hw = std::max(1.0f, transformWidth) * 0.5f;
+            const float hh = std::max(1.0f, transformHeight) * 0.5f;
+            const float rad = transformAngleDeg * 3.14159265358979323846f / 180.0f;
+            const float c = std::abs(std::cos(rad));
+            const float s = std::abs(std::sin(rad));
+            const float extX = hw * c + hh * s;
+            const float extY = hw * s + hh * c;
+            return {transformCenter.x - extX, transformCenter.y - extY, transformCenter.x + extX, transformCenter.y + extY};
+        }
     }
     return {};
 }
@@ -151,6 +161,17 @@ bool Annotation::hitTest(Vec2 point, float tolerance) const noexcept {
             const float r = std::max(14.0f, strokeWidth * 2.6f) + tolerance;
             return (point - start).length() <= r;
         }
+        case AnnotationKind::TransformedRegion: {
+            const Vec2 rel = point - transformCenter;
+            const float rad = -transformAngleDeg * 3.14159265358979323846f / 180.0f;
+            const float c = std::cos(rad);
+            const float s = std::sin(rad);
+            const float lx = rel.x * c - rel.y * s;
+            const float ly = rel.x * s + rel.y * c;
+            const float hw = std::max(1.0f, transformWidth) * 0.5f + tolerance;
+            const float hh = std::max(1.0f, transformHeight) * 0.5f + tolerance;
+            return std::abs(lx) <= hw && std::abs(ly) <= hh;
+        }
     }
     return false;
 }
@@ -158,6 +179,7 @@ bool Annotation::hitTest(Vec2 point, float tolerance) const noexcept {
 void Annotation::translate(Vec2 delta) noexcept {
     start = start + delta;
     end = end + delta;
+    transformCenter = transformCenter + delta;
     for (auto& pt : points) {
         pt = pt + delta;
     }
@@ -165,6 +187,14 @@ void Annotation::translate(Vec2 delta) noexcept {
         for (auto& pt : ms.points) {
             pt = pt + delta;
         }
+    }
+}
+
+void Annotation::shiftCanvasOrigin(Vec2 delta) noexcept {
+    translate(delta);
+    if (!sourceCutoutRect.isEmpty()) {
+        sourceCutoutRect.x += static_cast<int>(std::round(delta.x));
+        sourceCutoutRect.y += static_cast<int>(std::round(delta.y));
     }
 }
 
@@ -181,6 +211,37 @@ void Annotation::remapByTransform(
         const Vec2 refDest = points.empty() ? start : points[0];
         const Vec2 refSrc = refDest + cloneSourceOffset;
         cloneSourceOffset = mapPt(refSrc) - mapPt(refDest);
+    } else if (kind == AnnotationKind::TransformedRegion) {
+        const float rad = transformAngleDeg * 3.14159265358979323846f / 180.0f;
+        const Vec2 ux{std::cos(rad), std::sin(rad)};
+        const Vec2 uy{-std::sin(rad), std::cos(rad)};
+        const Vec2 oldCenter = transformCenter;
+        const Vec2 newCenter = mapPt(oldCenter);
+        const Vec2 newRight = mapPt(oldCenter + ux * (transformWidth * 0.5f)) - newCenter;
+        const Vec2 newDown = mapPt(oldCenter + uy * (transformHeight * 0.5f)) - newCenter;
+
+        transformCenter = newCenter;
+        transformWidth = std::max(2.0f, newRight.length() * 2.0f);
+        transformHeight = std::max(2.0f, newDown.length() * 2.0f);
+        transformAngleDeg = std::atan2(newRight.y, newRight.x) * 180.0f / 3.14159265358979323846f;
+
+        // If whole-image flip inverted handedness, mirror sourcePatch vertically so pixels stay true
+        const float det = newRight.x * newDown.y - newRight.y * newDown.x;
+        if (det < 0.0f && sourcePatch.isValid()) {
+            ImageTransform flipPatch;
+            flipPatch.flipV = true;
+            sourcePatch = applyTransformToBuffer(sourcePatch, flipPatch);
+        }
+
+        if (!sourceCutoutRect.isEmpty()) {
+            const Vec2 p0 = mapPt({static_cast<float>(sourceCutoutRect.x), static_cast<float>(sourceCutoutRect.y)});
+            const Vec2 p1 = mapPt({static_cast<float>(sourceCutoutRect.right()), static_cast<float>(sourceCutoutRect.bottom())});
+            const int nx0 = static_cast<int>(std::round(std::min(p0.x, p1.x)));
+            const int ny0 = static_cast<int>(std::round(std::min(p0.y, p1.y)));
+            const int nx1 = static_cast<int>(std::round(std::max(p0.x, p1.x)));
+            const int ny1 = static_cast<int>(std::round(std::max(p0.y, p1.y)));
+            sourceCutoutRect = {nx0, ny0, std::max(0, nx1 - nx0), std::max(0, ny1 - ny0)};
+        }
     }
 
     start = mapPt(start);

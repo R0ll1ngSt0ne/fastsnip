@@ -1,6 +1,7 @@
 #include "ui/EditorFeatureDialogs.h"
 
 #include "ui/EditorTheme.h"
+#include "ui/ScaleSliderControl.h"
 
 #include <algorithm>
 #include <cmath>
@@ -21,7 +22,8 @@ constexpr int kEditWidthId = 3101;
 constexpr int kEditHeightId = 3102;
 constexpr int kCheckLockAspectId = 3103;
 constexpr int kBtnResetOrigId = 3104;
-constexpr int kBtnPctBaseId = 3110;
+constexpr int kEditPercentId = 3105;
+constexpr int kScaleSliderId = 3106;
 constexpr int kBtnCopyInfoId = 3201;
 constexpr int kBtnOpenFolderId = 3202;
 
@@ -48,12 +50,54 @@ bool copyUnicodeToClipboard(HWND owner, const std::wstring& text) {
     return ok;
 }
 
+struct DialogThemeColors {
+    bool darkMode = false;
+    COLORREF bgColor = RGB(246, 248, 251);
+    COLORREF editColor = RGB(255, 255, 255);
+    COLORREF textColor = RGB(15, 23, 42);
+    COLORREF mutedColor = RGB(75, 90, 114);
+    HBRUSH bgBrush = nullptr;
+    HBRUSH editBrush = nullptr;
+
+    void initFromPalette() {
+        darkMode = EditorPalette::isDark();
+        if (darkMode) {
+            bgColor = RGB(28, 33, 43);
+            editColor = RGB(20, 24, 33);
+            textColor = RGB(236, 241, 248);
+            mutedColor = RGB(164, 178, 198);
+        } else {
+            bgColor = RGB(246, 248, 251);
+            editColor = RGB(255, 255, 255);
+            textColor = RGB(15, 23, 42);
+            mutedColor = RGB(75, 90, 114);
+        }
+        bgBrush = CreateSolidBrush(bgColor);
+        editBrush = CreateSolidBrush(editColor);
+    }
+
+    void destroy() {
+        if (bgBrush) {
+            DeleteObject(bgBrush);
+            bgBrush = nullptr;
+        }
+        if (editBrush) {
+            DeleteObject(editBrush);
+            editBrush = nullptr;
+        }
+    }
+};
+
 struct ResizeDlgState {
     int baseW = 1;
     int baseH = 1;
     HWND editW = nullptr;
     HWND editH = nullptr;
+    HWND editPct = nullptr;
+    HWND scaleSlider = nullptr;
     HWND chkLock = nullptr;
+    HWND lblOrig = nullptr;
+    HWND lblScaleHint = nullptr;
     bool updating = false;
     bool accepted = false;
     bool resetToOriginal = false;
@@ -61,24 +105,53 @@ struct ResizeDlgState {
     int outW = 1;
     int outH = 1;
     bool outLock = true;
-    bool darkMode = false;
-    HBRUSH darkBg = nullptr;
-    HBRUSH darkEdit = nullptr;
+    DialogThemeColors theme;
 
-    int readInt(HWND hEdit, int fallback) const {
+    int readInt(HWND hEdit, int fallback, int maxVal = kMaxResizeDim) const {
         wchar_t buf[32] = {};
         GetWindowTextW(hEdit, buf, 32);
         try {
             const int v = std::stoi(buf);
-            return std::clamp(v, 1, kMaxResizeDim);
+            return std::clamp(v, 1, maxVal);
         } catch (...) {
             return fallback;
         }
     }
 
-    void setInt(HWND hEdit, int val) {
+    void setInt(HWND hEdit, int val, int maxVal = kMaxResizeDim) {
         updating = true;
-        SetWindowTextW(hEdit, std::to_wstring(std::clamp(val, 1, kMaxResizeDim)).c_str());
+        SetWindowTextW(hEdit, std::to_wstring(std::clamp(val, 1, maxVal)).c_str());
+        updating = false;
+    }
+
+    void syncPercentFromDims(int w) {
+        const int pct = std::clamp(
+            static_cast<int>(std::round(static_cast<double>(std::max(1, w)) * 100.0 / static_cast<double>(std::max(1, baseW)))),
+            1,
+            1600);
+        setInt(editPct, pct, 1600);
+        ScaleSliderControl::setPercent(scaleSlider, pct);
+    }
+
+    void applyPercent(int pct, bool updatePctBox, bool updateSlider) {
+        const int clampedPct = std::clamp(pct, 1, 1600);
+        const int nw = std::clamp(
+            static_cast<int>(std::round(static_cast<double>(baseW) * clampedPct / 100.0)),
+            1,
+            kMaxResizeDim);
+        const int nh = std::clamp(
+            static_cast<int>(std::round(static_cast<double>(baseH) * clampedPct / 100.0)),
+            1,
+            kMaxResizeDim);
+        updating = true;
+        SetWindowTextW(editW, std::to_wstring(nw).c_str());
+        SetWindowTextW(editH, std::to_wstring(nh).c_str());
+        if (updatePctBox && editPct) {
+            SetWindowTextW(editPct, std::to_wstring(clampedPct).c_str());
+        }
+        if (updateSlider && scaleSlider) {
+            ScaleSliderControl::setPercent(scaleSlider, clampedPct);
+        }
         updating = false;
     }
 };
@@ -92,44 +165,66 @@ LRESULT CALLBACK resizeDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
             return DefWindowProcW(hwnd, msg, wParam, lParam);
         }
         case WM_ERASEBKGND:
-            if (st && st->darkMode && st->darkBg) {
+            if (st && st->theme.bgBrush) {
                 RECT rc{};
                 GetClientRect(hwnd, &rc);
-                FillRect(reinterpret_cast<HDC>(wParam), &rc, st->darkBg);
+                FillRect(reinterpret_cast<HDC>(wParam), &rc, st->theme.bgBrush);
                 return 1;
             }
             break;
         case WM_CTLCOLORDLG:
-            if (st && st->darkMode && st->darkBg) return reinterpret_cast<LRESULT>(st->darkBg);
+            if (st && st->theme.bgBrush) return reinterpret_cast<LRESULT>(st->theme.bgBrush);
             break;
         case WM_CTLCOLORSTATIC:
-            if (st && st->darkMode && st->darkBg) {
+        case WM_CTLCOLORBTN:
+            if (st && st->theme.bgBrush) {
                 HDC hdc = reinterpret_cast<HDC>(wParam);
-                SetTextColor(hdc, RGB(236, 241, 248));
-                SetBkColor(hdc, RGB(28, 33, 43));
-                return reinterpret_cast<LRESULT>(st->darkBg);
+                HWND ctrl = reinterpret_cast<HWND>(lParam);
+                const bool isMuted = (ctrl == st->lblOrig || ctrl == st->lblScaleHint);
+                SetTextColor(hdc, isMuted ? st->theme.mutedColor : st->theme.textColor);
+                SetBkColor(hdc, st->theme.bgColor);
+                return reinterpret_cast<LRESULT>(st->theme.bgBrush);
             }
             break;
         case WM_CTLCOLOREDIT:
-            if (st && st->darkMode && st->darkEdit) {
+            if (st && st->theme.editBrush) {
                 HDC hdc = reinterpret_cast<HDC>(wParam);
-                SetTextColor(hdc, RGB(240, 244, 250));
-                SetBkColor(hdc, RGB(20, 24, 33));
-                return reinterpret_cast<LRESULT>(st->darkEdit);
+                SetTextColor(hdc, st->theme.textColor);
+                SetBkColor(hdc, st->theme.editColor);
+                return reinterpret_cast<LRESULT>(st->theme.editBrush);
             }
             break;
         case WM_COMMAND: {
             if (!st) return 0;
             const int id = LOWORD(wParam);
             const int code = HIWORD(wParam);
+            if (!st->updating && id == kScaleSliderId && code == ScaleSliderControl::kNotifyChanged) {
+                st->applyPercent(ScaleSliderControl::getPercent(st->scaleSlider), true, false);
+                return 0;
+            }
             if (!st->updating && code == EN_CHANGE) {
                 const bool locked = (SendMessageW(st->chkLock, BM_GETCHECK, 0, 0) == BST_CHECKED);
-                if (locked && id == kEditWidthId) {
+                if (id == kEditWidthId) {
                     const int w = st->readInt(st->editW, st->baseW);
-                    st->setInt(st->editH, EditorFeatureDialogs::computeAspectLockedHeight(w, st->baseW, st->baseH));
-                } else if (locked && id == kEditHeightId) {
+                    if (locked) {
+                        st->setInt(st->editH, EditorFeatureDialogs::computeAspectLockedHeight(w, st->baseW, st->baseH));
+                    }
+                    st->syncPercentFromDims(w);
+                } else if (id == kEditHeightId) {
                     const int h = st->readInt(st->editH, st->baseH);
-                    st->setInt(st->editW, EditorFeatureDialogs::computeAspectLockedWidth(h, st->baseW, st->baseH));
+                    int w = st->readInt(st->editW, st->baseW);
+                    if (locked) {
+                        w = EditorFeatureDialogs::computeAspectLockedWidth(h, st->baseW, st->baseH);
+                        st->setInt(st->editW, w);
+                    }
+                    st->syncPercentFromDims(w);
+                } else if (id == kEditPercentId) {
+                    wchar_t buf[32] = {};
+                    GetWindowTextW(st->editPct, buf, 32);
+                    if (buf[0] != L'\0') {
+                        const int pct = st->readInt(st->editPct, 100, 1600);
+                        st->applyPercent(pct, false, true);
+                    }
                 }
                 return 0;
             }
@@ -153,15 +248,6 @@ LRESULT CALLBACK resizeDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
                     st->done = true;
                     return 0;
                 }
-                if (id >= kBtnPctBaseId && id < kBtnPctBaseId + 6) {
-                    static constexpr int kPcts[6] = {25, 50, 75, 100, 150, 200};
-                    const int pct = kPcts[id - kBtnPctBaseId];
-                    const int nw = std::clamp(static_cast<int>(std::round(static_cast<double>(st->baseW) * pct / 100.0)), 1, kMaxResizeDim);
-                    const int nh = std::clamp(static_cast<int>(std::round(static_cast<double>(st->baseH) * pct / 100.0)), 1, kMaxResizeDim);
-                    st->setInt(st->editW, nw);
-                    st->setInt(st->editH, nh);
-                    return 0;
-                }
             }
             break;
         }
@@ -182,9 +268,7 @@ struct TextInfoDlgState {
     std::wstring copyPayload;
     std::wstring folderFilePath;
     bool done = false;
-    bool darkMode = false;
-    HBRUSH darkBg = nullptr;
-    HBRUSH darkEdit = nullptr;
+    DialogThemeColors theme;
 };
 
 LRESULT CALLBACK textInfoDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -196,26 +280,27 @@ LRESULT CALLBACK textInfoDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             return DefWindowProcW(hwnd, msg, wParam, lParam);
         }
         case WM_ERASEBKGND:
-            if (st && st->darkMode && st->darkBg) {
+            if (st && st->theme.bgBrush) {
                 RECT rc{};
                 GetClientRect(hwnd, &rc);
-                FillRect(reinterpret_cast<HDC>(wParam), &rc, st->darkBg);
+                FillRect(reinterpret_cast<HDC>(wParam), &rc, st->theme.bgBrush);
                 return 1;
             }
             break;
         case WM_CTLCOLORDLG:
-            if (st && st->darkMode && st->darkBg) return reinterpret_cast<LRESULT>(st->darkBg);
+            if (st && st->theme.bgBrush) return reinterpret_cast<LRESULT>(st->theme.bgBrush);
             break;
         case WM_CTLCOLORSTATIC:
-            if (st && st->darkMode && st->darkEdit) {
+        case WM_CTLCOLORBTN:
+            if (st && st->theme.bgBrush) {
                 HDC hdc = reinterpret_cast<HDC>(wParam);
-                SetTextColor(hdc, RGB(236, 241, 248));
-                if (reinterpret_cast<HWND>(lParam) == st->editHwnd) {
-                    SetBkColor(hdc, RGB(20, 24, 33));
-                    return reinterpret_cast<LRESULT>(st->darkEdit);
+                SetTextColor(hdc, st->theme.textColor);
+                if (reinterpret_cast<HWND>(lParam) == st->editHwnd && st->theme.editBrush) {
+                    SetBkColor(hdc, st->theme.editColor);
+                    return reinterpret_cast<LRESULT>(st->theme.editBrush);
                 }
-                SetBkColor(hdc, RGB(28, 33, 43));
-                return reinterpret_cast<LRESULT>(st->darkBg);
+                SetBkColor(hdc, st->theme.bgColor);
+                return reinterpret_cast<LRESULT>(st->theme.bgBrush);
             }
             break;
         case WM_COMMAND: {
@@ -291,11 +376,7 @@ void showReadOnlyTextModal(
         owner, nullptr, hInst, &st);
     if (!dlg) return;
 
-    st.darkMode = EditorPalette::isDark();
-    if (st.darkMode) {
-        st.darkBg = CreateSolidBrush(RGB(28, 33, 43));
-        st.darkEdit = CreateSolidBrush(RGB(20, 24, 33));
-    }
+    st.theme.initFromPalette();
     EditorPalette::applyWindowTitleBarTheme(dlg);
 
     HFONT uiFont = CreateFontW(
@@ -348,9 +429,9 @@ void showReadOnlyTextModal(
 
     for (HWND b : buttons) {
         if (uiFont) SendMessageW(b, WM_SETFONT, reinterpret_cast<WPARAM>(uiFont), FALSE);
-        if (st.darkMode) SetWindowTheme(b, L"DarkMode_Explorer", nullptr);
+        SetWindowTheme(b, st.theme.darkMode ? L"DarkMode_Explorer" : L"Explorer", nullptr);
     }
-    if (st.darkMode) SetWindowTheme(st.editHwnd, L"DarkMode_Explorer", nullptr);
+    SetWindowTheme(st.editHwnd, st.theme.darkMode ? L"DarkMode_Explorer" : L"Explorer", nullptr);
 
     if (owner) EnableWindow(owner, FALSE);
     ShowWindow(dlg, SW_SHOW);
@@ -377,8 +458,7 @@ void showReadOnlyTextModal(
     DestroyWindow(dlg);
     if (uiFont) DeleteObject(uiFont);
     if (textFont) DeleteObject(textFont);
-    if (st.darkBg) DeleteObject(st.darkBg);
-    if (st.darkEdit) DeleteObject(st.darkEdit);
+    st.theme.destroy();
 }
 
 } // namespace
@@ -492,8 +572,8 @@ std::optional<ResizeDialogResult> EditorFeatureDialogs::promptResizeImage(
         registered = true;
     }
 
-    constexpr int kW = 436;
-    constexpr int kH = 266;
+    constexpr int kW = 468;
+    constexpr int kH = 292;
     RECT refRect{};
     if (!owner || !GetWindowRect(owner, &refRect)) {
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &refRect, 0);
@@ -517,11 +597,7 @@ std::optional<ResizeDialogResult> EditorFeatureDialogs::promptResizeImage(
         owner, nullptr, hInst, &st);
     if (!dlg) return std::nullopt;
 
-    st.darkMode = EditorPalette::isDark();
-    if (st.darkMode) {
-        st.darkBg = CreateSolidBrush(RGB(28, 33, 43));
-        st.darkEdit = CreateSolidBrush(RGB(20, 24, 33));
-    }
+    st.theme.initFromPalette();
     EditorPalette::applyWindowTitleBarTheme(dlg);
 
     HFONT font = CreateFontW(
@@ -541,7 +617,7 @@ std::optional<ResizeDialogResult> EditorFeatureDialogs::promptResizeImage(
     const std::wstring origInfo =
         L"Original lossless layer: " + std::to_wstring(rawOrigW) + L" × " + std::to_wstring(rawOrigH) +
         L" px (preserved untouched underneath)";
-    HWND lblOrig = CreateWindowExW(0, L"STATIC", origInfo.c_str(), WS_CHILD | WS_VISIBLE, 16, 14, cw - 32, 20, dlg, nullptr, hInst, nullptr);
+    st.lblOrig = CreateWindowExW(0, L"STATIC", origInfo.c_str(), WS_CHILD | WS_VISIBLE, 16, 14, cw - 32, 20, dlg, nullptr, hInst, nullptr);
 
     HWND lblW = CreateWindowExW(0, L"STATIC", L"Width (px):", WS_CHILD | WS_VISIBLE, 16, 48, 82, 22, dlg, nullptr, hInst, nullptr);
     st.editW = CreateWindowExW(
@@ -558,23 +634,28 @@ std::optional<ResizeDialogResult> EditorFeatureDialogs::promptResizeImage(
     st.chkLock = CreateWindowExW(
         0, L"BUTTON", L"Lock aspect ratio",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
-        16, 82, 180, 22, dlg, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCheckLockAspectId)), hInst, nullptr);
+        16, 84, 170, 22, dlg, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCheckLockAspectId)), hInst, nullptr);
     SendMessageW(st.chkLock, BM_SETCHECK, initialLockAspect ? BST_CHECKED : BST_UNCHECKED, 0);
 
-    HWND lblPct = CreateWindowExW(0, L"STATIC", L"Quick Scale (% of original):", WS_CHILD | WS_VISIBLE, 16, 114, cw - 32, 18, dlg, nullptr, hInst, nullptr);
+    const int initialPct = std::clamp(
+        static_cast<int>(std::round(static_cast<double>(st.outW) * 100.0 / static_cast<double>(std::max(1, st.baseW)))),
+        1,
+        1600);
+    HWND lblPctEdit = CreateWindowExW(0, L"STATIC", L"Scale (%):", WS_CHILD | WS_VISIBLE, 212, 84, 78, 22, dlg, nullptr, hInst, nullptr);
+    st.editPct = CreateWindowExW(
+        WS_EX_CLIENTEDGE, L"EDIT", std::to_wstring(initialPct).c_str(),
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_NUMBER,
+        300, 80, 70, 26, dlg, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kEditPercentId)), hInst, nullptr);
+    HWND lblPctSuffix = CreateWindowExW(0, L"STATIC", L"%", WS_CHILD | WS_VISIBLE, 376, 84, 18, 22, dlg, nullptr, hInst, nullptr);
 
-    static constexpr const wchar_t* kPctLabels[6] = {L"25%", L"50%", L"75%", L"100%", L"150%", L"200%"};
-    std::vector<HWND> controls = {lblW, st.editW, lblH, st.editH, st.chkLock};
-    const int pctBtnW = 58;
-    const int pctGap = 6;
-    for (int i = 0; i < 6; ++i) {
-        HWND b = CreateWindowExW(
-            0, L"BUTTON", kPctLabels[i],
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-            16 + i * (pctBtnW + pctGap), 138, pctBtnW, 26,
-            dlg, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnPctBaseId + i)), hInst, nullptr);
-        controls.push_back(b);
-    }
+    st.lblScaleHint = CreateWindowExW(
+        0, L"STATIC", L"Drag or click preset ticks (hold Alt for smooth non-snapping scale):",
+        WS_CHILD | WS_VISIBLE, 16, 118, cw - 32, 18, dlg, nullptr, hInst, nullptr);
+
+    st.scaleSlider = ScaleSliderControl::create(
+        dlg, kScaleSliderId, 10, 140, cw - 20, 48, initialPct, st.theme.darkMode);
+
+    std::vector<HWND> controls = {lblW, st.editW, lblH, st.editH, st.chkLock, lblPctEdit, st.editPct, lblPctSuffix};
 
     const int btnY = ch - 42;
     HWND bReset = CreateWindowExW(
@@ -594,13 +675,13 @@ std::optional<ResizeDialogResult> EditorFeatureDialogs::promptResizeImage(
     controls.push_back(bCancel);
 
     if (smallFont) {
-        SendMessageW(lblOrig, WM_SETFONT, reinterpret_cast<WPARAM>(smallFont), FALSE);
-        SendMessageW(lblPct, WM_SETFONT, reinterpret_cast<WPARAM>(smallFont), FALSE);
+        SendMessageW(st.lblOrig, WM_SETFONT, reinterpret_cast<WPARAM>(smallFont), FALSE);
+        SendMessageW(st.lblScaleHint, WM_SETFONT, reinterpret_cast<WPARAM>(smallFont), FALSE);
     }
     for (HWND c : controls) {
         if (font) SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
-        if (st.darkMode && c != lblW && c != lblH) {
-            SetWindowTheme(c, L"DarkMode_Explorer", nullptr);
+        if (c != lblW && c != lblH && c != lblPctEdit && c != lblPctSuffix) {
+            SetWindowTheme(c, st.theme.darkMode ? L"DarkMode_Explorer" : L"Explorer", nullptr);
         }
     }
 
@@ -636,8 +717,7 @@ std::optional<ResizeDialogResult> EditorFeatureDialogs::promptResizeImage(
     DestroyWindow(dlg);
     if (font) DeleteObject(font);
     if (smallFont) DeleteObject(smallFont);
-    if (st.darkBg) DeleteObject(st.darkBg);
-    if (st.darkEdit) DeleteObject(st.darkEdit);
+    st.theme.destroy();
 
     if (!st.accepted) return std::nullopt;
     return ResizeDialogResult{st.outW, st.outH, st.outLock, st.resetToOriginal};
@@ -675,8 +755,9 @@ void EditorFeatureDialogs::showKeyboardShortcutsDialog(HWND owner) {
         L"EDIT & NON-DESTRUCTIVE TRANSFORMS\r\n"
         L"  Ctrl + C / Ctrl + V      Copy Image (or Selection) / Paste Image\r\n"
         L"  Ctrl + Z / Ctrl + Y      Undo / Redo (also restores swapped docs/reviews)\r\n"
+        L"  Ctrl + T / Q             Visual Free Transform (Rotate / Scale / Move + numeric boxes)\r\n"
         L"  Ctrl + Alt + I           Resize Image (Non-Destructive)\r\n"
-        L"  Ctrl + Right / Left      Rotate 90° Clockwise / Counter-Clockwise\r\n"
+        L"  Ctrl + Right / Left      Rotate 90° ↻ / Rotate 90° ↺\r\n"
         L"  Shift + H / Shift + V    Flip Horizontal / Flip Vertical\r\n"
         L"\r\n"
         L"TOOLS & ZOOM\r\n"

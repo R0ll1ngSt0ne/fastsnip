@@ -583,6 +583,229 @@ void drawVectorIcon(
             drawPath(barrel, 5, true, false);
             break;
         }
+        case IconId::TransformRegion: {
+            // Dashed/framed box with corner squares + top rotation stem & knob
+            const float bx = s * 0.56f;
+            const float byTop = cy - s * 0.22f;
+            const float byBot = cy + s * 0.62f;
+            rt->DrawRectangle(D2D1::RectF(cx - bx, byTop, cx + bx, byBot), brush, 1.4f);
+            rt->DrawLine(D2D1::Point2F(cx, byTop), D2D1::Point2F(cx, cy - s * 0.58f), brush, 1.4f);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy - s * 0.64f), s * 0.16f, s * 0.16f), brush);
+            const float h = s * 0.14f;
+            rt->FillRectangle(D2D1::RectF(cx - bx - h, byTop - h, cx - bx + h, byTop + h), brush);
+            rt->FillRectangle(D2D1::RectF(cx + bx - h, byTop - h, cx + bx + h, byTop + h), brush);
+            rt->FillRectangle(D2D1::RectF(cx - bx - h, byBot - h, cx - bx + h, byBot + h), brush);
+            rt->FillRectangle(D2D1::RectF(cx + bx - h, byBot - h, cx + bx + h, byBot + h), brush);
+            break;
+        }
+        case IconId::Resize: {
+            // Outer frame + diagonal expand arrows
+            rt->DrawRectangle(D2D1::RectF(cx - s * 0.62f, cy - s * 0.62f, cx + s * 0.62f, cy + s * 0.62f), brush, 1.35f);
+            rt->DrawLine(D2D1::Point2F(cx - s * 0.34f, cy + s * 0.34f), D2D1::Point2F(cx + s * 0.34f, cy - s * 0.34f), brush, 1.5f);
+            const D2D1_POINT_2F tr[] = {{cx + s * 0.04f, cy - s * 0.36f}, {cx + s * 0.36f, cy - s * 0.36f}, {cx + s * 0.36f, cy - s * 0.04f}};
+            const D2D1_POINT_2F bl[] = {{cx - s * 0.04f, cy + s * 0.36f}, {cx - s * 0.36f, cy + s * 0.36f}, {cx - s * 0.36f, cy + s * 0.04f}};
+            drawPath(tr, 3, false, false);
+            drawPath(bl, 3, false, false);
+            break;
+        }
+        case IconId::RotateCW: {
+            const D2D1_POINT_2F arc[] = {
+                {cx - s * 0.45f, cy + s * 0.36f},
+                {cx - s * 0.56f, cy - s * 0.08f},
+                {cx - s * 0.25f, cy - s * 0.52f},
+                {cx + s * 0.25f, cy - s * 0.52f},
+                {cx + s * 0.54f, cy - s * 0.14f},
+            };
+            drawPath(arc, 5, false, false);
+            const D2D1_POINT_2F head[] = {
+                {cx + s * 0.20f, cy - s * 0.14f},
+                {cx + s * 0.56f, cy - s * 0.12f},
+                {cx + s * 0.56f, cy - s * 0.48f},
+            };
+            drawPath(head, 3, false, false);
+            break;
+        }
+        case IconId::RotateCCW: {
+            const D2D1_POINT_2F arc[] = {
+                {cx + s * 0.45f, cy + s * 0.36f},
+                {cx + s * 0.56f, cy - s * 0.08f},
+                {cx + s * 0.25f, cy - s * 0.52f},
+                {cx - s * 0.25f, cy - s * 0.52f},
+                {cx - s * 0.54f, cy - s * 0.14f},
+            };
+            drawPath(arc, 5, false, false);
+            const D2D1_POINT_2F head[] = {
+                {cx - s * 0.20f, cy - s * 0.14f},
+                {cx - s * 0.56f, cy - s * 0.12f},
+                {cx - s * 0.56f, cy - s * 0.48f},
+            };
+            drawPath(head, 3, false, false);
+            break;
+        }
+        case IconId::Rotate180: {
+            const D2D1_POINT_2F top[] = {
+                {cx - s * 0.52f, cy - s * 0.16f},
+                {cx - s * 0.25f, cy - s * 0.54f},
+                {cx + s * 0.28f, cy - s * 0.54f},
+                {cx + s * 0.52f, cy - s * 0.18f},
+            };
+            const D2D1_POINT_2F bot[] = {
+                {cx + s * 0.52f, cy + s * 0.16f},
+                {cx + s * 0.25f, cy + s * 0.54f},
+                {cx - s * 0.28f, cy + s * 0.54f},
+                {cx - s * 0.52f, cy + s * 0.18f},
+            };
+            drawPath(top, 4, false, false);
+            drawPath(bot, 4, false, false);
+            rt->DrawLine(D2D1::Point2F(cx + s * 0.26f, cy - s * 0.20f), D2D1::Point2F(cx + s * 0.54f, cy - s * 0.18f), brush, 1.5f);
+            rt->DrawLine(D2D1::Point2F(cx - s * 0.26f, cy + s * 0.20f), D2D1::Point2F(cx - s * 0.54f, cy + s * 0.18f), brush, 1.5f);
+            break;
+        }
+        case IconId::FlipH: {
+            rt->DrawLine(D2D1::Point2F(cx, cy - s * 0.66f), D2D1::Point2F(cx, cy + s * 0.66f), brush, 1.3f);
+            const D2D1_POINT_2F leftTri[] = {{cx - s * 0.20f, cy - s * 0.46f}, {cx - s * 0.66f, cy + s * 0.44f}, {cx - s * 0.20f, cy + s * 0.44f}};
+            const D2D1_POINT_2F rightTri[] = {{cx + s * 0.20f, cy - s * 0.46f}, {cx + s * 0.66f, cy + s * 0.44f}, {cx + s * 0.20f, cy + s * 0.44f}};
+            drawPath(leftTri, 3, true, true);
+            drawPath(rightTri, 3, true, false);
+            break;
+        }
+        case IconId::FlipV: {
+            rt->DrawLine(D2D1::Point2F(cx - s * 0.66f, cy), D2D1::Point2F(cx + s * 0.66f, cy), brush, 1.3f);
+            const D2D1_POINT_2F topTri[] = {{cx - s * 0.46f, cy - s * 0.20f}, {cx + s * 0.46f, cy - s * 0.20f}, {cx - s * 0.46f, cy - s * 0.64f}};
+            const D2D1_POINT_2F botTri[] = {{cx - s * 0.46f, cy + s * 0.20f}, {cx + s * 0.46f, cy + s * 0.20f}, {cx - s * 0.46f, cy + s * 0.64f}};
+            drawPath(topTri, 3, true, true);
+            drawPath(botTri, 3, true, false);
+            break;
+        }
+        case IconId::ResetTransform: {
+            const D2D1_POINT_2F arc[] = {
+                {cx + s * 0.48f, cy + s * 0.24f},
+                {cx + s * 0.12f, cy + s * 0.56f},
+                {cx - s * 0.42f, cy + s * 0.36f},
+                {cx - s * 0.52f, cy - s * 0.18f},
+                {cx - s * 0.12f, cy - s * 0.56f},
+                {cx + s * 0.42f, cy - s * 0.36f},
+            };
+            drawPath(arc, 6, false, false);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), s * 0.14f, s * 0.14f), brush);
+            break;
+        }
+        case IconId::Print: {
+            rt->DrawRectangle(D2D1::RectF(cx - s * 0.38f, cy - s * 0.64f, cx + s * 0.38f, cy - s * 0.22f), brush, 1.4f);
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - s * 0.64f, cy - s * 0.22f, cx + s * 0.64f, cy + s * 0.30f), 2.0f, 2.0f), brush, 1.5f);
+            rt->DrawRectangle(D2D1::RectF(cx - s * 0.36f, cy + s * 0.10f, cx + s * 0.36f, cy + s * 0.62f), brush, 1.4f);
+            break;
+        }
+        case IconId::Info: {
+            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), s * 0.64f, s * 0.64f), brush, 1.5f);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy - s * 0.28f), s * 0.10f, s * 0.10f), brush);
+            rt->DrawLine(D2D1::Point2F(cx, cy - s * 0.06f), D2D1::Point2F(cx, cy + s * 0.38f), brush, 1.9f);
+            break;
+        }
+        case IconId::Paste: {
+            rt->DrawRectangle(D2D1::RectF(cx - s * 0.52f, cy - s * 0.44f, cx + s * 0.52f, cy + s * 0.64f), brush, 1.45f);
+            rt->DrawRectangle(D2D1::RectF(cx - s * 0.24f, cy - s * 0.64f, cx + s * 0.24f, cy - s * 0.34f), brush, 1.45f);
+            rt->DrawLine(D2D1::Point2F(cx - s * 0.26f, cy + s * 0.04f), D2D1::Point2F(cx + s * 0.26f, cy + s * 0.04f), brush, 1.3f);
+            rt->DrawLine(D2D1::Point2F(cx - s * 0.26f, cy + s * 0.30f), D2D1::Point2F(cx + s * 0.18f, cy + s * 0.30f), brush, 1.3f);
+            break;
+        }
+        case IconId::Fullscreen: {
+            const float e = s * 0.60f;
+            const float arm = s * 0.28f;
+            const D2D1_POINT_2F tl[] = {{cx - e, cy - e + arm}, {cx - e, cy - e}, {cx - e + arm, cy - e}};
+            const D2D1_POINT_2F tr[] = {{cx + e - arm, cy - e}, {cx + e, cy - e}, {cx + e, cy - e + arm}};
+            const D2D1_POINT_2F bl[] = {{cx - e, cy + e - arm}, {cx - e, cy + e}, {cx - e + arm, cy + e}};
+            const D2D1_POINT_2F br[] = {{cx + e - arm, cy + e}, {cx + e, cy + e}, {cx + e, cy + e - arm}};
+            drawPath(tl, 3, false, false);
+            drawPath(tr, 3, false, false);
+            drawPath(bl, 3, false, false);
+            drawPath(br, 3, false, false);
+            break;
+        }
+        case IconId::NewSnip: {
+            const float e = s * 0.60f;
+            const float arm = s * 0.26f;
+            const D2D1_POINT_2F tl[] = {{cx - e, cy - e + arm}, {cx - e, cy - e}, {cx - e + arm, cy - e}};
+            const D2D1_POINT_2F tr[] = {{cx + e - arm, cy - e}, {cx + e, cy - e}, {cx + e, cy - e + arm}};
+            const D2D1_POINT_2F bl[] = {{cx - e, cy + e - arm}, {cx - e, cy + e}, {cx - e + arm, cy + e}};
+            const D2D1_POINT_2F br[] = {{cx + e - arm, cy + e}, {cx + e, cy + e}, {cx + e, cy + e - arm}};
+            drawPath(tl, 3, false, false);
+            drawPath(tr, 3, false, false);
+            drawPath(bl, 3, false, false);
+            drawPath(br, 3, false, false);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), s * 0.22f, s * 0.22f), brush);
+            break;
+        }
+        case IconId::ZoomIn: {
+            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx - s * 0.14f, cy - s * 0.14f), s * 0.46f, s * 0.46f), brush, 1.5f);
+            rt->DrawLine(D2D1::Point2F(cx + s * 0.20f, cy + s * 0.20f), D2D1::Point2F(cx + s * 0.62f, cy + s * 0.62f), brush, 1.9f);
+            rt->DrawLine(D2D1::Point2F(cx - s * 0.34f, cy - s * 0.14f), D2D1::Point2F(cx + s * 0.06f, cy - s * 0.14f), brush, 1.4f);
+            rt->DrawLine(D2D1::Point2F(cx - s * 0.14f, cy - s * 0.34f), D2D1::Point2F(cx - s * 0.14f, cy + s * 0.06f), brush, 1.4f);
+            break;
+        }
+        case IconId::ZoomOut: {
+            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx - s * 0.14f, cy - s * 0.14f), s * 0.46f, s * 0.46f), brush, 1.5f);
+            rt->DrawLine(D2D1::Point2F(cx + s * 0.20f, cy + s * 0.20f), D2D1::Point2F(cx + s * 0.62f, cy + s * 0.62f), brush, 1.9f);
+            rt->DrawLine(D2D1::Point2F(cx - s * 0.34f, cy - s * 0.14f), D2D1::Point2F(cx + s * 0.06f, cy - s * 0.14f), brush, 1.4f);
+            break;
+        }
+        case IconId::Zoom100: {
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - s * 0.62f, cy - s * 0.46f, cx + s * 0.62f, cy + s * 0.46f), 2.5f, 2.5f), brush, 1.45f);
+            rt->DrawLine(D2D1::Point2F(cx - s * 0.30f, cy - s * 0.22f), D2D1::Point2F(cx - s * 0.30f, cy + s * 0.22f), brush, 1.5f);
+            rt->DrawLine(D2D1::Point2F(cx + s * 0.30f, cy - s * 0.22f), D2D1::Point2F(cx + s * 0.30f, cy + s * 0.22f), brush, 1.5f);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy - s * 0.12f), s * 0.07f, s * 0.07f), brush);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy + s * 0.12f), s * 0.07f, s * 0.07f), brush);
+            break;
+        }
+        case IconId::ZoomFit: {
+            rt->DrawRectangle(D2D1::RectF(cx - s * 0.60f, cy - s * 0.48f, cx + s * 0.60f, cy + s * 0.48f), brush, 1.4f);
+            rt->DrawRectangle(D2D1::RectF(cx - s * 0.30f, cy - s * 0.24f, cx + s * 0.30f, cy + s * 0.24f), brush, 1.3f);
+            break;
+        }
+        case IconId::Keyboard: {
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - s * 0.66f, cy - s * 0.42f, cx + s * 0.66f, cy + s * 0.42f), 2.0f, 2.0f), brush, 1.45f);
+            rt->DrawLine(D2D1::Point2F(cx - s * 0.36f, cy + s * 0.18f), D2D1::Point2F(cx + s * 0.36f, cy + s * 0.18f), brush, 1.5f);
+            for (int k = -2; k <= 2; ++k) {
+                rt->FillRectangle(D2D1::RectF(cx + k * s * 0.22f - 1.0f, cy - s * 0.16f, cx + k * s * 0.22f + 1.0f, cy - s * 0.02f), brush);
+            }
+            break;
+        }
+        case IconId::Update: {
+            const D2D1_POINT_2F arc[] = {
+                {cx - s * 0.50f, cy - s * 0.12f},
+                {cx - s * 0.14f, cy - s * 0.54f},
+                {cx + s * 0.42f, cy - s * 0.36f},
+                {cx + s * 0.52f, cy + s * 0.18f},
+                {cx + s * 0.12f, cy + s * 0.54f},
+                {cx - s * 0.40f, cy + s * 0.38f},
+            };
+            drawPath(arc, 6, false, false);
+            rt->DrawLine(D2D1::Point2F(cx, cy - s * 0.24f), D2D1::Point2F(cx, cy + s * 0.22f), brush, 1.6f);
+            const D2D1_POINT_2F tip[] = {{cx - s * 0.20f, cy - s * 0.04f}, {cx, cy - s * 0.26f}, {cx + s * 0.20f, cy - s * 0.04f}};
+            drawPath(tip, 3, false, false);
+            break;
+        }
+        case IconId::CloseIcon: {
+            rt->DrawLine(D2D1::Point2F(cx - s * 0.48f, cy - s * 0.48f), D2D1::Point2F(cx + s * 0.48f, cy + s * 0.48f), brush, 1.7f);
+            rt->DrawLine(D2D1::Point2F(cx + s * 0.48f, cy - s * 0.48f), D2D1::Point2F(cx - s * 0.48f, cy + s * 0.48f), brush, 1.7f);
+            break;
+        }
+        case IconId::SelectAllIcon: {
+            const float e = s * 0.58f;
+            rt->DrawRectangle(D2D1::RectF(cx - e, cy - e, cx + e, cy + e), brush, 1.3f);
+            rt->FillRectangle(D2D1::RectF(cx - e * 0.48f, cy - e * 0.48f, cx + e * 0.48f, cy + e * 0.48f), brush);
+            break;
+        }
+        case IconId::ArrowLeft: {
+            const D2D1_POINT_2F chev[] = {{cx + s * 0.25f, cy - s * 0.48f}, {cx - s * 0.28f, cy}, {cx + s * 0.25f, cy + s * 0.48f}};
+            drawPath(chev, 3, false, false);
+            break;
+        }
+        case IconId::ArrowRight: {
+            const D2D1_POINT_2F chev[] = {{cx - s * 0.25f, cy - s * 0.48f}, {cx + s * 0.28f, cy}, {cx - s * 0.25f, cy + s * 0.48f}};
+            drawPath(chev, 3, false, false);
+            break;
+        }
     }
 }
 

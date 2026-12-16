@@ -272,6 +272,7 @@ void AnnotationPainter::draw(
         }
         case AnnotationKind::Pixelate: drawPixelate(rt, baseImage, ann); break;
         case AnnotationKind::CloneStamp: drawCloneStamp(rt, baseImage, ann); break;
+        case AnnotationKind::TransformedRegion: drawTransformedRegion(rt, ann); break;
         case AnnotationKind::Text: drawTextAnnotation(rt, ann, isEditingText, showCaret); break;
         case AnnotationKind::StepBadge: drawStepBadge(rt, ann); break;
         case AnnotationKind::PixelErase: break;
@@ -480,6 +481,53 @@ void AnnotationPainter::drawCloneStamp(ID2D1RenderTarget* rt, const FrameBuffer&
             stampBmp.Get(),
             D2D1::RectF(static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(x1), static_cast<float>(y1)));
     }
+}
+
+void AnnotationPainter::drawTransformedRegion(ID2D1RenderTarget* rt, const Annotation& ann) const {
+    if (!rt || !ann.sourcePatch.isValid()) return;
+    if (ann.transformWidth < 1.0f || ann.transformHeight < 1.0f) return;
+
+    FrameBuffer premul = ann.sourcePatch;
+    const size_t totalPx = static_cast<size_t>(premul.width) * static_cast<size_t>(premul.height);
+    uint8_t* p = premul.pixels.data();
+    for (size_t i = 0; i < totalPx; ++i) {
+        const uint8_t a = p[3];
+        if (a == 0) {
+            p[0] = p[1] = p[2] = 0;
+        } else if (a < 255) {
+            p[0] = static_cast<uint8_t>((static_cast<uint32_t>(p[0]) * a + 127u) / 255u);
+            p[1] = static_cast<uint8_t>((static_cast<uint32_t>(p[1]) * a + 127u) / 255u);
+            p[2] = static_cast<uint8_t>((static_cast<uint32_t>(p[2]) * a + 127u) / 255u);
+        }
+        p += 4;
+    }
+
+    ComPtr<ID2D1Bitmap> bmp;
+    const D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    if (FAILED(rt->CreateBitmap(
+            D2D1::SizeU(static_cast<UINT32>(premul.width), static_cast<UINT32>(premul.height)),
+            premul.pixels.data(),
+            static_cast<UINT32>(premul.stride),
+            props,
+            &bmp)) ||
+        !bmp) {
+        return;
+    }
+
+    D2D1_MATRIX_3X2_F prevXform{};
+    rt->GetTransform(&prevXform);
+    const D2D1::Matrix3x2F local =
+        D2D1::Matrix3x2F::Translation(-ann.transformWidth * 0.5f, -ann.transformHeight * 0.5f) *
+        D2D1::Matrix3x2F::Rotation(ann.transformAngleDeg) *
+        D2D1::Matrix3x2F::Translation(ann.transformCenter.x, ann.transformCenter.y);
+    rt->SetTransform(local * prevXform);
+    rt->DrawBitmap(
+        bmp.Get(),
+        D2D1::RectF(0.0f, 0.0f, ann.transformWidth, ann.transformHeight),
+        1.0f,
+        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    rt->SetTransform(prevXform);
 }
 
 void AnnotationPainter::drawTextAnnotation(

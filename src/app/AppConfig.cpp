@@ -184,6 +184,8 @@ AppConfig AppConfig::load() {
     if (GetPrivateProfileStringW(L"Updates", L"LastNotifiedVersion", L"", verBuf, 64, path.c_str()) > 0) {
         cfg.lastNotifiedVersion = verBuf;
     }
+
+    cfg.toolbar = ToolbarConfig::loadFromIni(path);
     return cfg;
 }
 
@@ -209,6 +211,8 @@ void AppConfig::save() const {
     WritePrivateProfileStringW(L"Updates", L"AutoCheck", autoCheckUpdates ? L"1" : L"0", path.c_str());
     WritePrivateProfileStringW(L"Updates", L"LastCheckEpoch", std::to_wstring(lastUpdateCheckEpoch).c_str(), path.c_str());
     WritePrivateProfileStringW(L"Updates", L"LastNotifiedVersion", lastNotifiedVersion.c_str(), path.c_str());
+
+    toolbar.saveToIni(path);
 }
 
 bool AppConfig::isRunKeyAutoStartEnabled() {

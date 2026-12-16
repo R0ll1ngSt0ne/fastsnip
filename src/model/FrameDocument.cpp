@@ -219,7 +219,7 @@ bool FrameDocument::crop(const PixelRect& rect) {
     state_.image = state_.image.crop(c);
     const Vec2 shift{-static_cast<float>(c.x), -static_cast<float>(c.y)};
     for (auto& ann : state_.annotations) {
-        ann.translate(shift);
+        ann.shiftCanvasOrigin(shift);
     }
     ++revision_;
     return true;
@@ -258,6 +258,7 @@ bool FrameDocument::applySplitTear(const SplitTearCut& cut) {
     for (auto& ann : state_.annotations) {
         adjustCoord(ann.start);
         adjustCoord(ann.end);
+        adjustCoord(ann.transformCenter);
         for (auto& p : ann.points) {
             adjustCoord(p);
         }
@@ -374,7 +375,7 @@ CanvasExpansion FrameDocument::expandCanvasToFitAnnotations(int paddingPx) {
         state_.transform = newXform;
         if (std::abs(shift.x) > 1e-3f || std::abs(shift.y) > 1e-3f) {
             for (auto& ann : state_.annotations) {
-                ann.translate(shift);
+                ann.shiftCanvasOrigin(shift);
             }
         }
         ++revision_;
@@ -418,7 +419,7 @@ CanvasExpansion FrameDocument::expandCanvasToFitAnnotations(int paddingPx) {
     if (exp.padLeft > 0 || exp.padTop > 0) {
         const Vec2 shift{static_cast<float>(exp.padLeft), static_cast<float>(exp.padTop)};
         for (auto& ann : state_.annotations) {
-            ann.translate(shift);
+            ann.shiftCanvasOrigin(shift);
         }
     }
     ++revision_;

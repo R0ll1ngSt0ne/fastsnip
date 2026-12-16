@@ -2,6 +2,7 @@
 
 #include "model/Annotation.h"
 #include "model/TearEffect.h"
+#include "model/ToolbarConfig.h"
 #include "render/D2DContext.h"
 #include "ui/CanvasToolController.h"
 #include "ui/EditorTheme.h"
@@ -39,6 +40,26 @@ enum class ToolbarActionKind {
     CropCancel,
     CropToSelection,
     ClearSelection,
+    StartFreeTransform,
+    TransformApply,
+    TransformCancel,
+    TransformToggleCutMode,
+    TransformToggleLockAspect,
+    TransformRotateMinus90,
+    TransformRotateZero,
+    TransformRotatePlus90,
+    TransformReset,
+    TransformWholeImage,
+    ResizeImage,
+    RotateCW,
+    RotateCCW,
+    FlipHorizontal,
+    FlipVertical,
+    ResetTransforms,
+    PasteImage,
+    Print,
+    ImageInfo,
+    ToggleFullscreen,
     ToggleApplyAllFrames,
     TearToggleTop,
     TearToggleBottom,
@@ -90,6 +111,15 @@ struct ToolbarState {
     bool recentsOpen = true;
     float zoom = 1.0f;
     bool showPixelGrid = true;
+    ToolbarConfig config{};
+    bool hasDocument = true;
+    bool hasImageTransform = false;
+    bool canPasteImage = false;
+    bool isFullscreen = false;
+    bool freeTransformActive = false;
+    bool freeTransformCutMode = true;
+    bool freeTransformLockAspect = false;
+    float freeTransformAngleDeg = 0.0f;
 };
 
 class EditorToolbar {
@@ -119,6 +149,7 @@ public:
     bool hasSizeSlider() const noexcept { return sliderMode_ != SliderMode::None; }
     bool hasPixelateSlider() const noexcept { return sliderMode_ == SliderMode::PixelateBlock; }
     bool hasButtonAction(ToolbarActionKind kind) const noexcept;
+    bool hasToolButton(ToolKind tool) const noexcept;
     std::wstring tooltipForSwatchIndex(size_t idx) const;
     bool customColorButtonHasIcon() const noexcept;
 

@@ -48,6 +48,17 @@ void carveEraseStroke(FrameBuffer& buf, const Annotation& stroke) {
     }
 }
 
+void carveCutoutRect(FrameBuffer& buf, const PixelRect& rect) noexcept {
+    if (!buf.isValid() || rect.isEmpty()) return;
+    const PixelRect c = rect.clampedTo(buf.width, buf.height);
+    if (c.isEmpty()) return;
+    const size_t rowBytes = static_cast<size_t>(c.width) * 4u;
+    for (int y = c.y; y < c.bottom(); ++y) {
+        uint8_t* dst = buf.pixels.data() + static_cast<size_t>(y) * buf.stride + static_cast<size_t>(c.x) * 4u;
+        std::memset(dst, 0, rowBytes);
+    }
+}
+
 void premultiplyAlphaInPlace(FrameBuffer& buf) noexcept {
     if (!buf.isValid()) return;
     const size_t total = static_cast<size_t>(buf.width) * static_cast<size_t>(buf.height);
@@ -73,7 +84,10 @@ void premultiplyAlphaInPlace(FrameBuffer& buf) noexcept {
 
 CanvasRenderer::CanvasRenderer(D2DContext& ctx) : ctx_(ctx), painter_(ctx) {}
 
-FrameBuffer CanvasRenderer::buildEffectiveImage(const FrameDocument& doc, const Annotation* draftAnn) {
+FrameBuffer CanvasRenderer::buildEffectiveImage(
+    const FrameDocument& doc,
+    const Annotation* draftAnn,
+    std::optional<uint64_t> hiddenAnnotationId) {
     FrameBuffer copy = doc.transform().isIdentity()
         ? doc.image()
         : applyTransformToBuffer(doc.image(), doc.transform());
@@ -82,12 +96,19 @@ FrameBuffer CanvasRenderer::buildEffectiveImage(const FrameDocument& doc, const 
     premultiplyAlphaInPlace(copy);
 
     for (const auto& ann : doc.annotations()) {
+        if (hiddenAnnotationId.has_value() && ann.id == *hiddenAnnotationId) continue;
         if (ann.kind == AnnotationKind::PixelErase) {
             carveEraseStroke(copy, ann);
+        } else if (ann.kind == AnnotationKind::TransformedRegion && ann.eraseSourceCutout) {
+            carveCutoutRect(copy, ann.sourceCutoutRect);
         }
     }
-    if (draftAnn && draftAnn->kind == AnnotationKind::PixelErase) {
-        carveEraseStroke(copy, *draftAnn);
+    if (draftAnn) {
+        if (draftAnn->kind == AnnotationKind::PixelErase) {
+            carveEraseStroke(copy, *draftAnn);
+        } else if (draftAnn->kind == AnnotationKind::TransformedRegion && draftAnn->eraseSourceCutout) {
+            carveCutoutRect(copy, draftAnn->sourceCutoutRect);
+        }
     }
     return copy;
 }
@@ -172,7 +193,7 @@ void CanvasRenderer::renderDocument(
     const FrameBuffer* effectivePtr = opts.cachedEffectiveImage;
     ID2D1Bitmap* imgBmp = cachedImageBitmap;
     if (!imgBmp) {
-        localEffective = buildEffectiveImage(doc, opts.activeDraftAnnotation);
+        localEffective = buildEffectiveImage(doc, opts.activeDraftAnnotation, opts.hiddenAnnotationId);
         effectivePtr = &localEffective;
         localBmp = createBitmapFromBuffer(rt, localEffective);
         imgBmp = localBmp.Get();
@@ -190,7 +211,7 @@ void CanvasRenderer::renderDocument(
             }
         }
         if (needsSampleBuf) {
-            localEffective = buildEffectiveImage(doc, opts.activeDraftAnnotation);
+            localEffective = buildEffectiveImage(doc, opts.activeDraftAnnotation, opts.hiddenAnnotationId);
             effectivePtr = &localEffective;
         }
     }
@@ -233,12 +254,13 @@ void CanvasRenderer::renderDocument(
 
     for (const auto& ann : doc.annotations()) {
         if (ann.kind == AnnotationKind::PixelErase) continue;
+        if (opts.hiddenAnnotationId.has_value() && ann.id == *opts.hiddenAnnotationId) continue;
         const bool isEditing = opts.editingTextId.has_value() && *opts.editingTextId == ann.id;
         painter_.drawWithMask(rt, sampleBase, ann, isEditing, opts.showTextCaret);
     }
 
     if (opts.activeDraftAnnotation && opts.activeDraftAnnotation->kind != AnnotationKind::PixelErase) {
-        painter_.draw(rt, sampleBase, *opts.activeDraftAnnotation, false, false);
+        painter_.drawWithMask(rt, sampleBase, *opts.activeDraftAnnotation, false, false);
     }
 
     if (clipLayer) {

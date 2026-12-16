@@ -45,6 +45,14 @@ void EditorCommandController::handleToolbarAction(IEditorCommandHost& host, cons
         host.openSettingsDialog();
         return;
     }
+    if (action.kind == ToolbarActionKind::ToggleFullscreen) {
+        host.toggleFullscreen();
+        return;
+    }
+    if (action.kind == ToolbarActionKind::PasteImage) {
+        pasteImageFromClipboard(host);
+        return;
+    }
 
     auto& doc = host.document();
     auto& tools = host.tools();
@@ -57,10 +65,38 @@ void EditorCommandController::handleToolbarAction(IEditorCommandHost& host, cons
     ToolEventOutcome out;
     switch (action.kind) {
         case ToolbarActionKind::SelectTool:
+            if (action.tool == ToolKind::Transform) {
+                host.startFreeTransform(false);
+                return;
+            }
+            host.commitActiveFreeTransformIfNeeded();
             tools.setActiveTool(doc, action.tool, out);
             host.applyToolOutcome(out);
             return;
+        case ToolbarActionKind::StartFreeTransform:
+            host.startFreeTransform(false);
+            return;
+        case ToolbarActionKind::TransformApply:
+        case ToolbarActionKind::TransformCancel:
+        case ToolbarActionKind::TransformToggleCutMode:
+        case ToolbarActionKind::TransformToggleLockAspect:
+        case ToolbarActionKind::TransformRotateMinus90:
+        case ToolbarActionKind::TransformRotateZero:
+        case ToolbarActionKind::TransformRotatePlus90:
+        case ToolbarActionKind::TransformReset:
+        case ToolbarActionKind::TransformWholeImage:
+            host.handleFreeTransformToolbarAction(action.kind);
+            return;
+        case ToolbarActionKind::ResizeImage: promptAndResizeImage(host); return;
+        case ToolbarActionKind::RotateCW: rotateImage(host, 1); return;
+        case ToolbarActionKind::RotateCCW: rotateImage(host, 3); return;
+        case ToolbarActionKind::FlipHorizontal: flipImage(host, true); return;
+        case ToolbarActionKind::FlipVertical: flipImage(host, false); return;
+        case ToolbarActionKind::ResetTransforms: resetImageTransforms(host); return;
+        case ToolbarActionKind::Print: printCurrentFrame(host); return;
+        case ToolbarActionKind::ImageInfo: showImageInfo(host); return;
         case ToolbarActionKind::Undo:
+            if (host.cancelActiveFreeTransform()) return;
             host.applyToolOutcome(tools.commitTextEdit(doc));
             if (doc.undo()) {
                 tools.clearSelectionAndTransientState();
@@ -190,6 +226,7 @@ void EditorCommandController::handleMenuAction(IEditorCommandHost& host, MenuAct
             host.applyToolOutcome(tools.deleteSelected(doc));
             return;
 
+        case MenuActionKind::FreeTransform: host.startFreeTransform(true); return;
         case MenuActionKind::ResizeImage: promptAndResizeImage(host); return;
         case MenuActionKind::RotateCW: rotateImage(host, 1); return;
         case MenuActionKind::RotateCCW: rotateImage(host, 3); return;
@@ -222,6 +259,7 @@ void EditorCommandController::handleFilmstripAction(IEditorCommandHost& host, co
     auto& tools = host.tools();
     if (doc.empty()) return;
 
+    host.commitActiveFreeTransformIfNeeded();
     host.applyToolOutcome(tools.commitTextEdit(doc));
     switch (action.kind) {
         case FilmstripActionKind::SelectFrame:
@@ -312,6 +350,7 @@ void EditorCommandController::handleKeyDown(
             return;
         }
         if (key == 'O') { openDocumentDialog(host); return; }
+        if (key == 'T' && !doc.empty()) { host.startFreeTransform(true); return; }
         if (key == 'P' && !doc.empty()) { printCurrentFrame(host); return; }
         if (key == 'V') { pasteImageFromClipboard(host); return; }
         if (key == 'A' && !doc.empty()) { host.applyToolOutcome(tools.selectAllImage(doc)); return; }
@@ -379,6 +418,7 @@ void EditorCommandController::handleKeyDown(
         case 'N': handleToolbarAction(host, {ToolbarActionKind::SelectTool, ToolKind::StepBadge}); return;
         case 'B': handleToolbarAction(host, {ToolbarActionKind::SelectTool, ToolKind::Pixelate}); return;
         case 'S': handleToolbarAction(host, {ToolbarActionKind::SelectTool, ToolKind::CloneStamp}); return;
+        case 'Q': handleToolbarAction(host, {ToolbarActionKind::SelectTool, ToolKind::Transform}); return;
         case 'X': {
             ToolKind et = ToolKind::EraseAnnotation;
             if (tools.eraserMode() == EraserMode::ImagePixels) et = ToolKind::ErasePixel;
@@ -423,6 +463,7 @@ void EditorCommandController::handleKeyDown(
 void EditorCommandController::copyCurrentFrame(IEditorCommandHost& host) {
     auto& doc = host.document();
     if (doc.empty()) return;
+    host.commitActiveFreeTransformIfNeeded();
     host.applyToolOutcome(host.tools().commitTextEdit(doc));
     if (host.tools().hasRegionSelection()) {
         const PixelRect sel = host.tools().regionSelection();
@@ -464,6 +505,7 @@ void EditorCommandController::pasteImageFromClipboard(IEditorCommandHost& host) 
 void EditorCommandController::saveCurrentDocument(IEditorCommandHost& host, bool forceSaveAs) {
     auto& doc = host.document();
     if (doc.empty()) return;
+    host.commitActiveFreeTransformIfNeeded();
     host.applyToolOutcome(host.tools().commitTextEdit(doc));
 
     std::optional<std::wstring> targetPath;
@@ -504,6 +546,7 @@ void EditorCommandController::saveCurrentDocument(IEditorCommandHost& host, bool
 void EditorCommandController::printCurrentFrame(IEditorCommandHost& host) {
     auto& doc = host.document();
     if (doc.empty()) return;
+    host.commitActiveFreeTransformIfNeeded();
     host.applyToolOutcome(host.tools().commitTextEdit(doc));
     const std::wstring jobName = host.backedFilePath().empty()
         ? L"FastSnip Image"
@@ -545,6 +588,7 @@ void EditorCommandController::showImageInfo(IEditorCommandHost& host) {
 void EditorCommandController::promptAndResizeImage(IEditorCommandHost& host) {
     auto& doc = host.document();
     if (doc.empty()) return;
+    host.commitActiveFreeTransformIfNeeded();
     host.applyToolOutcome(host.tools().commitTextEdit(doc));
 
     const auto& fd = doc.activeFrame();
@@ -580,6 +624,7 @@ void EditorCommandController::promptAndResizeImage(IEditorCommandHost& host) {
 void EditorCommandController::rotateImage(IEditorCommandHost& host, int deltaQuarterTurns) {
     auto& doc = host.document();
     if (doc.empty()) return;
+    host.commitActiveFreeTransformIfNeeded();
     host.applyToolOutcome(host.tools().commitTextEdit(doc));
     if (doc.rotateActiveOrAll(deltaQuarterTurns, host.tools().applyAllFrames())) {
         host.tools().clearSelectionAndTransientState();
@@ -596,6 +641,7 @@ void EditorCommandController::rotateImage(IEditorCommandHost& host, int deltaQua
 void EditorCommandController::flipImage(IEditorCommandHost& host, bool horizontal) {
     auto& doc = host.document();
     if (doc.empty()) return;
+    host.commitActiveFreeTransformIfNeeded();
     host.applyToolOutcome(host.tools().commitTextEdit(doc));
     if (doc.flipActiveOrAll(horizontal, host.tools().applyAllFrames())) {
         host.tools().clearSelectionAndTransientState();
@@ -609,6 +655,7 @@ void EditorCommandController::flipImage(IEditorCommandHost& host, bool horizonta
 void EditorCommandController::resetImageTransforms(IEditorCommandHost& host) {
     auto& doc = host.document();
     if (doc.empty()) return;
+    host.commitActiveFreeTransformIfNeeded();
     host.applyToolOutcome(host.tools().commitTextEdit(doc));
     if (doc.resetTransformActiveOrAll(host.tools().applyAllFrames())) {
         host.tools().clearSelectionAndTransientState();

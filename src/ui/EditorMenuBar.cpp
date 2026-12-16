@@ -8,10 +8,15 @@ namespace fastsnip {
 using Microsoft::WRL::ComPtr;
 
 namespace {
-constexpr float kDropdownMinW = 244.0f;
+constexpr float kDropdownMinW = 216.0f;
 constexpr float kDropdownItemH = 26.0f;
 constexpr float kDropdownSepH = 9.0f;
 constexpr float kDropdownPadY = 5.0f;
+constexpr float kIconBoxSize = 18.0f;
+constexpr float kIconLeftPad = 6.0f;
+constexpr float kLabelLeftPad = 30.0f;
+constexpr float kLabelShortcutGap = 18.0f;
+constexpr float kShortcutRightPad = 10.0f;
 } // namespace
 
 EditorMenuBar::EditorMenuBar(D2DContext& d2d) : d2d_(d2d) {}
@@ -34,16 +39,68 @@ bool EditorMenuBar::hasDropdownAction(MenuActionKind kind) const noexcept {
     return false;
 }
 
+float EditorMenuBar::measureTextWidth(const std::wstring& text, IDWriteTextFormat* fmt) const {
+    if (text.empty()) return 0.0f;
+    if (d2d_.dwriteFactory() && fmt) {
+        ComPtr<IDWriteTextLayout> layout;
+        if (SUCCEEDED(d2d_.dwriteFactory()->CreateTextLayout(
+                text.c_str(),
+                static_cast<UINT32>(text.size()),
+                fmt,
+                2000.0f,
+                32.0f,
+                &layout)) &&
+            layout) {
+            DWRITE_TEXT_METRICS m{};
+            if (SUCCEEDED(layout->GetMetrics(&m))) {
+                return std::ceil(m.widthIncludingTrailingWhitespace);
+            }
+        }
+    }
+    return static_cast<float>(text.size()) * 7.2f;
+}
+
+bool EditorMenuBar::allOpenMenuItemsFitSingleLine() const {
+    if (openMenuIndex_ < 0 || static_cast<size_t>(openMenuIndex_) >= topMenus_.size()) return true;
+    auto lblFmt = d2d_.createTextFormat(12.0f, false);
+    auto scFmt = d2d_.createTextFormat(11.0f, false, L"Consolas");
+    if (lblFmt) lblFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    if (scFmt) scFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+
+    for (const auto& it : topMenus_[static_cast<size_t>(openMenuIndex_)].items) {
+        if (it.isSeparator) continue;
+        const float lblNeed = measureTextWidth(it.label, lblFmt.Get());
+        const float lblAvail = it.labelRect.right - it.labelRect.left;
+        if (lblNeed > lblAvail + 1.0f) return false;
+        if (!it.shortcut.empty()) {
+            const float scNeed = measureTextWidth(it.shortcut, scFmt.Get());
+            const float scAvail = it.shortcutRect.right - it.shortcutRect.left;
+            if (scNeed > scAvail + 1.0f) return false;
+            if (it.labelRect.right > it.shortcutRect.left) return false;
+        }
+    }
+    return true;
+}
+
+bool EditorMenuBar::allOpenMenuItemsHaveIcons() const noexcept {
+    if (openMenuIndex_ < 0 || static_cast<size_t>(openMenuIndex_) >= topMenus_.size()) return true;
+    for (const auto& it : topMenus_[static_cast<size_t>(openMenuIndex_)].items) {
+        if (!it.isSeparator && !it.icon.has_value()) return false;
+    }
+    return true;
+}
+
 void EditorMenuBar::layout(float windowWidth, const MenuBarState& s) {
     width_ = windowWidth;
     topMenus_.clear();
     topMenus_.reserve(5);
 
-    auto makeItem = [](const wchar_t* lbl, const wchar_t* sc, MenuActionKind act, bool en = true, bool chk = false) {
+    auto makeItem = [](const wchar_t* lbl, const wchar_t* sc, MenuActionKind act, IconId icon, bool en = true, bool chk = false) {
         MenuItem mi;
         mi.label = lbl;
         mi.shortcut = sc;
         mi.action = act;
+        mi.icon = icon;
         mi.enabled = en;
         mi.checked = chk;
         return mi;
@@ -59,19 +116,19 @@ void EditorMenuBar::layout(float windowWidth, const MenuBarState& s) {
         TopMenu m;
         m.label = L"File";
         m.items = {
-            makeItem(L"New Snip", L"PrintScreen", MenuActionKind::NewCapture, true),
-            makeItem(L"Open Image / .fsnip...", L"Ctrl+O", MenuActionKind::OpenFile, true),
+            makeItem(L"New Snip", L"PrtScr", MenuActionKind::NewCapture, IconId::NewSnip, true),
+            makeItem(L"Open...", L"Ctrl+O", MenuActionKind::OpenFile, IconId::Folder, true),
             makeSep(),
-            makeItem(L"Save", L"Ctrl+S", MenuActionKind::Save, s.hasDocument),
-            makeItem(L"Save As...", L"Ctrl+Shift+S", MenuActionKind::SaveAs, s.hasDocument),
-            makeItem(L"Export All Frames (PNG)...", L"", MenuActionKind::ExportAllPng, s.hasDocument && s.isMultiFrame),
-            makeItem(L"Export Animated GIF...", L"", MenuActionKind::ExportGif, s.hasDocument && s.isMultiFrame),
+            makeItem(L"Save", L"Ctrl+S", MenuActionKind::Save, IconId::Save, s.hasDocument),
+            makeItem(L"Save As...", L"Ctrl+Shift+S", MenuActionKind::SaveAs, IconId::Save, s.hasDocument),
+            makeItem(L"Export All PNGs...", L"", MenuActionKind::ExportAllPng, IconId::SaveAll, s.hasDocument && s.isMultiFrame),
+            makeItem(L"Export GIF...", L"", MenuActionKind::ExportGif, IconId::Gif, s.hasDocument && s.isMultiFrame),
             makeSep(),
-            makeItem(L"Print...", L"Ctrl+P", MenuActionKind::Print, s.hasDocument),
-            makeItem(L"Image Info...", L"Alt+Enter", MenuActionKind::ImageInfo, s.hasDocument),
+            makeItem(L"Print...", L"Ctrl+P", MenuActionKind::Print, IconId::Print, s.hasDocument),
+            makeItem(L"Image Info...", L"Alt+Enter", MenuActionKind::ImageInfo, IconId::Info, s.hasDocument),
             makeSep(),
-            makeItem(L"Settings...", L"Ctrl+,", MenuActionKind::OpenSettings, true),
-            makeItem(L"Close Window", L"Esc", MenuActionKind::CloseWindow, true),
+            makeItem(L"Settings...", L"Ctrl+,", MenuActionKind::OpenSettings, IconId::Settings, true),
+            makeItem(L"Close Window", L"Esc", MenuActionKind::CloseWindow, IconId::CloseIcon, true),
         };
         topMenus_.push_back(std::move(m));
     }
@@ -81,16 +138,16 @@ void EditorMenuBar::layout(float windowWidth, const MenuBarState& s) {
         TopMenu m;
         m.label = L"Edit";
         m.items = {
-            makeItem(L"Undo", L"Ctrl+Z", MenuActionKind::Undo, s.canUndo),
-            makeItem(L"Redo", L"Ctrl+Y", MenuActionKind::Redo, s.canRedo),
+            makeItem(L"Undo", L"Ctrl+Z", MenuActionKind::Undo, IconId::Undo, s.canUndo),
+            makeItem(L"Redo", L"Ctrl+Y", MenuActionKind::Redo, IconId::Redo, s.canRedo),
             makeSep(),
-            makeItem(s.hasRegionSelection ? L"Copy Selection" : L"Copy Image", L"Ctrl+C", MenuActionKind::Copy, s.hasDocument),
-            makeItem(L"Copy Contact Sheet", L"Ctrl+Shift+C", MenuActionKind::CopyContactSheet, s.hasDocument && s.isMultiFrame),
-            makeItem(L"Paste Image", L"Ctrl+V", MenuActionKind::PasteImage, s.canPasteImage),
+            makeItem(s.hasRegionSelection ? L"Copy Selection" : L"Copy Image", L"Ctrl+C", MenuActionKind::Copy, IconId::Copy, s.hasDocument),
+            makeItem(L"Copy Contact Sheet", L"Ctrl+Shift+C", MenuActionKind::CopyContactSheet, IconId::ContactSheet, s.hasDocument && s.isMultiFrame),
+            makeItem(L"Paste Image", L"Ctrl+V", MenuActionKind::PasteImage, IconId::Paste, s.canPasteImage),
             makeSep(),
-            makeItem(L"Select All", L"Ctrl+A", MenuActionKind::SelectAll, s.hasDocument),
-            makeItem(L"Deselect", L"Ctrl+D", MenuActionKind::ClearSelection, s.hasRegionSelection || s.hasAnnotationSelected),
-            makeItem(L"Delete Selected Annotation", L"Del", MenuActionKind::DeleteSelected, s.hasAnnotationSelected),
+            makeItem(L"Select All", L"Ctrl+A", MenuActionKind::SelectAll, IconId::SelectAllIcon, s.hasDocument),
+            makeItem(L"Deselect", L"Ctrl+D", MenuActionKind::ClearSelection, IconId::Select, s.hasRegionSelection || s.hasAnnotationSelected),
+            makeItem(L"Delete Annotation", L"Del", MenuActionKind::DeleteSelected, IconId::Trash, s.hasAnnotationSelected),
         };
         topMenus_.push_back(std::move(m));
     }
@@ -100,20 +157,21 @@ void EditorMenuBar::layout(float windowWidth, const MenuBarState& s) {
         TopMenu m;
         m.label = L"Image";
         m.items = {
-            makeItem(L"Resize Image...", L"Ctrl+Alt+I", MenuActionKind::ResizeImage, s.hasDocument),
+            makeItem(L"Free Transform...", L"Ctrl+T", MenuActionKind::FreeTransform, IconId::TransformRegion, s.hasDocument),
+            makeItem(L"Resize Image...", L"Ctrl+Alt+I", MenuActionKind::ResizeImage, IconId::Resize, s.hasDocument),
             makeSep(),
-            makeItem(L"Rotate 90° Clockwise", L"Ctrl+Right", MenuActionKind::RotateCW, s.hasDocument),
-            makeItem(L"Rotate 90° Counter-Clockwise", L"Ctrl+Left", MenuActionKind::RotateCCW, s.hasDocument),
-            makeItem(L"Rotate 180°", L"", MenuActionKind::Rotate180, s.hasDocument),
+            makeItem(L"Rotate 90° ↻", L"Ctrl+Right", MenuActionKind::RotateCW, IconId::RotateCW, s.hasDocument),
+            makeItem(L"Rotate 90° ↺", L"Ctrl+Left", MenuActionKind::RotateCCW, IconId::RotateCCW, s.hasDocument),
+            makeItem(L"Rotate 180°", L"", MenuActionKind::Rotate180, IconId::Rotate180, s.hasDocument),
             makeSep(),
-            makeItem(L"Flip Horizontal", L"Shift+H", MenuActionKind::FlipHorizontal, s.hasDocument),
-            makeItem(L"Flip Vertical", L"Shift+V", MenuActionKind::FlipVertical, s.hasDocument),
+            makeItem(L"Flip Horizontal", L"Shift+H", MenuActionKind::FlipHorizontal, IconId::FlipH, s.hasDocument),
+            makeItem(L"Flip Vertical", L"Shift+V", MenuActionKind::FlipVertical, IconId::FlipV, s.hasDocument),
             makeSep(),
-            makeItem(L"Reset Image Transforms", L"", MenuActionKind::ResetTransforms, s.hasDocument && s.hasImageTransform),
+            makeItem(L"Reset Transforms", L"", MenuActionKind::ResetTransforms, IconId::ResetTransform, s.hasDocument && s.hasImageTransform),
             makeSep(),
-            makeItem(L"Clone Stamp Tool", L"S", MenuActionKind::SelectCloneStampTool, s.hasDocument),
-            makeItem(L"Crop Canvas", L"C", MenuActionKind::SelectCropTool, s.hasDocument),
-            makeItem(L"Jagged Edge Tear", L"J", MenuActionKind::SelectTearTool, s.hasDocument),
+            makeItem(L"Clone Stamp", L"S", MenuActionKind::SelectCloneStampTool, IconId::CloneStamp, s.hasDocument),
+            makeItem(L"Crop Canvas", L"C", MenuActionKind::SelectCropTool, IconId::Crop, s.hasDocument),
+            makeItem(L"Jagged Edge Tear", L"J", MenuActionKind::SelectTearTool, IconId::Tear, s.hasDocument),
         };
         topMenus_.push_back(std::move(m));
     }
@@ -123,17 +181,17 @@ void EditorMenuBar::layout(float windowWidth, const MenuBarState& s) {
         TopMenu m;
         m.label = L"View";
         m.items = {
-            makeItem(L"Zoom In", L"+", MenuActionKind::ZoomIn, s.hasDocument),
-            makeItem(L"Zoom Out", L"-", MenuActionKind::ZoomOut, s.hasDocument),
-            makeItem(L"Actual Size (100%)", L"1", MenuActionKind::Zoom100, s.hasDocument),
-            makeItem(L"Fit to Window", L"0", MenuActionKind::ZoomFit, s.hasDocument),
+            makeItem(L"Zoom In", L"+", MenuActionKind::ZoomIn, IconId::ZoomIn, s.hasDocument),
+            makeItem(L"Zoom Out", L"-", MenuActionKind::ZoomOut, IconId::ZoomOut, s.hasDocument),
+            makeItem(L"Actual Size (100%)", L"1", MenuActionKind::Zoom100, IconId::Zoom100, s.hasDocument),
+            makeItem(L"Fit to Window", L"0", MenuActionKind::ZoomFit, IconId::ZoomFit, s.hasDocument),
             makeSep(),
-            makeItem(L"Pixel Grid (>=400%)", L"G", MenuActionKind::TogglePixelGrid, s.hasDocument, s.showPixelGrid),
-            makeItem(L"Recent Captures Sidebar", L"Ctrl+R", MenuActionKind::ToggleRecents, true, s.recentsOpen),
-            makeItem(L"Fullscreen", L"F11", MenuActionKind::ToggleFullscreen, true, s.isFullscreen),
+            makeItem(L"Pixel Grid (≥400%)", L"G", MenuActionKind::TogglePixelGrid, IconId::Grid, s.hasDocument, s.showPixelGrid),
+            makeItem(L"Recents Sidebar", L"Ctrl+R", MenuActionKind::ToggleRecents, IconId::Recents, true, s.recentsOpen),
+            makeItem(L"Fullscreen", L"F11", MenuActionKind::ToggleFullscreen, IconId::Fullscreen, true, s.isFullscreen),
             makeSep(),
-            makeItem(L"Previous Image in Folder", L"Left", MenuActionKind::PrevGalleryImage, s.hasGallery),
-            makeItem(L"Next Image in Folder", L"Right", MenuActionKind::NextGalleryImage, s.hasGallery),
+            makeItem(L"Previous Image", L"Left", MenuActionKind::PrevGalleryImage, IconId::ArrowLeft, s.hasGallery),
+            makeItem(L"Next Image", L"Right", MenuActionKind::NextGalleryImage, IconId::ArrowRight, s.hasGallery),
         };
         topMenus_.push_back(std::move(m));
     }
@@ -143,10 +201,10 @@ void EditorMenuBar::layout(float windowWidth, const MenuBarState& s) {
         TopMenu m;
         m.label = L"Help";
         m.items = {
-            makeItem(L"Keyboard Shortcuts...", L"F1", MenuActionKind::KeyboardShortcuts, true),
-            makeItem(L"Check for Updates", L"", MenuActionKind::CheckUpdates, true),
+            makeItem(L"Keyboard Shortcuts...", L"F1", MenuActionKind::KeyboardShortcuts, IconId::Keyboard, true),
+            makeItem(L"Check for Updates", L"", MenuActionKind::CheckUpdates, IconId::Update, true),
             makeSep(),
-            makeItem(L"About FastSnip...", L"", MenuActionKind::AboutFastSnip, true),
+            makeItem(L"About FastSnip...", L"", MenuActionKind::AboutFastSnip, IconId::Info, true),
         };
         topMenus_.push_back(std::move(m));
     }
@@ -187,11 +245,28 @@ void EditorMenuBar::layoutDropdownFor(int menuIdx) {
         return;
     }
     auto& menu = topMenus_[static_cast<size_t>(menuIdx)];
+    auto lblFmt = d2d_.createTextFormat(12.0f, false);
+    auto scFmt = d2d_.createTextFormat(11.0f, false, L"Consolas");
+    if (lblFmt) lblFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    if (scFmt) scFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+
+    float maxLblW = 0.0f;
+    float maxScW = 0.0f;
     float totalH = kDropdownPadY * 2.0f;
     for (const auto& it : menu.items) {
         totalH += it.isSeparator ? kDropdownSepH : kDropdownItemH;
+        if (!it.isSeparator) {
+            maxLblW = std::max(maxLblW, measureTextWidth(it.label, lblFmt.Get()));
+            if (!it.shortcut.empty()) {
+                maxScW = std::max(maxScW, measureTextWidth(it.shortcut, scFmt.Get()));
+            }
+        }
     }
-    const float w = kDropdownMinW;
+
+    const float scColW = (maxScW > 0.0f) ? (maxScW + 4.0f) : 0.0f;
+    const float neededInnerW =
+        kLabelLeftPad + maxLblW + (scColW > 0.0f ? (kLabelShortcutGap + scColW) : 0.0f) + kShortcutRightPad;
+    const float w = std::max(kDropdownMinW, std::ceil(neededInnerW + 8.0f));
     const float left = std::clamp(menu.rect.left, 4.0f, std::max(4.0f, width_ - w - 4.0f));
     const float top = kHeight;
     dropdownRect_ = D2D1::RectF(left, top, left + w, top + totalH);
@@ -200,6 +275,23 @@ void EditorMenuBar::layoutDropdownFor(int menuIdx) {
     for (auto& it : menu.items) {
         const float h = it.isSeparator ? kDropdownSepH : kDropdownItemH;
         it.rect = D2D1::RectF(left + 4.0f, y, left + w - 4.0f, y + h);
+        if (!it.isSeparator) {
+            const float iconTop = y + (h - kIconBoxSize) * 0.5f;
+            it.iconRect = D2D1::RectF(
+                it.rect.left + kIconLeftPad,
+                iconTop,
+                it.rect.left + kIconLeftPad + kIconBoxSize,
+                iconTop + kIconBoxSize);
+            const float scLeft = (scColW > 0.0f)
+                ? (it.rect.right - kShortcutRightPad - scColW)
+                : (it.rect.right - kShortcutRightPad);
+            it.labelRect = D2D1::RectF(
+                it.rect.left + kLabelLeftPad,
+                y,
+                (scColW > 0.0f) ? (scLeft - kLabelShortcutGap * 0.5f) : (it.rect.right - kShortcutRightPad),
+                y + h);
+            it.shortcutRect = D2D1::RectF(scLeft, y, it.rect.right - kShortcutRightPad, y + h);
+        }
         y += h;
     }
 }
@@ -297,18 +389,15 @@ void EditorMenuBar::renderOpenDropdown(ID2D1RenderTarget* rt) const {
 
     auto lblFmt = d2d_.createTextFormat(12.0f, false);
     auto scFmt = d2d_.createTextFormat(11.0f, false, L"Consolas");
-    auto chkFmt = d2d_.createTextFormat(12.0f, true);
     if (lblFmt) {
         lblFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         lblFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        lblFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     }
     if (scFmt) {
         scFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
         scFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    }
-    if (chkFmt) {
-        chkFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-        chkFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        scFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     }
 
     for (size_t i = 0; i < menu.items.size(); ++i) {
@@ -331,13 +420,22 @@ void EditorMenuBar::renderOpenDropdown(ID2D1RenderTarget* rt) const {
         ID2D1SolidColorBrush* fg = isHov ? onAccent.Get() : (it.enabled ? text.Get() : muted.Get());
         ID2D1SolidColorBrush* scBrush = isHov ? onAccent.Get() : muted.Get();
 
-        if (it.checked && chkFmt) {
-            rt->DrawTextW(
-                L"✓",
-                1,
-                chkFmt.Get(),
-                D2D1::RectF(it.rect.left + 2.0f, it.rect.top, it.rect.left + 20.0f, it.rect.bottom),
+        // Dedicated left icon column: checked toggle items highlight the icon tile with accent pill
+        if (it.checked) {
+            rt->FillRoundedRectangle(
+                D2D1::RoundedRect(it.iconRect, 4.0f, 4.0f),
                 isHov ? onAccent.Get() : accent.Get());
+        }
+        if (it.icon.has_value()) {
+            const D2D1_RECT_F glyphBox = D2D1::RectF(
+                it.iconRect.left + 2.0f,
+                it.iconRect.top + 2.0f,
+                it.iconRect.right - 2.0f,
+                it.iconRect.bottom - 2.0f);
+            ID2D1SolidColorBrush* iconBrush = it.checked
+                ? (isHov ? accent.Get() : onAccent.Get())
+                : fg;
+            drawVectorIcon(rt, d2d_.d2dFactory(), *it.icon, glyphBox, iconBrush);
         }
 
         if (lblFmt) {
@@ -345,7 +443,7 @@ void EditorMenuBar::renderOpenDropdown(ID2D1RenderTarget* rt) const {
                 it.label.c_str(),
                 static_cast<UINT32>(it.label.size()),
                 lblFmt.Get(),
-                D2D1::RectF(it.rect.left + 22.0f, it.rect.top, it.rect.right - 72.0f, it.rect.bottom),
+                it.labelRect,
                 fg);
         }
 
@@ -354,7 +452,7 @@ void EditorMenuBar::renderOpenDropdown(ID2D1RenderTarget* rt) const {
                 it.shortcut.c_str(),
                 static_cast<UINT32>(it.shortcut.size()),
                 scFmt.Get(),
-                D2D1::RectF(it.rect.right - 96.0f, it.rect.top, it.rect.right - 8.0f, it.rect.bottom),
+                it.shortcutRect,
                 scBrush);
         }
     }

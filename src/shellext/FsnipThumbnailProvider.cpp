@@ -243,14 +243,14 @@ IFACEMETHODIMP FsnipThumbnailProvider::GetThumbnail(UINT cx, HBITMAP* phbmp, WTS
         return E_FAIL;
     }
 
-    // 1. Parse .fsnip v1/v2/v3 header
+    // 1. Parse .fsnip v1/v2/v3/v4 header
     uint32_t magic = 0, ver = 0, frameCount = 0;
     int32_t fps = 30;
     if (!readPod(stream_.Get(), magic) || !readPod(stream_.Get(), ver) ||
         !readPod(stream_.Get(), frameCount) || !readPod(stream_.Get(), fps)) {
         return E_FAIL;
     }
-    if (magic != kFsnipMagic || ver < 1u || ver > 3u || frameCount == 0 || frameCount > 512u) {
+    if (magic != kFsnipMagic || ver < 1u || ver > 4u || frameCount == 0 || frameCount > 512u) {
         return E_FAIL;
     }
 

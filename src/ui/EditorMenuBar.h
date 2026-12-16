@@ -32,6 +32,7 @@ enum class MenuActionKind {
     ClearSelection,
     DeleteSelected,
     // Image
+    FreeTransform,
     ResizeImage,
     RotateCW,
     RotateCCW,
@@ -102,6 +103,8 @@ public:
     D2D1_RECT_F topMenuRect(size_t idx) const noexcept;
     D2D1_RECT_F dropdownRect() const noexcept { return dropdownRect_; }
     bool hasDropdownAction(MenuActionKind kind) const noexcept;
+    bool allOpenMenuItemsFitSingleLine() const;
+    bool allOpenMenuItemsHaveIcons() const noexcept;
 
 private:
     struct MenuItem {
@@ -109,9 +112,13 @@ private:
         std::wstring label;
         std::wstring shortcut;
         MenuActionKind action = MenuActionKind::NewCapture;
+        std::optional<IconId> icon;
         bool enabled = true;
         bool checked = false;
         D2D1_RECT_F rect{};
+        D2D1_RECT_F iconRect{};
+        D2D1_RECT_F labelRect{};
+        D2D1_RECT_F shortcutRect{};
     };
 
     struct TopMenu {
@@ -121,6 +128,7 @@ private:
     };
 
     void layoutDropdownFor(int menuIdx);
+    float measureTextWidth(const std::wstring& text, IDWriteTextFormat* fmt) const;
     static bool ptInRect(float x, float y, D2D1_RECT_F r) noexcept {
         return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     }

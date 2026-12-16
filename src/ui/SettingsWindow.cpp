@@ -276,6 +276,7 @@ void SettingsWindow::renderSidebar(ID2D1RenderTarget* rt, float h) {
     };
     const NavItem navs[] = {
         {SettingsCategory::GeneralCapture, L"General & Capture"},
+        {SettingsCategory::Toolbar, L"Toolbar Icons"},
         {SettingsCategory::AutoSaveQueue, L"Auto-Save Queue"},
         {SettingsCategory::RetentionCleanup, L"Retention & Cleanup"},
         {SettingsCategory::UpdatesAbout, L"Updates & About"},
@@ -285,7 +286,7 @@ void SettingsWindow::renderSidebar(ID2D1RenderTarget* rt, float h) {
     if (navFmt) navFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 
     float y = 82.0f;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         const int hitId = 10 + i;
         const D2D1_RECT_F r = D2D1::RectF(kSidePadX, y, kSidebarW - kSidePadX, y + 38.0f);
         const bool isActive = (activeCategory_ == navs[i].cat);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "capture/CapturedFrame.h"
 #include "model/Geometry.h"
 
 #include <cstdint>
@@ -20,6 +21,7 @@ enum class ToolKind {
     StepBadge,
     Pixelate,
     CloneStamp,       // Non-destructive feathered clone stamp (Alt+Click sets source, drag paints)
+    Transform,        // Visual arbitrary Free Transform (rotate / translate / scale with editable boxes)
     EraseAnnotation, // Selective circular drawing eraser (non-destructive dynamic mask on any vector layer)
     EraseWholeObject, // Deletes entire touched annotation object
     ErasePixel,       // Carves transparent circular holes in base image pixels
@@ -60,6 +62,7 @@ enum class AnnotationKind {
     Pixelate,
     PixelErase,
     CloneStamp,
+    TransformedRegion,
 };
 
 struct Annotation {
@@ -89,6 +92,15 @@ struct Annotation {
     Vec2 cloneSourceOffset{};
     float cloneSoftness = 0.35f; // [0.0..0.95] feathered edge ratio
 
+    // Visual Free Transform properties (lossless original patch rendered with arbitrary angle/scale/translation)
+    Vec2 transformCenter{};
+    float transformWidth = 0.0f;
+    float transformHeight = 0.0f;
+    float transformAngleDeg = 0.0f;
+    PixelRect sourceCutoutRect{};
+    bool eraseSourceCutout = true;
+    FrameBuffer sourcePatch{};
+
     // Non-destructive circular eraser mask strokes attached to this annotation
     // (dynamically clips the rendered vector even after future moves, resizes, or width changes).
     std::vector<MaskStroke> maskStrokes;
@@ -96,6 +108,7 @@ struct Annotation {
     RectF boundingBox() const noexcept;
     bool hitTest(Vec2 point, float tolerance = 6.0f) const noexcept;
     void translate(Vec2 delta) noexcept;
+    void shiftCanvasOrigin(Vec2 delta) noexcept;
     void remapByTransform(
         const struct ImageTransform& from,
         const struct ImageTransform& to,

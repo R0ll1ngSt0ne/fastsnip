@@ -94,6 +94,7 @@ bool AppController::initialize(
     settingsWin_.create();
 
     editor_.setAppVersion(compiledAppVersion().toString());
+    editor_.setToolbarConfig(config_.toolbar);
     editor_.setOnOpenSettings([this]() { openSettingsWindow(); });
     editor_.setOnNewCapture([this]() { triggerSingleCapture(); });
     editor_.setOnCheckUpdates([this]() { triggerUpdateCheck(true); });
@@ -135,8 +136,10 @@ bool AppController::initialize(
     sc.onConfigChanged = [this](const AppConfig& next) {
         const bool folderChanged = (next.autoSave.folderPath != config_.autoSave.folderPath);
         const bool themeChanged = (next.themeMode != config_.themeMode);
+        const bool toolbarChanged = !(next.toolbar == config_.toolbar);
         config_ = next;
         config_.save();
+        if (toolbarChanged) editor_.setToolbarConfig(config_.toolbar);
         if (themeChanged) applyThemeGlobally();
         if (config_.autoCheckUpdates) {
             SetTimer(msgHwnd_, kTimerPeriodicUpdate, kPeriodicCheckTimerMs, nullptr);
@@ -167,6 +170,7 @@ bool AppController::initialize(
         fresh.lastNotifiedVersion = config_.lastNotifiedVersion;
         config_ = fresh;
         config_.save();
+        editor_.setToolbarConfig(config_.toolbar);
         applyThemeGlobally();
         settingsWin_.syncState(
             config_,

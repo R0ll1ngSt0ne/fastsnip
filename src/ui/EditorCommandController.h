@@ -61,6 +61,13 @@ struct IEditorCommandHost {
     virtual bool tryUndoDocumentSwap() = 0;
     virtual bool tryRedoDocumentSwap() = 0;
     virtual bool tryResumePausedReview() = 0;
+
+    // Interactive Visual Free Transform hooks
+    virtual void startFreeTransform(bool wholeImageFallback = false) = 0;
+    virtual void handleFreeTransformToolbarAction(ToolbarActionKind kind) = 0;
+    virtual bool commitActiveFreeTransformIfNeeded() = 0;
+    virtual bool cancelActiveFreeTransform() = 0;
+    virtual bool isFreeTransformActive() const noexcept = 0;
 };
 
 // Handles Editor toolbar commands, filmstrip playback/frame actions, keyboard shortcuts,

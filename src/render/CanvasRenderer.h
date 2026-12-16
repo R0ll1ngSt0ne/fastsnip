@@ -17,6 +17,7 @@ struct RenderOptions {
     bool drawPixelGrid = false;
     float zoom = 1.0f;
     std::optional<uint64_t> selectedAnnotationId;
+    std::optional<uint64_t> hiddenAnnotationId;
     const Annotation* activeDraftAnnotation = nullptr;
     bool showTextCaret = false;
     std::optional<uint64_t> editingTextId;
@@ -33,7 +34,10 @@ class CanvasRenderer {
 public:
     explicit CanvasRenderer(D2DContext& ctx);
 
-    static FrameBuffer buildEffectiveImage(const FrameDocument& doc, const Annotation* draftAnn = nullptr);
+    static FrameBuffer buildEffectiveImage(
+        const FrameDocument& doc,
+        const Annotation* draftAnn = nullptr,
+        std::optional<uint64_t> hiddenAnnotationId = std::nullopt);
 
     static Microsoft::WRL::ComPtr<ID2D1Bitmap> createBitmapFromBuffer(
         ID2D1RenderTarget* rt,

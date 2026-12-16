@@ -1,6 +1,7 @@
 #pragma once
 
 #include "model/CaptureDocument.h"
+#include "model/ToolbarConfig.h"
 #include "render/CanvasRenderer.h"
 #include "render/D2DContext.h"
 #include "storage/RecentCapturesService.h"
@@ -12,8 +13,10 @@
 #include "ui/EditorToolbar.h"
 #include "ui/EditorViewport.h"
 #include "ui/FilmstripBar.h"
+#include "ui/FreeTransformController.h"
 #include "ui/RecentCapturesPanel.h"
 #include "ui/ReviewOverlayController.h"
+#include "ui/TransformOverlayRenderer.h"
 
 #include <d2d1.h>
 #include <wrl/client.h>
@@ -45,6 +48,7 @@ public:
     void setBackedFilePath(std::wstring path) { backedFilePath_ = std::move(path); }
     void setGalleryStatus(bool hasGallery, std::wstring positionLabel);
     void setAppVersion(std::wstring version) { appVersion_ = std::move(version); }
+    void setToolbarConfig(const ToolbarConfig& cfg);
     void clearBackedFileIfMatches(const std::wstring& deletedPath);
     void setRecentEntries(std::vector<RecentCaptureEntry> entries, bool loading);
     void showStatusToast(const std::wstring& msg) override { showToast(msg); }
@@ -117,6 +121,11 @@ private:
     bool tryUndoDocumentSwap() override;
     bool tryRedoDocumentSwap() override;
     bool tryResumePausedReview() override;
+    void startFreeTransform(bool wholeImageFallback = false) override;
+    void handleFreeTransformToolbarAction(ToolbarActionKind kind) override;
+    bool commitActiveFreeTransformIfNeeded() override;
+    bool cancelActiveFreeTransform() override;
+    bool isFreeTransformActive() const noexcept override { return freeTransform_.isActive(); }
 
     static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT handleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
@@ -135,6 +144,8 @@ private:
     D2D1_RECT_F filmstripRect() const noexcept;
     Vec2 screenToImage(float sx, float sy) const noexcept;
     Vec2 imageToScreen(Vec2 img) const noexcept;
+    TransformViewport buildTransformViewport() const noexcept;
+    uint64_t currentFreeTransformCutoutSig() const noexcept;
     float currentSplitScreenX() const noexcept;
 
     void handleReviewBannerAction(const ReviewBannerAction& action);
@@ -167,6 +178,11 @@ private:
     RecentCapturesPanel recentsPanel_;
     ReviewOverlayController review_;
     CanvasToolController tools_;
+    FreeTransformController freeTransform_;
+    TransformOverlayRenderer transformOverlay_;
+    ToolbarConfig toolbarConfig_{};
+    bool transformCaretVisible_ = true;
+    uint64_t cachedTransformCutoutSig_ = 0;
 
     HWND hwnd_ = nullptr;
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> rt_;

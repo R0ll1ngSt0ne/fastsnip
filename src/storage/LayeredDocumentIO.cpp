@@ -22,7 +22,7 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr uint32_t kFsnipMagic = 0x504E5346u; // 'FSNP'
-constexpr uint32_t kFsnipVersion = 3u;        // v2: dynamic eraser masks; v3: non-destructive ImageTransform + CloneStamp
+constexpr uint32_t kFsnipVersion = 4u;        // v2: eraser masks; v3: ImageTransform + CloneStamp; v4: TransformedRegion
 constexpr int kMaxEmbeddedThumbW = 256;
 constexpr int kMaxEmbeddedThumbH = 256;
 
@@ -264,6 +264,25 @@ bool LayeredDocumentIO::save(D2DContext& d2d, const CaptureDocument& doc, const 
                     !writePod(ofs, a.cloneSoftness)) {
                     return false;
                 }
+
+                // v4: Visual Free Transform region geometry + lossless sourcePatch PNG
+                const uint8_t trFlags = static_cast<uint8_t>(a.eraseSourceCutout ? 1 : 0);
+                std::vector<uint8_t> patchPng;
+                if (a.kind == AnnotationKind::TransformedRegion && a.sourcePatch.isValid()) {
+                    patchPng = exporter.encodePngBytes(toPremulForEncode(a.sourcePatch));
+                }
+                const uint32_t patchPngSize = static_cast<uint32_t>(patchPng.size());
+                if (!writePod(ofs, a.transformCenter.x) || !writePod(ofs, a.transformCenter.y) ||
+                    !writePod(ofs, a.transformWidth) || !writePod(ofs, a.transformHeight) ||
+                    !writePod(ofs, a.transformAngleDeg) ||
+                    !writePod(ofs, a.sourceCutoutRect.x) || !writePod(ofs, a.sourceCutoutRect.y) ||
+                    !writePod(ofs, a.sourceCutoutRect.width) || !writePod(ofs, a.sourceCutoutRect.height) ||
+                    !writePod(ofs, trFlags) || !writePod(ofs, patchPngSize)) {
+                    return false;
+                }
+                if (patchPngSize > 0) {
+                    ofs.write(reinterpret_cast<const char*>(patchPng.data()), static_cast<std::streamsize>(patchPngSize));
+                }
             }
         }
         ofs.flush();
@@ -441,6 +460,25 @@ bool LayeredDocumentIO::load(D2DContext& d2d, const std::wstring& filePath, Capt
                 if (!readPod(ifs, a.cloneSourceOffset.x) || !readPod(ifs, a.cloneSourceOffset.y) ||
                     !readPod(ifs, a.cloneSoftness)) {
                     return false;
+                }
+            }
+            if (ver >= 4u) {
+                uint8_t trFlags = 1;
+                uint32_t patchPngSize = 0;
+                if (!readPod(ifs, a.transformCenter.x) || !readPod(ifs, a.transformCenter.y) ||
+                    !readPod(ifs, a.transformWidth) || !readPod(ifs, a.transformHeight) ||
+                    !readPod(ifs, a.transformAngleDeg) ||
+                    !readPod(ifs, a.sourceCutoutRect.x) || !readPod(ifs, a.sourceCutoutRect.y) ||
+                    !readPod(ifs, a.sourceCutoutRect.width) || !readPod(ifs, a.sourceCutoutRect.height) ||
+                    !readPod(ifs, trFlags) || !readPod(ifs, patchPngSize) || patchPngSize > 64u * 1024u * 1024u) {
+                    return false;
+                }
+                a.eraseSourceCutout = (trFlags & 1) != 0;
+                if (patchPngSize > 0) {
+                    std::vector<uint8_t> patchBytes(patchPngSize);
+                    ifs.read(reinterpret_cast<char*>(patchBytes.data()), static_cast<std::streamsize>(patchPngSize));
+                    if (!ifs.good()) return false;
+                    if (!decodePngBytesToBgra(d2d.wicFactory(), patchBytes, a.sourcePatch)) return false;
                 }
             }
             st.annotations.push_back(std::move(a));

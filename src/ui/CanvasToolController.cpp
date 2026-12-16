@@ -82,7 +82,7 @@ bool CanvasToolController::hasAdjustableControlSize(const CaptureDocument& doc) 
             return true;
         case ToolKind::Select: {
             const auto kind = selectedAnnotationKind(doc);
-            return kind.has_value() && *kind != AnnotationKind::PixelErase;
+            return kind.has_value() && *kind != AnnotationKind::PixelErase && *kind != AnnotationKind::TransformedRegion;
         }
         default:
             return false;

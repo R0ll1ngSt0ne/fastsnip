@@ -287,4 +287,34 @@ bool CaptureDocument::deleteFrame(size_t idx) {
     return true;
 }
 
+bool CaptureDocument::removeFrameForReview(size_t idx) {
+    if (idx >= frames_.size()) return false;
+    frames_.erase(frames_.begin() + static_cast<ptrdiff_t>(idx));
+    if (frames_.empty()) {
+        activeIndex_ = 0;
+        undoStack_.clear();
+        redoStack_.clear();
+        return true;
+    }
+    if (activeIndex_ >= frames_.size()) {
+        activeIndex_ = frames_.size() - 1;
+    }
+    auto remapStack = [&](std::vector<UndoEntry>& stack) {
+        std::vector<UndoEntry> kept;
+        kept.reserve(stack.size());
+        for (auto& e : stack) {
+            if (e.isFullDocument || e.frameIndex == idx) continue;
+            if (e.frameIndex > idx) --e.frameIndex;
+            if (e.activeIndex > idx) --e.activeIndex;
+            else if (e.activeIndex == idx) e.activeIndex = e.frameIndex;
+            if (e.activeIndex >= frames_.size()) e.activeIndex = frames_.size() - 1;
+            kept.push_back(std::move(e));
+        }
+        stack = std::move(kept);
+    };
+    remapStack(undoStack_);
+    remapStack(redoStack_);
+    return true;
+}
+
 } // namespace fastsnip

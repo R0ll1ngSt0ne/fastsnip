@@ -72,17 +72,20 @@ void FilmstripBar::render(
     const CaptureDocument& doc,
     D2D1_RECT_F bounds,
     bool isPlaying,
-    bool onionSkin) {
+    bool onionSkin,
+    const std::vector<int>* displaySheetIndices,
+    const std::vector<bool>* sheetHasNote) {
     if (!rt || doc.frameCount() <= 1) return;
 
     ensureThumbnails(rt, doc);
 
     const auto& pal = EditorPalette::current();
-    ComPtr<ID2D1SolidColorBrush> bg, border, btnBg, activeBg, accent, text, onAccent, muted, cardBg, badgeBg, badgeFg;
+    ComPtr<ID2D1SolidColorBrush> bg, border, btnBg, activeBg, primaryBr, accent, text, onAccent, muted, cardBg, badgeBg, badgeFg;
     rt->CreateSolidColorBrush(pal.barBg, &bg);
     rt->CreateSolidColorBrush(pal.border, &border);
     rt->CreateSolidColorBrush(pal.btnBg, &btnBg);
     rt->CreateSolidColorBrush(pal.btnActive, &activeBg);
+    rt->CreateSolidColorBrush(pal.primaryBtn, &primaryBr);
     rt->CreateSolidColorBrush(pal.accent, &accent);
     rt->CreateSolidColorBrush(pal.text, &text);
     rt->CreateSolidColorBrush(pal.textOnAccent, &onAccent);
@@ -101,6 +104,11 @@ void FilmstripBar::render(
     if (fmt) {
         fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
         fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    }
+    auto smallFmt = d2d_.createTextFormat(10.0f, true);
+    if (smallFmt) {
+        smallFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        smallFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
 
     auto drawBtn = [&](D2D1_RECT_F r, const std::wstring& lbl, bool active, std::optional<IconId> icon = std::nullopt) {
@@ -155,12 +163,38 @@ void FilmstripBar::render(
 
         rt->DrawRectangle(card, isActive ? accent.Get() : border.Get(), isActive ? 2.5f : 1.0f);
 
-        // Frame badge in top-left corner
-        const D2D1_RECT_F tag = D2D1::RectF(tx + 3.0f, ty + 3.0f, tx + 30.0f, ty + 20.0f);
+        // Frame / original sheet number badge in top-left corner
+        const int displayNum = (displaySheetIndices && i < displaySheetIndices->size())
+            ? ((*displaySheetIndices)[i] + 1)
+            : (static_cast<int>(i) + 1);
+        const float badgeW = (displayNum >= 10) ? 34.0f : 28.0f;
+        const D2D1_RECT_F tag = D2D1::RectF(tx + 3.0f, ty + 3.0f, tx + 3.0f + badgeW, ty + 20.0f);
         rt->FillRoundedRectangle(D2D1::RoundedRect(tag, 3.0f, 3.0f), isActive ? activeBg.Get() : badgeBg.Get());
         if (fmt) {
-            const std::wstring num = L"#" + std::to_wstring(i + 1);
+            const std::wstring num = L"#" + std::to_wstring(displayNum);
             rt->DrawTextW(num.c_str(), static_cast<UINT32>(num.size()), fmt.Get(), tag, isActive ? onAccent.Get() : badgeFg.Get());
+        }
+
+        // Subtle markup count pill and/or note dot in top-right corner
+        const size_t annCount = doc.frameAt(i).annotations().size();
+        const bool hasNote = (sheetHasNote != nullptr && i < sheetHasNote->size() && (*sheetHasNote)[i]);
+        if (annCount > 0) {
+            const std::wstring cntStr = std::to_wstring(annCount);
+            const float pillW = std::max(18.0f, static_cast<float>(cntStr.size()) * 7.5f + 8.0f);
+            const D2D1_RECT_F cntR = D2D1::RectF(tx + kThumbW - pillW - 3.0f, ty + 3.0f, tx + kThumbW - 3.0f, ty + 19.0f);
+            rt->FillRoundedRectangle(D2D1::RoundedRect(cntR, 4.0f, 4.0f), primaryBr.Get());
+            if (smallFmt) {
+                rt->DrawTextW(cntStr.c_str(), static_cast<UINT32>(cntStr.size()), smallFmt.Get(), cntR, onAccent.Get());
+            }
+            if (hasNote) {
+                const D2D1_ELLIPSE dot = D2D1::Ellipse(D2D1::Point2F(cntR.left - 6.5f, ty + 11.0f), 3.5f, 3.5f);
+                rt->FillEllipse(dot, accent.Get());
+                rt->DrawEllipse(dot, bg.Get(), 1.0f);
+            }
+        } else if (hasNote) {
+            const D2D1_ELLIPSE dot = D2D1::Ellipse(D2D1::Point2F(tx + kThumbW - 9.0f, ty + 9.0f), 4.0f, 4.0f);
+            rt->FillEllipse(dot, accent.Get());
+            rt->DrawEllipse(dot, bg.Get(), 1.2f);
         }
     }
     rt->PopAxisAlignedClip();

@@ -568,7 +568,11 @@ LRESULT CALLBACK approveWarnDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
 
 } // namespace
 
-ApproveMarkupChoice EditorDialogs::confirmApproveWithMarkup(HWND owner, const std::wstring& feedbackSummary) {
+ApproveMarkupChoice EditorDialogs::confirmApproveWithMarkup(
+    HWND owner,
+    const std::wstring& feedbackSummary,
+    const std::wstring& sheetLabel,
+    bool isMultiSheetStep) {
     HINSTANCE hInst = GetModuleHandleW(nullptr);
     static bool sWarnClassReg = false;
     if (!sWarnClassReg) {
@@ -594,11 +598,12 @@ ApproveMarkupChoice EditorDialogs::confirmApproveWithMarkup(HWND owner, const st
         posY = orct.top + std::max(0, static_cast<int>(orct.bottom - orct.top - kH) / 2);
     }
 
+    const bool hasSheet = !sheetLabel.empty();
     ApproveWarnState st;
     HWND dlg = CreateWindowExW(
         WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE,
         kApproveWarnClassName,
-        L"Approve with Markup?",
+        hasSheet ? L"Approve Sheet with Markup?" : L"Approve with Markup?",
         WS_POPUP | WS_CAPTION | WS_SYSMENU,
         posX,
         posY,
@@ -637,15 +642,20 @@ ApproveMarkupChoice EditorDialogs::confirmApproveWithMarkup(HWND owner, const st
         dlg, nullptr, hInst, nullptr);
     SendMessageW(iconHwnd, STM_SETICON, reinterpret_cast<WPARAM>(LoadIconW(nullptr, IDI_WARNING)), 0);
 
+    const std::wstring headerText = hasSheet
+        ? (L"Sheet \"" + sheetLabel + L"\" contains markup/feedback.")
+        : L"This review contains markup/feedback.";
     HWND headHwnd = CreateWindowExW(
-        0, L"STATIC", L"This review contains markup/feedback.",
+        0, L"STATIC", headerText.c_str(),
         WS_CHILD | WS_VISIBLE,
         62, 16, cw - 78, 24,
         dlg, nullptr, hInst, nullptr);
 
     const std::wstring bodyText =
         L"Detected " + (feedbackSummary.empty() ? std::wstring(L"markup") : feedbackSummary) +
-        L".\r\n\r\nAre you sure you want to mark this review APPROVED, or did you mean to send your markup as feedback?";
+        (hasSheet
+            ? L".\r\n\r\nAre you sure you want to mark this sheet APPROVED, or did you mean to submit your markup as feedback?"
+            : L".\r\n\r\nAre you sure you want to mark this review APPROVED, or did you mean to send your markup as feedback?");
     HWND bodyHwnd = CreateWindowExW(
         0, L"STATIC", bodyText.c_str(),
         WS_CHILD | WS_VISIBLE,
@@ -662,8 +672,11 @@ ApproveMarkupChoice EditorDialogs::confirmApproveWithMarkup(HWND owner, const st
     const int approveX = cancelX - gap - approveW;
     const int sendX = approveX - gap - sendW;
 
+    const wchar_t* sendLabel = hasSheet
+        ? (isMultiSheetStep ? L"Submit Sheet" : L"Finish & Send")
+        : L"Send to Agent";
     HWND sendBtn = CreateWindowExW(
-        0, L"BUTTON", L"Send to Agent",
+        0, L"BUTTON", sendLabel,
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
         sendX, btnY, sendW, btnH,
         dlg, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnSendInsteadId)), hInst, nullptr);

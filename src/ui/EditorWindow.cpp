@@ -186,7 +186,11 @@ EditorDocumentSnapshot EditorWindow::captureCurrentSnapshot() {
 
 void EditorWindow::flushOrCancelSnapshot(EditorDocumentSnapshot snap) {
     if (snap.hasReview()) {
-        if (onReviewSubmit_) {
+        if (snap.review->perSheetMode) {
+            if (onReviewSubmitMultiSheet_) {
+                onReviewSubmitMultiSheet_(snap.review->session, ReviewVerdict::Cancel, {});
+            }
+        } else if (onReviewSubmit_) {
             onReviewSubmit_(
                 snap.review->session,
                 ReviewVerdict::Cancel,
@@ -443,13 +447,16 @@ void EditorWindow::openReviewSession(CaptureDocument doc, ReviewSessionConfig cf
     showRecentsPanel_ = false;
     doc_ = std::move(doc);
     backedFilePath_.clear();
-    review_.startSession(std::move(cfg));
+    review_.startSession(std::move(cfg), doc_.frameCount());
     if (doc_.frameCount() == 2 && review_.isSplitWipeActive()) {
         doc_.setActiveIndex(1); // Frame 0 = Before (left), Frame 1 = After (right + annotations)
     }
 
     std::wstring hint = L"Annotate issues  •  Ctrl+S / Ctrl+Enter: Send to Agent  •  Ctrl+Shift+Enter: Approve";
-    if (review_.hasGrid()) {
+    if (review_.isPerSheetMode()) {
+        hint = L"Review each sheet (" + std::to_wstring(review_.totalSheetCount()) +
+               L" sheets)  •  Ctrl+S / Ctrl+Enter: Submit Sheet  •  Ctrl+Shift+Enter: Approve Sheet";
+    } else if (review_.hasGrid()) {
         hint = L"Tile Flag (K): Click=Cycle, Right-Click=Clear, Dbl-Click=Note  •  Ctrl+S / Ctrl+Enter: Send";
     } else if (review_.isSplitWipeActive()) {
         hint = L"Before/After Wipe (W): Drag divider  •  Space: Blink  •  Ctrl+S / Ctrl+Enter: Send";
@@ -457,9 +464,47 @@ void EditorWindow::openReviewSession(CaptureDocument doc, ReviewSessionConfig cf
     presentDocumentWindow(true, hint);
 }
 
+void EditorWindow::requestSendActiveReviewFeedback() {
+    if (!review_.isActive()) return;
+    if (review_.isPerSheetMode()) {
+        commitActiveFreeTransformIfNeeded();
+        applyOutcome(tools_.commitTextEdit(doc_));
+        const size_t activeIdx = doc_.activeIndex();
+        const ReviewVerdict v = review_.hasSheetFeedback(doc_, activeIdx)
+            ? ReviewVerdict::NeedsFix
+            : ReviewVerdict::Approve;
+        submitActiveReviewSheetOrFinish(v, true);
+        return;
+    }
+    finishActiveReview(review_.hasAnyFeedback(doc_) ? ReviewVerdict::NeedsFix : ReviewVerdict::Approve, true);
+}
+
 void EditorWindow::requestApproveActiveReview() {
     if (!review_.isActive()) return;
+    commitActiveFreeTransformIfNeeded();
     applyOutcome(tools_.commitTextEdit(doc_));
+    if (review_.isPerSheetMode()) {
+        const size_t activeIdx = doc_.activeIndex();
+        const ReviewFeedbackSummary fb = review_.summarizeSheetFeedback(doc_, activeIdx);
+        if (fb.any()) {
+            const std::wstring details = ReviewOverlayController::formatFeedbackSummary(fb, true);
+            const std::wstring label = review_.sheetLabelAt(activeIdx);
+            const bool isMultiStep = review_.remainingSheetCount() > 1;
+            const ApproveMarkupChoice choice = EditorDialogs::confirmApproveWithMarkup(hwnd_, details, label, isMultiStep);
+            focusWindowReliably();
+            if (choice == ApproveMarkupChoice::Cancel) {
+                showToast(L"Approval cancelled — sheet remains open");
+                return;
+            }
+            if (choice == ApproveMarkupChoice::SendFeedbackInstead) {
+                submitActiveReviewSheetOrFinish(ReviewVerdict::NeedsFix, true);
+                return;
+            }
+        }
+        submitActiveReviewSheetOrFinish(ReviewVerdict::Approve, true);
+        return;
+    }
+
     const ReviewFeedbackSummary fb = review_.summarizeFeedback(doc_);
     if (fb.any()) {
         const std::wstring details = ReviewOverlayController::formatFeedbackSummary(fb);
@@ -477,14 +522,91 @@ void EditorWindow::requestApproveActiveReview() {
     finishActiveReview(ReviewVerdict::Approve, true);
 }
 
+void EditorWindow::submitActiveReviewSheetOrFinish(ReviewVerdict verdict, bool hideWhenFinished) {
+    if (!review_.isActive()) return;
+    if (!review_.isPerSheetMode()) {
+        finishActiveReview(verdict, hideWhenFinished);
+        return;
+    }
+    commitActiveFreeTransformIfNeeded();
+    applyOutcome(tools_.commitTextEdit(doc_));
+    if (doc_.empty()) return;
+
+    const size_t activeIdx = doc_.activeIndex();
+    const int origIdx = review_.sheetOrigIndexAt(activeIdx);
+    const std::wstring sheetLabel = review_.sheetLabelAt(activeIdx);
+    const int prevW = doc_.activeFrame().displayWidth();
+    const int prevH = doc_.activeFrame().displayHeight();
+
+    const bool hasGrid = review_.hasGridForFrame(activeIdx);
+    const std::vector<TileFlag> sheetFlags = hasGrid ? review_.tileFlags() : std::vector<TileFlag>{};
+    std::vector<Annotation> sheetAnnotations = doc_.frameAt(activeIdx).annotations();
+
+    std::wstring savedPng;
+    if (onReviewSaveSheetPng_ && review_.session()) {
+        savedPng = onReviewSaveSheetPng_(*review_.session(), origIdx, doc_.frameAt(activeIdx), sheetFlags);
+    }
+
+    const bool allDone = review_.completeActiveSheet(
+        activeIdx,
+        verdict,
+        std::move(savedPng),
+        std::move(sheetAnnotations),
+        sheetFlags);
+
+    if (!allDone) {
+        doc_.removeFrameForReview(activeIdx);
+        if (doc_.frameCount() < 2) {
+            isPlaying_ = false;
+            onionSkin_ = false;
+            updatePlaybackTimer();
+            review_.setSplitWipeActive(false, doc_.frameCount());
+        }
+        const int nextW = doc_.activeFrame().displayWidth();
+        const int nextH = doc_.activeFrame().displayHeight();
+        tools_.clearForFrameSwitch(nextW, nextH);
+        invalidateBitmapCache();
+        filmstrip_.clearCache();
+        if (viewport_.isAutoFitActive() || nextW != prevW || nextH != prevH) {
+            viewport_.zoomToFit(canvasViewport(), nextW, nextH);
+        } else {
+            viewport_.onViewportResized(canvasViewport(), nextW, nextH);
+        }
+        updateWindowTitle();
+        const std::wstring actionWord = (verdict == ReviewVerdict::Approve) ? L"Approved" : L"Submitted";
+        showToast(
+            actionWord + L" Sheet #" + std::to_wstring(origIdx + 1) +
+            L" (" + sheetLabel + L") — " + std::to_wstring(review_.remainingSheetCount()) + L" left");
+        return;
+    }
+
+    ReviewSessionConfig cfg = *review_.session();
+    const ReviewVerdict overall = review_.computeCompletedOverallVerdict();
+    std::vector<ReviewSheetResult> completed = review_.takeCompletedSheets();
+    review_.clearSession();
+    if (onReviewSubmitMultiSheet_) {
+        onReviewSubmitMultiSheet_(cfg, overall, std::move(completed));
+    }
+    lastManualSaveSig_ = EditorCommandController::computeRevisionSignature(doc_);
+    if (hideWhenFinished) hideAndReleaseMemory();
+}
+
 void EditorWindow::finishActiveReview(ReviewVerdict verdict, bool hideAfter) {
     if (!review_.isActive()) return;
-    if (hideAfter) applyOutcome(tools_.commitTextEdit(doc_));
+    if (hideAfter) {
+        commitActiveFreeTransformIfNeeded();
+        applyOutcome(tools_.commitTextEdit(doc_));
+    }
+    const bool wasPerSheet = review_.isPerSheetMode();
     ReviewSessionConfig cfg = *review_.session();
     std::wstring comment = review_.summaryComment();
     std::vector<TileFlag> flags = review_.tileFlags();
     review_.clearSession();
-    if (onReviewSubmit_) {
+    if (wasPerSheet) {
+        if (onReviewSubmitMultiSheet_) {
+            onReviewSubmitMultiSheet_(cfg, ReviewVerdict::Cancel, {});
+        }
+    } else if (onReviewSubmit_) {
         onReviewSubmit_(cfg, verdict, comment, doc_, flags);
     }
     lastManualSaveSig_ = EditorCommandController::computeRevisionSignature(doc_);
@@ -492,7 +614,7 @@ void EditorWindow::finishActiveReview(ReviewVerdict verdict, bool hideAfter) {
 }
 
 void EditorWindow::promptTileNoteAt(int tileIndex) {
-    if (!review_.hasGrid()) return;
+    if (!review_.hasGridForFrame(doc_.activeIndex())) return;
     const std::wstring label = review_.session()->grid->labelFor(tileIndex);
     const TileFlag* existing = review_.findFlag(tileIndex);
     const std::wstring initial = existing ? existing->note : L"";
@@ -522,12 +644,27 @@ void EditorWindow::handleReviewBannerAction(const ReviewBannerAction& action) {
             render();
             return;
         case ReviewBannerActionKind::ApplyPresetTag: {
-            const std::wstring target = review_.applyPresetTag(action.tagText);
+            const std::wstring target = review_.applyPresetTag(action.tagText, doc_.activeIndex());
             showToast(L"Tagged [" + action.tagText + L"] -> " + target);
             render();
             return;
         }
         case ReviewBannerActionKind::EditSummaryNote:
+            if (review_.isPerSheetMode()) {
+                const size_t activeIdx = doc_.activeIndex();
+                const std::wstring label = review_.sheetLabelAt(activeIdx);
+                if (auto note = EditorDialogs::promptReviewNote(
+                        hwnd_,
+                        L"Sheet Note — " + label,
+                        L"Feedback note for " + label + L" (optional):",
+                        review_.sheetNoteAt(activeIdx),
+                        review_.session() ? review_.session()->presetTags : std::vector<std::wstring>{})) {
+                    review_.setSheetNoteAt(activeIdx, *note);
+                    showToast(L"Updated note for " + label);
+                    render();
+                }
+                return;
+            }
             if (auto note = EditorDialogs::promptReviewNote(
                     hwnd_,
                     L"Review Summary Note",
@@ -543,7 +680,7 @@ void EditorWindow::handleReviewBannerAction(const ReviewBannerAction& action) {
             requestApproveActiveReview();
             return;
         case ReviewBannerActionKind::SendFeedback:
-            finishActiveReview(review_.hasAnyFeedback(doc_) ? ReviewVerdict::NeedsFix : ReviewVerdict::Approve, true);
+            requestSendActiveReviewFeedback();
             return;
         case ReviewBannerActionKind::Cancel:
             finishActiveReview(ReviewVerdict::Cancel, true);
@@ -848,7 +985,12 @@ void EditorWindow::updateWindowTitle() {
     } else {
         oss << L"FastSnip Editor — " << dw << L"×" << dh;
     }
-    if (doc_.frameCount() > 1) {
+    if (review_.isPerSheetMode()) {
+        const int origIdx = review_.sheetOrigIndexAt(doc_.activeIndex());
+        const std::wstring label = review_.sheetLabelAt(doc_.activeIndex());
+        oss << L"  [Sheet #" << (origIdx + 1) << L": " << label
+            << L" • " << review_.remainingSheetCount() << L" left]";
+    } else if (doc_.frameCount() > 1) {
         oss << L"  [Frame " << (doc_.activeIndex() + 1) << L" / " << doc_.frameCount() << L"]";
     } else if (hasFolderGallery_ && !galleryPositionLabel_.empty()) {
         oss << L"  [" << galleryPositionLabel_ << L"]";
@@ -942,8 +1084,8 @@ void EditorWindow::render() {
             renderer_.renderDocument(rt_.Get(), fd, cachedFrameBmp_.Get(), cachedOnionBmp_.Get(), ro);
         }
 
-        if (review_.hasGrid()) {
-            review_.renderCanvasOverlays(rt_.Get());
+        if (review_.hasGridForFrame(doc_.activeIndex())) {
+            review_.renderCanvasOverlays(rt_.Get(), doc_.activeIndex());
         }
         chrome_.renderCanvasToolOverlays(rt_.Get(), fd, tools_, z);
         rt_->SetTransform(prevXform);
@@ -954,17 +1096,17 @@ void EditorWindow::render() {
 
         if (review_.isSplitWipeActive() && doc_.frameCount() >= 2) {
             const size_t cmpIdx = review_.compareBeforeFrameIndex(doc_);
-            const std::wstring leftLbl = review_.session()
-                ? review_.session()->frameLabelFor(cmpIdx)
+            const std::wstring leftLbl = review_.isActive()
+                ? review_.sheetLabelAt(cmpIdx)
                 : (L"Frame " + std::to_wstring(cmpIdx + 1));
-            const std::wstring rightLbl = review_.session()
-                ? review_.session()->frameLabelFor(doc_.activeIndex())
+            const std::wstring rightLbl = review_.isActive()
+                ? review_.sheetLabelAt(doc_.activeIndex())
                 : (L"Frame " + std::to_wstring(doc_.activeIndex() + 1));
             review_.renderSplitWipeOverlay(rt_.Get(), vp, currentSplitScreenX(), leftLbl, rightLbl);
         }
 
         const EditorChromeState chromeState = buildChromeState();
-        if (!review_.isTileFlagMode() && !review_.isDraggingWipe()) {
+        if (!review_.isTileFlagModeForFrame(doc_.activeIndex()) && !review_.isDraggingWipe()) {
             chrome_.renderBrushCursorOverlay(rt_.Get(), tools_, chromeState);
         }
     } else if (auto emptyFmt = d2d_.createTextFormat(14.0f, false)) {
@@ -992,10 +1134,23 @@ void EditorWindow::render() {
     const ReviewSessionSnapshot* pausedRev = activePausedReview();
     if (review_.isActive() || pausedRev != nullptr) {
         const auto br = reviewBannerRect();
-        review_.layoutBanner(br, doc_.frameCount(), pausedRev);
-        review_.renderBanner(rt_.Get(), br, doc_.frameCount(), pausedRev);
+        review_.layoutBanner(br, doc_.frameCount(), doc_.activeIndex(), pausedRev);
+        review_.renderBanner(rt_.Get(), br, doc_.frameCount(), doc_.activeIndex(), pausedRev);
     }
-    if (doc_.frameCount() > 1) filmstrip_.render(rt_.Get(), doc_, filmstripRect(), isPlaying_, onionSkin_);
+    if (doc_.frameCount() > 1) {
+        if (review_.isPerSheetMode()) {
+            std::vector<bool> sheetNotes;
+            sheetNotes.reserve(doc_.frameCount());
+            for (size_t i = 0; i < doc_.frameCount(); ++i) {
+                sheetNotes.push_back(review_.hasSheetNoteAt(i));
+            }
+            filmstrip_.render(
+                rt_.Get(), doc_, filmstripRect(), isPlaying_, onionSkin_,
+                &review_.openSheetIndices(), &sheetNotes);
+        } else {
+            filmstrip_.render(rt_.Get(), doc_, filmstripRect(), isPlaying_, onionSkin_);
+        }
+    }
     const EditorChromeState chromeState = buildChromeState();
     chrome_.renderStatusBar(rt_.Get(), doc_, tools_, chromeState);
     chrome_.renderResizeGrip(rt_.Get(), chromeState);
@@ -1669,7 +1824,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 render();
                 return 0;
             }
-            if (review_.isTileFlagMode() && !doc_.empty()) {
+            if (review_.isTileFlagModeForFrame(doc_.activeIndex()) && !doc_.empty()) {
                 const auto vp = canvasViewport();
                 if (mx >= vp.left && mx <= vp.right && my >= vp.top && my <= vp.bottom) {
                     if (auto tileIdx = review_.session()->grid->hitTestTile(screenToImage(mx, my))) {
@@ -1693,7 +1848,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                     return 0;
                 }
             }
-            if (review_.isTileFlagMode() && !doc_.empty()) {
+            if (review_.isTileFlagModeForFrame(doc_.activeIndex()) && !doc_.empty()) {
                 const auto vp = canvasViewport();
                 if (mx >= vp.left && mx <= vp.right && my >= vp.top && my <= vp.bottom) {
                     if (auto tileIdx = review_.session()->grid->hitTestTile(screenToImage(mx, my))) {
@@ -1756,6 +1911,10 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             bool menuConsumed = false;
             if (auto mAct = menuBar_.onMouseDown(mx, my, menuConsumed)) {
+                if (*mAct == MenuActionKind::Save && review_.isActive()) {
+                    requestSendActiveReviewFeedback();
+                    return 0;
+                }
                 commands_.handleMenuAction(*this, *mAct);
                 render();
                 return 0;
@@ -1767,10 +1926,10 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (my <= kChromeTopH) {
                 if (auto act = toolbar_.onMouseDown(mx, my)) {
                     if (act->kind == ToolbarActionKind::Save && review_.isActive()) {
-                        finishActiveReview(review_.hasAnyFeedback(doc_) ? ReviewVerdict::NeedsFix : ReviewVerdict::Approve, true);
+                        requestSendActiveReviewFeedback();
                         return 0;
                     }
-                    if (act->kind == ToolbarActionKind::SelectTool && review_.isTileFlagMode()) {
+                    if (act->kind == ToolbarActionKind::SelectTool && review_.isTileFlagModeForFrame(doc_.activeIndex())) {
                         review_.setTileFlagMode(false);
                     }
                     if (toolbar_.isDraggingSlider()) {
@@ -1817,7 +1976,13 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
             }
             if (doc_.frameCount() > 1 && my >= filmstripRect().top && my <= filmstripRect().bottom && mx >= filmstripRect().left) {
-                if (auto act = filmstrip_.onClick(mx, my, doc_, filmstripRect())) commands_.handleFilmstripAction(*this, *act);
+                if (auto act = filmstrip_.onClick(mx, my, doc_, filmstripRect())) {
+                    if (act->kind == FilmstripActionKind::DeleteActiveFrame && review_.isActive()) {
+                        showToast(L"Use Approve Sheet or Submit Sheet to close review sheets");
+                    } else {
+                        commands_.handleFilmstripAction(*this, *act);
+                    }
+                }
                 return 0;
             }
             if (doc_.empty()) return 0;
@@ -1832,7 +1997,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 render();
                 return 0;
             }
-            if (review_.isTileFlagMode() && review_.session() && review_.session()->grid) {
+            if (review_.isTileFlagModeForFrame(doc_.activeIndex()) && review_.session() && review_.session()->grid) {
                 if (auto tileIdx = review_.session()->grid->hitTestTile(screenToImage(mx, my))) {
                     if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) {
                         promptTileNoteAt(*tileIdx);
@@ -1964,8 +2129,9 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             const bool ftHoverChanged = freeTransform_.isActive() && cursorInCanvas_ &&
                                         freeTransform_.updateHover({mx, my}, buildTransformViewport());
-            const bool tileHoverChanged = review_.isTileFlagMode() && cursorInCanvas_ && review_.updateHoveredTile(imgPt);
-            const auto out = (review_.isTileFlagMode() || freeTransform_.isActive())
+            const bool tileModeNow = review_.isTileFlagModeForFrame(doc_.activeIndex());
+            const bool tileHoverChanged = tileModeNow && cursorInCanvas_ && review_.updateHoveredTile(imgPt);
+            const auto out = (tileModeNow || freeTransform_.isActive())
                 ? ToolEventOutcome{}
                 : tools_.onPointerMove(doc_, imgPt, (GetKeyState(VK_SHIFT) & 0x8000) != 0);
             if (out.needsRepaint || modChanged || menuChanged || tbChanged || revBannerChanged || recChanged || layersChanged || tileHoverChanged || ftHoverChanged || cursorInCanvas_) render();
@@ -2076,7 +2242,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                     SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
                     return TRUE;
                 }
-                if (inCanvas && review_.isTileFlagMode()) {
+                if (inCanvas && review_.isTileFlagModeForFrame(doc_.activeIndex())) {
                     SetCursor(LoadCursorW(nullptr, IDC_HAND));
                     return TRUE;
                 }
@@ -2240,11 +2406,11 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                     if (wParam == VK_RETURN && shift) {
                         requestApproveActiveReview();
                     } else {
-                        finishActiveReview(review_.hasAnyFeedback(doc_) ? ReviewVerdict::NeedsFix : ReviewVerdict::Approve, true);
+                        requestSendActiveReviewFeedback();
                     }
                     return 0;
                 }
-                if (!ctrl && wParam == 'K' && review_.hasGrid()) {
+                if (!ctrl && wParam == 'K' && review_.hasGridForFrame(doc_.activeIndex())) {
                     handleReviewBannerAction({ReviewBannerActionKind::ToggleTileFlagMode});
                     return 0;
                 }
@@ -2255,7 +2421,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             const ToolKind prevTool = tools_.activeTool();
             commands_.handleKeyDown(*this, wParam, ctrl, shift, alt);
-            if (review_.isTileFlagMode() && tools_.activeTool() != prevTool) {
+            if (review_.isTileFlagModeForFrame(doc_.activeIndex()) && tools_.activeTool() != prevTool) {
                 review_.setTileFlagMode(false);
                 render();
             }

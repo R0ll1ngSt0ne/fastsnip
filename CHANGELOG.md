@@ -2,6 +2,17 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [2.1.0] - 2026-12-16
+
+### Added
+- **Per-Sheet Multi-Sheet Visual Review Mode (`ReviewSession`, `ReviewBridge`, `ReviewOverlayController`, `CaptureDocument`)**:
+  - Multi-sheet `--review` sessions (`mode: "sheets"` with 2+ images, or any non-`"compare"` session with 3+ images) now enable independent **per-sheet approval, per-sheet notes/preset tags, and progressive sheet closing**, while preserving 1-image `"single"`, 1-image `"grid"`, and 2-image Before/After `"compare"` sessions completely unchanged.
+  - Clicking **Approve Sheet** (`Ctrl+Shift+Enter`) or **Submit Sheet** (`Ctrl+S` / `Ctrl+Enter`) renders and saves that sheet's annotated PNG (`<stem>_f<origIndex>.png`), removes the finished sheet from the open filmstrip (`CaptureDocument::removeFrameForReview`, remapping single-frame `Ctrl+Z`/`Ctrl+Y` history for remaining open sheets without ever resurrecting a closed sheet), and keeps FastSnip open until the final sheet is finished (**Approve & Finish** / **Finish & Send**).
+  - Each sheet owns its own isolated **Sheet Note** (`Sheet Note...` / `Sheet Note *`), quick preset tag chips, and sheet-scoped Approve-with-Markup safeguard (markup on other open sheets never triggers false warnings).
+  - Filmstrip thumbnails in multi-sheet review preserve original `#<index>` sheet numbers as sheets close, display subtle markup count pills and note indicator dots (themed for Light & Dark modes), and guard against accidental frame deletion via Trash.
+  - Final `result.json` includes a sorted **`sheetResults`** array (`frameIndex`, `frameLabel`, `verdict`, `note`, `annotatedImagePath`, `annotationCount`) alongside backwards-compatible top-level `verdict`, aggregated `summaryComment` (`[<frameLabel>] <note>`), `annotatedImagePath` (copied to `annotated.png` for legacy callers), `annotatedFramePaths`, `tileFlags`, and `annotations` stamped with stable original `frameIndex`/`frameLabel`.
+  - Full pause/resume persistence (`ReviewSessionSnapshot`) preserves completed and open sheets if the user pauses a multi-sheet review to take a quick PrintScreen snip.
+
 ## [2.0.0] - 2026-12-16
 
 ### Added

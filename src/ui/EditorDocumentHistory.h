@@ -21,6 +21,10 @@ struct ReviewSessionSnapshot {
     bool tileFlagMode = false;
     bool splitWipeActive = false;
     float splitWipeRatio = 0.5f;
+    bool perSheetMode = false;
+    std::vector<int> openSheetIndices;
+    std::vector<std::wstring> openSheetNotes;
+    std::vector<ReviewSheetResult> completedSheets;
 };
 
 struct EditorDocumentSnapshot {

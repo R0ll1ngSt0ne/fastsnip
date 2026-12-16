@@ -452,4 +452,70 @@ ReviewSubmitResult ReviewBridge::submitReviewResult(
     return res;
 }
 
+std::wstring ReviewBridge::saveSingleReviewSheetPng(
+    const ReviewSessionConfig& cfg,
+    int origFrameIndex,
+    const FrameDocument& frame,
+    const std::vector<TileFlag>& flags) const {
+    if (cfg.annotatedImagePath.empty()) return L"";
+    std::error_code ec;
+    const fs::path annPath(cfg.annotatedImagePath);
+    if (annPath.has_parent_path()) fs::create_directories(annPath.parent_path(), ec);
+    const fs::path stem = annPath.parent_path() / annPath.stem();
+    const std::wstring fp = stem.wstring() + L"_f" + std::to_wstring(origFrameIndex) + L".png";
+    const bool applyGrid = (origFrameIndex == 0 && cfg.hasGrid());
+    const FrameBuffer fb = renderAnnotatedFrameWithFlags(
+        frame,
+        applyGrid ? cfg.grid : std::nullopt,
+        applyGrid ? flags : std::vector<TileFlag>{});
+    return exporter_.saveBufferToFile(fb, fp) ? fp : L"";
+}
+
+ReviewSubmitResult ReviewBridge::submitMultiSheetReviewResult(
+    const ReviewSessionConfig& cfg,
+    ReviewVerdict overallVerdict,
+    std::vector<ReviewSheetResult> completedSheets) const {
+    ReviewSubmitResult res;
+    res.resultPath = cfg.resultPath;
+
+    std::stable_sort(completedSheets.begin(), completedSheets.end(),
+                     [](const ReviewSheetResult& a, const ReviewSheetResult& b) {
+                         return a.frameIndex < b.frameIndex;
+                     });
+
+    std::wstring primaryAnnotatedImagePath;
+    if (overallVerdict != ReviewVerdict::Cancel) {
+        for (const auto& s : completedSheets) {
+            if (s.verdict == ReviewVerdict::NeedsFix && !s.annotatedImagePath.empty()) {
+                primaryAnnotatedImagePath = s.annotatedImagePath;
+                break;
+            }
+        }
+        if (primaryAnnotatedImagePath.empty()) {
+            for (const auto& s : completedSheets) {
+                if (!s.annotatedImagePath.empty()) {
+                    primaryAnnotatedImagePath = s.annotatedImagePath;
+                    break;
+                }
+            }
+        }
+        if (!primaryAnnotatedImagePath.empty() && !cfg.annotatedImagePath.empty() &&
+            _wcsicmp(primaryAnnotatedImagePath.c_str(), cfg.annotatedImagePath.c_str()) != 0) {
+            std::error_code ec;
+            const fs::path annPath(cfg.annotatedImagePath);
+            if (annPath.has_parent_path()) fs::create_directories(annPath.parent_path(), ec);
+            fs::copy_file(fs::path(primaryAnnotatedImagePath), annPath, fs::copy_options::overwrite_existing, ec);
+        }
+        res.annotatedImagePath = primaryAnnotatedImagePath;
+    }
+
+    const std::string jsonUtf8 = serializeMultiSheetReviewResultJson(
+        cfg, overallVerdict, std::move(completedSheets), primaryAnnotatedImagePath);
+    res.ok = atomicWriteUtf8File(cfg.resultPath, jsonUtf8);
+
+    // Always signal done event (even on cancel) so callers wake up instantaneously with zero hang!
+    signalNamedEvent(cfg.doneEventName);
+    return res;
+}
+
 } // namespace fastsnip

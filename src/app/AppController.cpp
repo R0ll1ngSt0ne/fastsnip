@@ -127,6 +127,19 @@ bool AppController::initialize(
                                   const std::vector<TileFlag>& flags) {
         reviewBridge_.submitReviewResult(cfg, verdict, summaryComment, doc, flags);
     });
+    editor_.setOnReviewSaveSheetPng([this](
+                                        const ReviewSessionConfig& cfg,
+                                        int origFrameIndex,
+                                        const FrameDocument& frame,
+                                        const std::vector<TileFlag>& flags) {
+        return reviewBridge_.saveSingleReviewSheetPng(cfg, origFrameIndex, frame, flags);
+    });
+    editor_.setOnReviewSubmitMultiSheet([this](
+                                            const ReviewSessionConfig& cfg,
+                                            ReviewVerdict overallVerdict,
+                                            std::vector<ReviewSheetResult> completedSheets) {
+        reviewBridge_.submitMultiSheetReviewResult(cfg, overallVerdict, std::move(completedSheets));
+    });
     editor_.setOnClosingWithEdits([this](CaptureDocument editedDoc, std::wstring backedPath) {
         if (editedDoc.isExternalViewerFile()) return;
         if (!config_.autoSave.enabled || !config_.autoSave.saveEditedOnClose) return;
@@ -904,8 +917,12 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             } else {
                 const std::wstring err = res.error.empty() ? L"Could not load image/review target" : res.error;
                 if (res.reviewConfig.has_value()) {
-                    CaptureDocument emptyDoc;
-                    reviewBridge_.submitReviewResult(*res.reviewConfig, ReviewVerdict::Cancel, err, emptyDoc, {});
+                    if (res.reviewConfig->isPerSheetMode()) {
+                        reviewBridge_.submitMultiSheetReviewResult(*res.reviewConfig, ReviewVerdict::Cancel, {});
+                    } else {
+                        CaptureDocument emptyDoc;
+                        reviewBridge_.submitReviewResult(*res.reviewConfig, ReviewVerdict::Cancel, err, emptyDoc, {});
+                    }
                 }
                 balloonClickOpensUpdate_ = false;
                 tray_.showBalloon(L"FastSnip Open Failed", err.c_str());

@@ -9,9 +9,11 @@
 #include "render/Exporter.h"
 #include "shellext/FsnipShellExtGuids.h"
 #include "storage/LayeredDocumentIO.h"
+#include "ui/EditorChromeRenderer.h"
 #include "ui/EditorMenuBar.h"
 #include "ui/EditorToolbar.h"
 #include "ui/FreeTransformController.h"
+#include "ui/ModifierFeedback.h"
 #include "ui/ScaleSliderControl.h"
 #include "ui/SettingsWindow.h"
 #include "ui/ToolbarContextMenu.h"
@@ -260,7 +262,7 @@ void testFreeTransformHandlesNumericBoxesAndFsnipV4() {
     CHECK(std::abs(ft.width() - 48.0f) < 0.1f);
     CHECK(std::abs(ft.center().x - (70.0f + 20.0f)) < 5.0f); // center reflects updated X & W
 
-    // 4. Render TransformOverlayRenderer in both Light & Dark themes
+    // 4. Render TransformOverlayRenderer in both Light & Dark themes (including Shift aspect-link & Alt free-angle cues)
     TransformOverlayRenderer overlay(d2d);
     ComPtr<IWICBitmap> uiBmp;
     CHECK(SUCCEEDED(d2d.wicFactory()->CreateBitmap(900, 700, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand, &uiBmp)));
@@ -271,12 +273,27 @@ void testFreeTransformHandlesNumericBoxesAndFsnipV4() {
     CHECK(SUCCEEDED(d2d.d2dFactory()->CreateWicBitmapRenderTarget(uiBmp.Get(), props, &rt)));
     for (ThemeMode m : {ThemeMode::Light, ThemeMode::Dark}) {
         EditorPalette::setActiveThemeMode(m);
-        rt->BeginDraw();
-        rt->Clear(EditorPalette::current().windowBg);
-        overlay.render(rt.Get(), ft, vp, true);
-        CHECK(SUCCEEDED(rt->EndDraw()));
+        for (bool sh : {false, true}) {
+            rt->BeginDraw();
+            rt->Clear(EditorPalette::current().windowBg);
+            overlay.render(rt.Get(), ft, vp, true, sh, !sh);
+            CHECK(SUCCEEDED(rt->EndDraw()));
+        }
     }
     EditorPalette::setActiveThemeMode(ThemeMode::System);
+
+    // 4b. Interactive W↔H Aspect Link icon sits cleanly between W and H boxes and toggles lockAspect on click
+    const auto linkRect = ft.computeAspectLinkRect(vp);
+    const auto fieldBoxesNow = ft.computeFieldBoxes(vp);
+    CHECK(linkRect.left > fieldBoxesNow[3].rect.right);
+    CHECK(linkRect.right < fieldBoxesNow[4].rect.left);
+    const Vec2 linkCtr{(linkRect.left + linkRect.right) * 0.5f, (linkRect.top + linkRect.bottom) * 0.5f};
+    CHECK(ft.hitTestAspectLink(linkCtr, vp));
+    CHECK(!ft.isLockAspect());
+    CHECK(ft.onMouseDown(linkCtr, vp, false));
+    CHECK(ft.isLockAspect());
+    CHECK(ft.onMouseDown(linkCtr, vp, false));
+    CHECK(!ft.isLockAspect());
 
     // 5. Commit onto FrameDocument and verify non-destructive cutout + rendered rotated pixels
     auto annId = ft.commit(doc.activeFrame());
@@ -445,6 +462,119 @@ void testEmptyDocumentToolbarDisablingAndContextMenu() {
     CHECK(!menu.isOpen());
 }
 
+void testModifierFeedbackAcrossAllTools() {
+    // 1. Free Transform scaling + Shift -> ASPECT LINKED (W ↔ H)
+    {
+        EditorModifierContext ctx;
+        ctx.hasDocument = true;
+        ctx.freeTransformActive = true;
+        ctx.freeTransformHandle = TransformHandle::ScaleBR;
+        ctx.shiftHeld = true;
+        const auto b = resolveEditorModifierBadges(ctx);
+        CHECK(b.size() == 1 && b[0].keyLabel == L"SHIFT" && b[0].effectText.find(L"ASPECT LINKED") != std::wstring::npos);
+    }
+    // 2. Free Transform rotating + Shift -> 15° ANGLE SNAP; + Alt -> FREE ANGLE
+    {
+        EditorModifierContext ctx;
+        ctx.hasDocument = true;
+        ctx.freeTransformActive = true;
+        ctx.freeTransformHandle = TransformHandle::Rotate;
+        ctx.shiftHeld = true;
+        auto b = resolveEditorModifierBadges(ctx);
+        CHECK(b.size() == 1 && b[0].effectText.find(L"15°") != std::wstring::npos);
+
+        ctx.shiftHeld = false;
+        ctx.altHeld = true;
+        b = resolveEditorModifierBadges(ctx);
+        CHECK(b.size() == 1 && b[0].keyLabel == L"ALT" && b[0].tone == ModifierTone::Emerald);
+    }
+    // 3. Free Transform move + Shift -> AXIS LOCK
+    {
+        EditorModifierContext ctx;
+        ctx.hasDocument = true;
+        ctx.freeTransformActive = true;
+        ctx.freeTransformHandle = TransformHandle::Move;
+        ctx.shiftHeld = true;
+        const auto b = resolveEditorModifierBadges(ctx);
+        CHECK(b.size() == 1 && b[0].effectText.find(L"AXIS LOCK") != std::wstring::npos);
+    }
+    // 4. Clone Stamp + Alt -> CLICK TO PICK SOURCE
+    {
+        EditorModifierContext ctx;
+        ctx.hasDocument = true;
+        ctx.activeTool = ToolKind::CloneStamp;
+        ctx.altHeld = true;
+        const auto b = resolveEditorModifierBadges(ctx);
+        CHECK(b.size() == 1 && b[0].keyLabel == L"ALT" && b[0].effectText.find(L"PICK SOURCE") != std::wstring::npos);
+    }
+    // 5. Arrow + Shift -> 45° ANGLE SNAP; Rect + Shift -> 1:1 SQUARE / CIRCLE
+    {
+        EditorModifierContext ctx;
+        ctx.hasDocument = true;
+        ctx.activeTool = ToolKind::Arrow;
+        ctx.shiftHeld = true;
+        auto b = resolveEditorModifierBadges(ctx);
+        CHECK(b.size() == 1 && b[0].effectText.find(L"45°") != std::wstring::npos);
+
+        ctx.activeTool = ToolKind::Rect;
+        b = resolveEditorModifierBadges(ctx);
+        CHECK(b.size() == 1 && b[0].effectText.find(L"1:1") != std::wstring::npos);
+    }
+    // 6. Pen + Ctrl -> WHEEL / RIGHT-DRAG RESIZE; Space -> PAN CANVAS
+    {
+        EditorModifierContext ctx;
+        ctx.hasDocument = true;
+        ctx.activeTool = ToolKind::Pen;
+        ctx.hasAdjustableControlSize = true;
+        ctx.ctrlHeld = true;
+        auto b = resolveEditorModifierBadges(ctx);
+        CHECK(b.size() == 1 && b[0].keyLabel == L"CTRL");
+
+        ctx.spaceHeld = true;
+        b = resolveEditorModifierBadges(ctx);
+        CHECK(b.size() == 1 && b[0].keyLabel == L"SPACE");
+    }
+
+    // 7. Render EditorChromeRenderer status bar & cursor overlays with live modifier pills in Light & Dark modes
+    D2DContext d2d;
+    CHECK(d2d.initialize());
+    EditorChromeRenderer chrome(d2d);
+    FrameBuffer fb;
+    fb.allocate(64, 64);
+    fb.clear(30, 60, 120, 255);
+    CaptureDocument doc;
+    doc.loadFrames({fb}, 30);
+    CanvasToolController tools;
+    ToolEventOutcome out;
+    tools.setActiveTool(doc, ToolKind::CloneStamp, out);
+
+    EditorChromeState st;
+    st.clientW = 1100;
+    st.clientH = 680;
+    st.cursorInCanvas = true;
+    st.cursorScreenX = 300.0f;
+    st.cursorScreenY = 240.0f;
+    st.altHeld = true;
+    st.activeModifiers = {{L"ALT", L"CLICK TO PICK SOURCE", ModifierTone::Amber}, {L"CTRL", L"WHEEL / RIGHT-DRAG RESIZE", ModifierTone::Accent}};
+
+    ComPtr<IWICBitmap> bmp;
+    CHECK(SUCCEEDED(d2d.wicFactory()->CreateBitmap(1100, 680, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand, &bmp)));
+    ComPtr<ID2D1RenderTarget> rt;
+    const D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    CHECK(SUCCEEDED(d2d.d2dFactory()->CreateWicBitmapRenderTarget(bmp.Get(), props, &rt)));
+    for (ThemeMode m : {ThemeMode::Light, ThemeMode::Dark}) {
+        EditorPalette::setActiveThemeMode(m);
+        rt->BeginDraw();
+        rt->Clear(EditorPalette::current().windowBg);
+        chrome.renderBrushCursorOverlay(rt.Get(), tools, st);
+        chrome.renderStatusBar(rt.Get(), doc, tools, st);
+        CHECK(SUCCEEDED(rt->EndDraw()));
+    }
+    EditorPalette::setActiveThemeMode(ThemeMode::System);
+}
+
 struct Registrar {
     Registrar() {
         fastsnip_test::registerTest("EditorMenuBar all 5 menus single-line & 100% icons", testAllMenusSingleLineWithIcons);
@@ -452,6 +582,7 @@ struct Registrar {
         fastsnip_test::registerTest("ToolbarConfig INI persistence & live EditorToolbar visibility", testToolbarConfigPersistenceAndLiveVisibility);
         fastsnip_test::registerTest("FreeTransform handles, editable value boxes & .fsnip v4 round-trip", testFreeTransformHandlesNumericBoxesAndFsnipV4);
         fastsnip_test::registerTest("Empty-document toolbar disabling & ToolbarContextMenu", testEmptyDocumentToolbarDisablingAndContextMenu);
+        fastsnip_test::registerTest("Live ModifierFeedback pills, W-H link icon & Chrome render", testModifierFeedbackAcrossAllTools);
     }
 } gReg;
 

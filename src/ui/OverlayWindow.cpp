@@ -656,7 +656,9 @@ void OverlayWindow::render() {
             selection_,
             helpPillAtBottom_);
         helpPillAtBottom_ = placement.atBottom;
-        hudRenderer_.drawHelpPill(rt_.Get(), placement);
+        const bool shiftHeld = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        const bool ctrlHeld = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        hudRenderer_.drawHelpPill(rt_.Get(), placement, shiftHeld, ctrlHeld, precision_.isActive());
     }
 
     if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
@@ -864,11 +866,19 @@ LRESULT OverlayWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (syncPrecisionMode(false)) render();
                 return 0;
             }
+            if (active_ && (wParam == VK_SHIFT || wParam == VK_CONTROL)) {
+                render();
+                return 0;
+            }
             return 0;
         case WM_KEYDOWN: {
             if (!active_) return 0;
             if (wParam == VK_MENU) {
                 if (syncPrecisionMode(true)) render();
+                return 0;
+            }
+            if (wParam == VK_SHIFT || wParam == VK_CONTROL) {
+                render();
                 return 0;
             }
             const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;

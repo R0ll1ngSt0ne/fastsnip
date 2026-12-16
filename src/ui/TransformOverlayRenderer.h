@@ -18,7 +18,9 @@ public:
         ID2D1RenderTarget* rt,
         const FreeTransformController& ctrl,
         const TransformViewport& vp,
-        bool showCaret) const;
+        bool showCaret,
+        bool shiftHeld = false,
+        bool altHeld = false) const;
 
 private:
     D2DContext& d2d_;

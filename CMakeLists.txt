@@ -171,6 +171,7 @@ add_executable(fastsnip_tests
     src/ui/EditorDialogs.cpp
     src/ui/ScaleSliderControl.cpp
     src/ui/EditorFeatureDialogs.cpp
+    src/ui/EditorChromeRenderer.cpp
     src/ui/EditorDocumentHistory.cpp
     src/ui/EditorViewport.cpp
     src/ui/EditorMenuBar.cpp

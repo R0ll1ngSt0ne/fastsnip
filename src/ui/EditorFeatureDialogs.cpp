@@ -693,6 +693,10 @@ std::optional<ResizeDialogResult> EditorFeatureDialogs::promptResizeImage(
 
     MSG msg{};
     while (!st.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if ((msg.message == WM_SYSKEYDOWN || msg.message == WM_SYSKEYUP || msg.message == WM_KEYUP) &&
+            msg.wParam == VK_MENU && st.scaleSlider) {
+            InvalidateRect(st.scaleSlider, nullptr, FALSE);
+        }
         if (msg.message == WM_KEYDOWN) {
             if (msg.wParam == VK_ESCAPE) {
                 PostMessageW(dlg, WM_COMMAND, IDCANCEL, 0);

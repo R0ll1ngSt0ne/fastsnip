@@ -21,6 +21,7 @@ struct SliderState {
     bool darkMode = false;
     bool dragging = false;
     bool hovering = false;
+    bool altHeld = false;
     HFONT tickFont = nullptr;
 };
 
@@ -56,10 +57,15 @@ void paintSlider(HWND hwnd, HDC hdc, const SliderState& st) {
     HBITMAP memBmp = CreateCompatibleBitmap(hdc, w, h);
     HGDIOBJ oldBmp = SelectObject(memDc, memBmp);
 
+    const bool freeDrag = st.altHeld || ((GetKeyState(VK_MENU) & 0x8000) != 0);
     const COLORREF bgCol = st.darkMode ? RGB(28, 33, 43) : RGB(246, 248, 251);
     const COLORREF trackCol = st.darkMode ? RGB(56, 65, 82) : RGB(208, 217, 230);
-    const COLORREF fillCol = st.darkMode ? RGB(56, 189, 248) : RGB(10, 120, 214);
-    const COLORREF tickCol = st.darkMode ? RGB(106, 120, 144) : RGB(148, 163, 184);
+    const COLORREF fillCol = freeDrag
+        ? (st.darkMode ? RGB(250, 191, 36) : RGB(217, 119, 6))
+        : (st.darkMode ? RGB(56, 189, 248) : RGB(10, 120, 214));
+    const COLORREF tickCol = freeDrag
+        ? (st.darkMode ? RGB(66, 74, 90) : RGB(202, 212, 226))
+        : (st.darkMode ? RGB(106, 120, 144) : RGB(148, 163, 184));
     const COLORREF textCol = st.darkMode ? RGB(164, 178, 198) : RGB(75, 90, 114);
     const COLORREF activeTextCol = st.darkMode ? RGB(236, 241, 248) : RGB(15, 23, 42);
     const COLORREF thumbFill = st.darkMode ? RGB(240, 246, 252) : RGB(255, 255, 255);
@@ -120,6 +126,25 @@ void paintSlider(HWND hwnd, HDC hdc, const SliderState& st) {
     DeleteObject(thumbPen);
     DeleteObject(thumbBr);
 
+    // Live ALT modifier pill whenever Alt is held to bypass magnetic preset snaps
+    if (freeDrag) {
+        const wchar_t* tag = L"ALT • FREE SCALE (SNAP OFF)";
+        HBRUSH pillBr = CreateSolidBrush(fillCol);
+        SelectObject(memDc, nullPen);
+        SelectObject(memDc, pillBr);
+        const int pw = 166;
+        const int px1 = std::max(tl + pw, tr);
+        const int px0 = px1 - pw;
+        RoundRect(memDc, px0, 0, px1, 15, 6, 6);
+        DeleteObject(pillBr);
+        HGDIOBJ prevF = st.tickFont ? SelectObject(memDc, st.tickFont) : nullptr;
+        SetBkMode(memDc, TRANSPARENT);
+        SetTextColor(memDc, st.darkMode ? RGB(18, 22, 28) : RGB(255, 255, 255));
+        RECT trc{px0, 0, px1, 15};
+        DrawTextW(memDc, tag, -1, &trc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        if (prevF) SelectObject(memDc, prevF);
+    }
+
     SelectObject(memDc, oldPen);
     SelectObject(memDc, oldBr);
 
@@ -137,11 +162,14 @@ void updateFromClientX(HWND hwnd, SliderState& st, int clientX, bool fromClick) 
     const float span = static_cast<float>(std::max(1, tr - tl));
     const double norm = std::clamp(static_cast<double>(clientX - tl) / static_cast<double>(span), 0.0, 1.0);
     const bool altHeld = (GetKeyState(VK_MENU) & 0x8000) != 0;
+    const bool altChanged = (altHeld != st.altHeld);
+    st.altHeld = altHeld;
     const int newPct = ScaleSliderControl::snapPercentFromNorm(norm, span, altHeld);
-    if (newPct != st.percent || fromClick) {
+    if (newPct != st.percent || fromClick || altChanged) {
+        const bool pctChanged = (newPct != st.percent) || fromClick;
         st.percent = newPct;
         InvalidateRect(hwnd, nullptr, FALSE);
-        notifyParentChanged(hwnd, st);
+        if (pctChanged) notifyParentChanged(hwnd, st);
     }
 }
 
@@ -201,6 +229,16 @@ LRESULT CALLBACK scaleSliderWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
+        case WM_SYSKEYDOWN:
+        case WM_SYSKEYUP:
+            if (st && wParam == VK_MENU) {
+                const bool nowAlt = (msg == WM_SYSKEYDOWN);
+                if (nowAlt != st->altHeld) {
+                    st->altHeld = nowAlt;
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+            }
+            break;
         case WM_KEYDOWN:
             if (st) {
                 int delta = 0;

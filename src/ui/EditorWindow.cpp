@@ -927,7 +927,7 @@ void EditorWindow::render() {
         rt_->SetTransform(prevXform);
 
         if (freeTransform_.isActive() || freeTransform_.isDraggingRegionPick()) {
-            transformOverlay_.render(rt_.Get(), freeTransform_, buildTransformViewport(), transformCaretVisible_);
+            transformOverlay_.render(rt_.Get(), freeTransform_, buildTransformViewport(), transformCaretVisible_, shiftHeld_, altHeld_);
         }
 
         if (review_.isSplitWipeActive() && doc_.frameCount() >= 2) {
@@ -1024,7 +1024,39 @@ EditorChromeState EditorWindow::buildChromeState() const noexcept {
     if (!toastText_.empty() && GetTickCount() <= toastExpireTick_) {
         s.toastText = toastText_;
     }
+    s.shiftHeld = shiftHeld_;
+    s.ctrlHeld = ctrlHeld_;
+    s.altHeld = altHeld_;
+
+    EditorModifierContext modCtx;
+    modCtx.hasDocument = !doc_.empty();
+    modCtx.activeTool = tools_.activeTool();
+    modCtx.selectedAnnotationKind = tools_.selectedAnnotationKind(doc_);
+    modCtx.hasAdjustableControlSize = modCtx.hasDocument && tools_.hasAdjustableControlSize(doc_);
+    modCtx.freeTransformActive = freeTransform_.isActive();
+    modCtx.freeTransformEditingField = freeTransform_.isEditingField();
+    modCtx.freeTransformLockAspect = freeTransform_.isLockAspect();
+    modCtx.freeTransformHandle = freeTransform_.isDraggingHandle()
+        ? freeTransform_.activeHandle()
+        : freeTransform_.hoveredHandle();
+    modCtx.isDrawingOrReshaping = tools_.isDrawing();
+    modCtx.shiftHeld = shiftHeld_;
+    modCtx.ctrlHeld = ctrlHeld_;
+    modCtx.altHeld = altHeld_;
+    modCtx.spaceHeld = viewport_.isSpaceDown();
+    s.activeModifiers = resolveEditorModifierBadges(modCtx);
     return s;
+}
+
+bool EditorWindow::syncModifierStates() noexcept {
+    const bool s = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+    const bool c = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    const bool a = (GetKeyState(VK_MENU) & 0x8000) != 0;
+    const bool changed = (s != shiftHeld_) || (c != ctrlHeld_) || (a != altHeld_);
+    shiftHeld_ = s;
+    ctrlHeld_ = c;
+    altHeld_ = a;
+    return changed;
 }
 
 bool EditorWindow::toggleRecentsPanel() {
@@ -1387,8 +1419,12 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 menuBar_.dismiss();
                 toolbarMenu_.dismiss();
                 isBrushSizingDrag_ = false;
+                shiftHeld_ = false;
+                ctrlHeld_ = false;
+                altHeld_ = false;
                 tools_.endContinuousStrokeEdit();
                 viewport_.resetTransient();
+                render();
             }
             return 0;
         case WM_CAPTURECHANGED:
@@ -1676,6 +1712,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             const float my = static_cast<float>(GET_Y_LPARAM(lParam));
             cursorScreenX_ = mx;
             cursorScreenY_ = my;
+            const bool modChanged = syncModifierStates();
 
             if (review_.isDraggingWipe() && !doc_.empty()) {
                 const Vec2 imgLeft = imageToScreen({0.0f, 0.0f});
@@ -1755,7 +1792,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             const auto out = (review_.isTileFlagMode() || freeTransform_.isActive())
                 ? ToolEventOutcome{}
                 : tools_.onPointerMove(doc_, imgPt, (GetKeyState(VK_SHIFT) & 0x8000) != 0);
-            if (out.needsRepaint || menuChanged || tbChanged || revBannerChanged || recChanged || tileHoverChanged || ftHoverChanged || cursorInCanvas_) render();
+            if (out.needsRepaint || modChanged || menuChanged || tbChanged || revBannerChanged || recChanged || tileHoverChanged || ftHoverChanged || cursorInCanvas_) render();
             TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd_, 0};
             TrackMouseEvent(&tme);
             return 0;
@@ -1845,6 +1882,10 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                     return TRUE;
                 }
                 if (inCanvas && freeTransform_.isActive()) {
+                    if (freeTransform_.hoveredAspectLink()) {
+                        SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                        return TRUE;
+                    }
                     if (freeTransform_.hoveredField() != TransformField::None) {
                         SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
                         return TRUE;
@@ -1905,17 +1946,33 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             return DefWindowProcW(hwnd_, msg, wParam, lParam);
         case WM_KEYUP:
+            if (wParam == VK_SHIFT || wParam == VK_CONTROL || wParam == VK_MENU) {
+                if (syncModifierStates()) render();
+                return 0;
+            }
             if (wParam == VK_SPACE) {
+                const bool wasDown = viewport_.isSpaceDown();
                 if (viewport_.releaseSpace() && doc_.frameCount() > 1 && !tools_.editingTextId().has_value()) {
                     if (doc_.frameCount() == 2 && !review_.isSplitWipeActive()) {
                         commands_.handleFilmstripAction(*this, {FilmstripActionKind::NextFrame});
                     } else if (doc_.frameCount() > 2) {
                         commands_.handleFilmstripAction(*this, {FilmstripActionKind::TogglePlay});
                     }
+                } else if (wasDown) {
+                    render();
                 }
             }
             return 0;
+        case WM_SYSKEYUP:
+            if (wParam == VK_MENU || wParam == VK_SHIFT || wParam == VK_CONTROL) {
+                if (syncModifierStates()) render();
+            }
+            return DefWindowProcW(hwnd_, msg, wParam, lParam);
         case WM_SYSKEYDOWN: {
+            if (wParam == VK_MENU || wParam == VK_SHIFT || wParam == VK_CONTROL) {
+                if (syncModifierStates()) render();
+                return DefWindowProcW(hwnd_, msg, wParam, lParam);
+            }
             const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
             const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
             if (wParam == VK_RETURN || (ctrl && wParam == 'I')) {
@@ -1926,9 +1983,21 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return DefWindowProcW(hwnd_, msg, wParam, lParam);
         }
         case WM_KEYDOWN: {
-            const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-            const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-            const bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+            if (wParam == VK_SHIFT || wParam == VK_CONTROL || wParam == VK_MENU) {
+                if (syncModifierStates()) render();
+                return 0;
+            }
+            const bool modChanged = syncModifierStates();
+            const bool ctrl = ctrlHeld_;
+            const bool shift = shiftHeld_;
+            const bool alt = altHeld_;
+            if (wParam == VK_SPACE && !tools_.editingTextId().has_value() && !freeTransform_.isEditingField()) {
+                const bool wasDown = viewport_.isSpaceDown();
+                viewport_.setSpaceDown();
+                if (!wasDown) render();
+                return 0;
+            }
+            (void)modChanged;
             if (toolbarMenu_.isOpen() && wParam == VK_ESCAPE) {
                 toolbarMenu_.dismiss();
                 render();

@@ -103,10 +103,13 @@ public:
     Vec2 rotateKnobCanvas(float zoom) const noexcept;
     Vec2 topCenterCanvas() const noexcept;
 
-    // Screen-space editable value boxes positioned cleanly right next to the handles.
+    // Screen-space editable value boxes positioned cleanly right next to the handles,
+    // plus the interactive W↔H Aspect Link icon button nestled directly between W and H.
     std::array<TransformFieldBox, 5> computeFieldBoxes(const TransformViewport& vp) const;
+    D2D1_RECT_F computeAspectLinkRect(const TransformViewport& vp) const;
 
     // Hit testing (screen coordinates for pixel-crisp handle & numeric-box targeting)
+    bool hitTestAspectLink(Vec2 screenPt, const TransformViewport& vp) const;
     TransformField hitTestFieldBox(Vec2 screenPt, const TransformViewport& vp) const;
     TransformHandle hitTestHandle(Vec2 screenPt, const TransformViewport& vp) const;
 
@@ -119,6 +122,7 @@ public:
     bool updateHover(Vec2 screenPt, const TransformViewport& vp);
     TransformHandle hoveredHandle() const noexcept { return hoveredHandle_; }
     TransformField hoveredField() const noexcept { return hoveredField_; }
+    bool hoveredAspectLink() const noexcept { return hoveredAspectLink_; }
 
     // Inline numeric box editing (exact numerical entry + Tab/Up/Down/Enter/Esc)
     void focusField(TransformField field);
@@ -175,6 +179,7 @@ private:
     TransformHandle activeHandle_ = TransformHandle::None;
     TransformHandle hoveredHandle_ = TransformHandle::None;
     TransformField hoveredField_ = TransformField::None;
+    bool hoveredAspectLink_ = false;
     Vec2 dragStartCanvas_{};
     Vec2 dragStartCenter_{};
     float dragStartWidth_ = 1.0f;

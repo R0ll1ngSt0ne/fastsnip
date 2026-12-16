@@ -3,9 +3,11 @@
 #include "model/CaptureDocument.h"
 #include "render/D2DContext.h"
 #include "ui/CanvasToolController.h"
+#include "ui/ModifierFeedback.h"
 
 #include <d2d1.h>
 #include <string>
+#include <vector>
 
 namespace fastsnip {
 
@@ -34,6 +36,10 @@ struct EditorChromeState {
     float cloneSourceScreenY = 0.0f;
     std::wstring galleryPosition;
     std::wstring toastText;
+    bool shiftHeld = false;
+    bool ctrlHeld = false;
+    bool altHeld = false;
+    std::vector<ModifierBadge> activeModifiers;
 };
 
 // Stateless Direct2D renderer for EditorWindow overlays and chrome:

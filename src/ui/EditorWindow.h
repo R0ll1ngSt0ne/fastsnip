@@ -169,6 +169,7 @@ private:
     void showBrushHudBriefly();
     void updateWindowTitle();
     void updatePlaybackTimer();
+    bool syncModifierStates() noexcept;
 
     HINSTANCE hInstance_;
     D2DContext& d2d_;
@@ -229,6 +230,9 @@ private:
     float cursorScreenY_ = 0.0f;
     int cursorImgX_ = 0;
     int cursorImgY_ = 0;
+    bool shiftHeld_ = false;
+    bool ctrlHeld_ = false;
+    bool altHeld_ = false;
 
     std::wstring toastText_;
     DWORD toastExpireTick_ = 0;

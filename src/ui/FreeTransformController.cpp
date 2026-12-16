@@ -199,6 +199,7 @@ void FreeTransformController::cancel() {
     activeHandle_ = TransformHandle::None;
     hoveredHandle_ = TransformHandle::None;
     hoveredField_ = TransformField::None;
+    hoveredAspectLink_ = false;
     editingField_ = TransformField::None;
     editBuffer_.clear();
 }
@@ -351,13 +352,15 @@ std::array<TransformFieldBox, 5> FreeTransformController::computeFieldBoxes(cons
     const D2D1_RECT_F xRect = D2D1::RectF(xyPair.left, xyPair.top, xyPair.left + coordW, xyPair.bottom);
     const D2D1_RECT_F yRect = D2D1::RectF(xyPair.left + coordW + gap, xyPair.top, xyPair.right, xyPair.bottom);
 
-    const float whPairW = coordW * 2.0f + gap;
+    const float linkW = 24.0f;
+    const float linkGap = 3.0f;
+    const float whPairW = coordW * 2.0f + linkW + linkGap * 2.0f;
     D2D1_RECT_F whPair = clampBox(scrMaxX - whPairW, scrMaxY + 14.0f, whPairW, boxH);
     if (rectsOverlap(whPair, rotZone) || rectsOverlap(whPair, angleRect)) {
         whPair = clampBox(scrMaxX - whPairW, std::max(rotZone.bottom, angleRect.bottom) + 8.0f, whPairW, boxH);
     }
     const D2D1_RECT_F wRect = D2D1::RectF(whPair.left, whPair.top, whPair.left + coordW, whPair.bottom);
-    const D2D1_RECT_F hRect = D2D1::RectF(whPair.left + coordW + gap, whPair.top, whPair.right, whPair.bottom);
+    const D2D1_RECT_F hRect = D2D1::RectF(whPair.right - coordW, whPair.top, whPair.right, whPair.bottom);
 
     auto valText = [&](TransformField f, int decimals) -> std::wstring {
         if (editingField_ == f) return editBuffer_;
@@ -371,6 +374,19 @@ std::array<TransformFieldBox, 5> FreeTransformController::computeFieldBoxes(cons
         {TransformField::Width, wRect, L"W", L"", valText(TransformField::Width, 0)},
         {TransformField::Height, hRect, L"H", L"", valText(TransformField::Height, 0)},
     }};
+}
+
+D2D1_RECT_F FreeTransformController::computeAspectLinkRect(const TransformViewport& vp) const {
+    const auto boxes = computeFieldBoxes(vp);
+    const auto& wRect = boxes[3].rect;
+    const auto& hRect = boxes[4].rect;
+    return D2D1::RectF(wRect.right + 3.0f, wRect.top, hRect.left - 3.0f, wRect.bottom);
+}
+
+bool FreeTransformController::hitTestAspectLink(Vec2 screenPt, const TransformViewport& vp) const {
+    if (!active_) return false;
+    const D2D1_RECT_F r = computeAspectLinkRect(vp);
+    return screenPt.x >= r.left && screenPt.x <= r.right && screenPt.y >= r.top && screenPt.y <= r.bottom;
 }
 
 TransformField FreeTransformController::hitTestFieldBox(Vec2 screenPt, const TransformViewport& vp) const {
@@ -433,9 +449,11 @@ TransformHandle FreeTransformController::hitTestHandle(Vec2 screenPt, const Tran
 
 bool FreeTransformController::updateHover(Vec2 screenPt, const TransformViewport& vp) {
     if (!active_) return false;
-    const TransformField f = hitTestFieldBox(screenPt, vp);
-    const TransformHandle h = (f == TransformField::None) ? hitTestHandle(screenPt, vp) : TransformHandle::None;
-    const bool changed = (f != hoveredField_) || (h != hoveredHandle_);
+    const bool linkHov = hitTestAspectLink(screenPt, vp);
+    const TransformField f = linkHov ? TransformField::None : hitTestFieldBox(screenPt, vp);
+    const TransformHandle h = (!linkHov && f == TransformField::None) ? hitTestHandle(screenPt, vp) : TransformHandle::None;
+    const bool changed = (linkHov != hoveredAspectLink_) || (f != hoveredField_) || (h != hoveredHandle_);
+    hoveredAspectLink_ = linkHov;
     hoveredField_ = f;
     hoveredHandle_ = h;
     return changed;
@@ -443,6 +461,12 @@ bool FreeTransformController::updateHover(Vec2 screenPt, const TransformViewport
 
 bool FreeTransformController::onMouseDown(Vec2 screenPt, const TransformViewport& vp, bool /*shiftHeld*/) {
     if (!active_) return false;
+
+    // 0. Clicking the W↔H chain-link icon toggles persistent Aspect Ratio Lock right on canvas!
+    if (hitTestAspectLink(screenPt, vp)) {
+        lockAspect_ = !lockAspect_;
+        return true;
+    }
 
     // 1. Clicking an editable numeric box focuses it for direct keyboard entry
     const TransformField hitField = hitTestFieldBox(screenPt, vp);

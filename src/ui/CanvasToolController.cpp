@@ -98,19 +98,48 @@ bool CanvasToolController::usesCircularCursor() const noexcept {
            activeTool_ == ToolKind::ErasePixel;
 }
 
+size_t CanvasToolController::sizeSlotForTool(ToolKind tool) noexcept {
+    switch (tool) {
+        case ToolKind::Pen: return 0;
+        case ToolKind::Highlighter: return 1;
+        case ToolKind::Arrow: return 2;
+        case ToolKind::Line: return 3;
+        case ToolKind::Rect: return 4;
+        case ToolKind::Ellipse: return 5;
+        case ToolKind::StepBadge: return 6;
+        case ToolKind::CloneStamp: return 7;
+        case ToolKind::EraseAnnotation:
+        case ToolKind::ErasePixel:
+        case ToolKind::EraseWholeObject: return 8;
+        default: return 9;
+    }
+}
+
+float CanvasToolController::strokeWidthForTool(ToolKind tool) const noexcept {
+    return toolSizes_[sizeSlotForTool(tool)];
+}
+
+float CanvasToolController::strokeWidth() const noexcept {
+    if (activeTool_ == ToolKind::Select && selectedAnnId_.has_value()) {
+        return selectedStrokeWidth_;
+    }
+    return toolSizes_[sizeSlotForTool(activeTool_)];
+}
+
 float CanvasToolController::effectiveBrushDiameter() const noexcept {
+    const float w = strokeWidth();
     switch (activeTool_) {
         case ToolKind::Highlighter:
-            return std::max(16.0f, strokeWidth_ * 3.5f);
+            return std::max(16.0f, w * 3.5f);
         case ToolKind::CloneStamp:
         case ToolKind::EraseAnnotation:
         case ToolKind::EraseWholeObject:
         case ToolKind::ErasePixel:
-            return std::max(10.0f, strokeWidth_ * 2.5f);
+            return std::max(10.0f, w * 2.5f);
         case ToolKind::StepBadge:
-            return std::max(14.0f, strokeWidth_ * 2.6f) * 2.0f;
+            return std::max(14.0f, w * 2.6f) * 2.0f;
         default:
-            return std::max(2.0f, strokeWidth_);
+            return std::max(2.0f, w);
     }
 }
 
@@ -204,19 +233,22 @@ void CanvasToolController::setColor(CaptureDocument& doc, ColorRGBA color) {
 
 ToolEventOutcome CanvasToolController::setStrokeWidth(CaptureDocument& doc, float w, bool recordUndo) {
     ToolEventOutcome out;
-    strokeWidth_ = std::clamp(w, 1.0f, 64.0f);
-    if (!doc.empty() && selectedAnnId_.has_value()) {
+    const float clamped = std::clamp(w, 1.0f, 64.0f);
+    if (activeTool_ == ToolKind::Select && selectedAnnId_.has_value() && !doc.empty()) {
+        selectedStrokeWidth_ = clamped;
         if (auto* a = doc.activeFrame().findAnnotation(*selectedAnnId_)) {
             if (recordUndo && !continuousStrokeUndoPushed_) {
                 doc.pushUndoSingleFrame(doc.activeIndex());
                 a = doc.activeFrame().findAnnotation(*selectedAnnId_);
             }
             if (a) {
-                a->strokeWidth = strokeWidth_;
+                a->strokeWidth = clamped;
                 doc.activeFrame().bumpRevision();
                 expandCanvasIfNeeded(doc, out);
             }
         }
+    } else {
+        toolSizes_[sizeSlotForTool(activeTool_)] = clamped;
     }
     out.needsRepaint = true;
     return out;
@@ -535,7 +567,7 @@ ToolEventOutcome CanvasToolController::onPointerDown(CaptureDocument& doc, Vec2 
             doc.pushUndoSingleFrame(doc.activeIndex());
             if (const auto* sel = doc.activeFrame().findAnnotation(*hit)) {
                 activeColor_ = sel->color;
-                strokeWidth_ = sel->strokeWidth;
+                selectedStrokeWidth_ = sel->strokeWidth;
                 shapeFilled_ = sel->filled;
                 textFontSize_ = sel->fontSize;
                 textBold_ = sel->bold;
@@ -576,7 +608,7 @@ ToolEventOutcome CanvasToolController::onPointerDown(CaptureDocument& doc, Vec2 
         Annotation ann;
         ann.kind = AnnotationKind::StepBadge;
         ann.color = activeColor_;
-        ann.strokeWidth = strokeWidth_;
+        ann.strokeWidth = strokeWidth();
         ann.start = imgPt;
         doc.activeFrame().addAnnotation(std::move(ann));
         expandCanvasIfNeeded(doc, out);
@@ -631,7 +663,7 @@ ToolEventOutcome CanvasToolController::onPointerDown(CaptureDocument& doc, Vec2 
     hasDraftAnn_ = true;
     draftAnn_ = {};
     draftAnn_.color = activeColor_;
-    draftAnn_.strokeWidth = (activeTool_ == ToolKind::ErasePixel) ? effectiveBrushDiameter() : strokeWidth_;
+    draftAnn_.strokeWidth = (activeTool_ == ToolKind::ErasePixel) ? effectiveBrushDiameter() : strokeWidth();
     draftAnn_.filled = shapeFilled_;
     draftAnn_.pixelateBlockSize = pixelateBlockSize_;
     draftAnn_.start = imgPt;

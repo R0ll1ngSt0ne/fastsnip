@@ -48,15 +48,18 @@ bool ImageViewerRegistry::setRegisteredAsImageViewer(bool enable) {
         const std::wstring openCmd = L"\"" + exeStr + L"\" \"%1\"";
         const std::wstring iconVal = L"\"" + exeStr + L"\",0";
 
-        // 1. Register FastSnip.Image ProgID for standard image formats
+        // 1. Register FastSnip.Image ProgID for standard image formats (explicit default 'open' verb!)
         ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Image", nullptr, L"FastSnip Image");
         ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Image\\DefaultIcon", nullptr, iconVal);
+        ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Image\\shell", nullptr, L"open");
+        ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Image\\shell\\open", nullptr, L"Open with FastSnip");
         ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Image\\shell\\open", L"FriendlyAppName", L"FastSnip");
         ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Image\\shell\\open\\command", nullptr, openCmd);
 
         // 2. Register Applications\FastSnip.exe so Explorer "Open with" lists FastSnip immediately
         ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe", L"FriendlyAppName", L"FastSnip");
         ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe\\DefaultIcon", nullptr, iconVal);
+        ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe\\shell", nullptr, L"open");
         ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe\\shell\\open\\command", nullptr, openCmd);
 
         // 3. Register Capabilities & FileAssociations for Windows 10/11 Settings -> Default Apps
@@ -98,6 +101,26 @@ bool ImageViewerRegistry::setRegisteredAsImageViewer(bool enable) {
 
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     return ok;
+}
+
+void ImageViewerRegistry::ensureShellVerbSynced() {
+    if (!isRegisteredAsImageViewer()) return;
+
+    HKEY hKey = nullptr;
+    bool needsRefresh = true;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\FastSnip.Image\\shell", 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+        wchar_t val[64] = {};
+        DWORD sz = sizeof(val);
+        DWORD type = 0;
+        if (RegQueryValueExW(hKey, nullptr, nullptr, &type, reinterpret_cast<BYTE*>(val), &sz) == ERROR_SUCCESS &&
+            type == REG_SZ && _wcsicmp(val, L"open") == 0) {
+            needsRefresh = false;
+        }
+        RegCloseKey(hKey);
+    }
+    if (needsRefresh) {
+        setRegisteredAsImageViewer(true);
+    }
 }
 
 bool ImageViewerRegistry::openWindowsDefaultAppsSettings() {

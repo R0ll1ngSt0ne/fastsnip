@@ -55,6 +55,7 @@ bool AppController::initialize(
     config_ = AppConfig::load();
     EditorPalette::setActiveThemeMode(config_.themeMode);
     AppConfig::ensureFsnipShellRegistrationSynced(compiledAppVersion().toString());
+    ImageViewerRegistry::ensureShellVerbSynced();
     const bool elevated = ElevationService::isProcessElevated();
     if (syncElevatedAutoStart && elevated && AppConfig::isAutoStartEnabled()) {
         AppConfig::setAutoStartEnabled(true, true);

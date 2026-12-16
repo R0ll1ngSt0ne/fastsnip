@@ -32,6 +32,10 @@ public:
     // strictly under HKCU (never overrides Windows 10/11 UserChoice hashes directly).
     static bool setRegisteredAsImageViewer(bool enable);
 
+    // Ensures existing FastSnip.Image / Applications\FastSnip.exe keys carry an explicit
+    // default 'open' shell verb when registered as an image viewer.
+    static void ensureShellVerbSynced();
+
     // Launches Windows Settings -> Apps -> Default Apps so the user can pick FastSnip in 1 click.
     static bool openWindowsDefaultAppsSettings();
 };

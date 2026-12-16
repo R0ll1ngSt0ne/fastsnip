@@ -4,6 +4,7 @@
 #include "ui/EditorTheme.h"
 #include "ui/ImageRegionSelection.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -39,7 +40,8 @@ public:
 
     ToolKind activeTool() const noexcept { return activeTool_; }
     ColorRGBA activeColor() const noexcept { return activeColor_; }
-    float strokeWidth() const noexcept { return strokeWidth_; }
+    float strokeWidth() const noexcept;
+    float strokeWidthForTool(ToolKind tool) const noexcept;
     bool shapeFilled() const noexcept { return shapeFilled_; }
     float textFontSize() const noexcept { return textFontSize_; }
     bool textBold() const noexcept { return textBold_; }
@@ -109,13 +111,20 @@ public:
     bool handleEscape(CaptureDocument& doc, ToolEventOutcome& out);
 
 private:
+    static constexpr size_t kToolSizeSlotCount = 10;
+    static size_t sizeSlotForTool(ToolKind tool) noexcept;
     ToolKind toolForEraserMode(EraserMode mode) const noexcept;
     static void expandCanvasIfNeeded(CaptureDocument& doc, ToolEventOutcome& out);
     static void mergeOutcome(ToolEventOutcome& dst, const ToolEventOutcome& src);
 
     ToolKind activeTool_ = ToolKind::Arrow;
     ColorRGBA activeColor_ = EditorPalette::kSwatches[0];
-    float strokeWidth_ = 4.0f;
+    // Independent per-tool stroke/brush sizes:
+    // [0:Pen, 1:Highlighter, 2:Arrow, 3:Line, 4:Rect, 5:Ellipse, 6:StepBadge, 7:CloneStamp, 8:Eraser, 9:Fallback]
+    std::array<float, kToolSizeSlotCount> toolSizes_{
+        4.0f, 6.0f, 4.0f, 4.0f, 4.0f, 4.0f, 5.0f, 10.0f, 8.0f, 4.0f
+    };
+    float selectedStrokeWidth_ = 4.0f;
     bool shapeFilled_ = false;
     float textFontSize_ = 22.0f;
     bool textBold_ = true;

@@ -462,6 +462,63 @@ void testEmptyDocumentToolbarDisablingAndContextMenu() {
     CHECK(!menu.isOpen());
 }
 
+void testPerToolIndependentSizes() {
+    FrameBuffer fb;
+    fb.allocate(120, 120);
+    fb.clear(20, 40, 60, 255);
+    CaptureDocument doc;
+    doc.loadFrames({fb}, 30);
+
+    CanvasToolController tools;
+    ToolEventOutcome out;
+
+    // 1. Set Clone Stamp to 32 -> MUST NOT affect Pen, Arrow, or Eraser!
+    tools.setActiveTool(doc, ToolKind::Pen, out);
+    const float penDefault = tools.strokeWidth();
+    tools.setStrokeWidth(doc, 3.0f);
+    CHECK(std::abs(tools.strokeWidth() - 3.0f) < 0.01f);
+
+    tools.setActiveTool(doc, ToolKind::CloneStamp, out);
+    tools.setStrokeWidth(doc, 32.0f);
+    CHECK(std::abs(tools.strokeWidth() - 32.0f) < 0.01f);
+
+    tools.setActiveTool(doc, ToolKind::EraseAnnotation, out);
+    tools.setStrokeWidth(doc, 14.0f);
+    CHECK(std::abs(tools.strokeWidth() - 14.0f) < 0.01f);
+    // Cycling eraser modes preserves the Eraser tool's own size!
+    tools.cycleEraserMode();
+    CHECK(std::abs(tools.strokeWidth() - 14.0f) < 0.01f);
+
+    // Switching back to Pen & CloneStamp restores each tool's independent size!
+    tools.setActiveTool(doc, ToolKind::Pen, out);
+    CHECK(std::abs(tools.strokeWidth() - 3.0f) < 0.01f);
+    CHECK(std::abs(penDefault - 4.0f) < 0.01f);
+
+    tools.setActiveTool(doc, ToolKind::CloneStamp, out);
+    CHECK(std::abs(tools.strokeWidth() - 32.0f) < 0.01f);
+
+    // 2. Selecting & resizing an existing annotation in Select mode MUST NOT pollute any drawing tool's size!
+    Annotation arrow;
+    arrow.kind = AnnotationKind::Arrow;
+    arrow.start = {20.0f, 20.0f};
+    arrow.end = {90.0f, 20.0f};
+    arrow.strokeWidth = 18.0f;
+    const uint64_t aid = doc.activeFrame().addAnnotation(arrow);
+
+    tools.setActiveTool(doc, ToolKind::Select, out);
+    tools.onPointerDown(doc, {55.0f, 20.0f}, 1.0f);
+    CHECK(tools.selectedAnnotationId() == aid);
+    CHECK(std::abs(tools.strokeWidth() - 18.0f) < 0.01f);
+    tools.setStrokeWidth(doc, 24.0f);
+    CHECK(std::abs(doc.activeFrame().findAnnotation(aid)->strokeWidth - 24.0f) < 0.01f);
+
+    // Pen (3.0), Arrow (4.0), CloneStamp (32.0), and Eraser (14.0) remain completely untouched!
+    CHECK(std::abs(tools.strokeWidthForTool(ToolKind::Pen) - 3.0f) < 0.01f);
+    CHECK(std::abs(tools.strokeWidthForTool(ToolKind::Arrow) - 4.0f) < 0.01f);
+    CHECK(std::abs(tools.strokeWidthForTool(ToolKind::CloneStamp) - 32.0f) < 0.01f);
+    CHECK(std::abs(tools.strokeWidthForTool(ToolKind::EraseAnnotation) - 14.0f) < 0.01f);
+}
+
 void testModifierFeedbackAcrossAllTools() {
     // 1. Free Transform scaling + Shift -> ASPECT LINKED (W ↔ H)
     {
@@ -582,6 +639,7 @@ struct Registrar {
         fastsnip_test::registerTest("ToolbarConfig INI persistence & live EditorToolbar visibility", testToolbarConfigPersistenceAndLiveVisibility);
         fastsnip_test::registerTest("FreeTransform handles, editable value boxes & .fsnip v4 round-trip", testFreeTransformHandlesNumericBoxesAndFsnipV4);
         fastsnip_test::registerTest("Empty-document toolbar disabling & ToolbarContextMenu", testEmptyDocumentToolbarDisablingAndContextMenu);
+        fastsnip_test::registerTest("Per-tool independent sizes (CloneStamp vs Pen vs Eraser vs Select)", testPerToolIndependentSizes);
         fastsnip_test::registerTest("Live ModifierFeedback pills, W-H link icon & Chrome render", testModifierFeedbackAcrossAllTools);
     }
 } gReg;

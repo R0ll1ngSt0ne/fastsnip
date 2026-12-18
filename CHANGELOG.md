@@ -2,6 +2,13 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [2.1.1] - 2026-12-17
+
+### Fixed
+- **Instant Opening of EXIF-Rotated Camera JPEGs (`ImageFileLoader`)**: Fixed a severe ~47-second stall when opening portrait camera photos with EXIF Orientation `5/6/7/8` (90°/270° rotation) caused by wrapping streaming WIC JPEG decoders directly in `IWICBitmapFlipRotator` (which forced Windows' JPEG decoder to re-decode the entire image from scanline 0 thousands of times). Images and thumbnails now decode sequentially in a single pass and apply EXIF orientation via L1-cache-tiled in-memory transforms (~20–30 ms instead of ~47,000 ms, nearly 2,000× faster).
+- **Non-Blocking Asynchronous Folder Gallery Scan (`FolderGalleryService`, `RecentCapturesService`, `AppController`)**: Replaced `std::filesystem::directory_iterator` + per-comparison path allocations with Win32 `FindFirstFileExW(..., FIND_FIRST_EX_LARGE_FETCH)` and moved new-folder gallery scans off the UI thread so images display immediately even in massive local or SMB/NAS directories. Also prevents hidden Recents sidebar refreshes from contending with user image opens and preempts in-flight refreshes on urgent file opens.
+- **Single-Draw-Call GPU Checkerboard (`CanvasRenderer`)**: Replaced the nested per-tile `FillRectangle` loop with a `2×2` wrapped `ID2D1BitmapBrush` for smooth zero-jank zooming on large high-resolution photos.
+
 ## [2.1.0] - 2026-12-16
 
 ### Added

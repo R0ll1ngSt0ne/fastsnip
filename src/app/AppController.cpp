@@ -434,7 +434,10 @@ void AppController::openFileAsync(const std::wstring& path, bool isDirectory) {
     if (!isDirectory) {
         if (auto prefetched = gallery_.takePrefetched(path)) {
             prefetched->mutableMetadata().isExternalViewerFile = isExternalViewer;
-            gallery_.setCurrentFile(path);
+            activeViewerPath_ = path;
+            if (!gallery_.trySelectInCachedFolder(path)) {
+                gallery_.setCurrentFile(path);
+            }
             editor_.openDocument(std::move(*prefetched), false, path);
             editor_.setGalleryStatus(gallery_.hasGallery(), gallery_.positionLabel());
             editor_.showStatusToast(std::filesystem::path(path).filename().wstring());
@@ -861,19 +864,55 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (!doc.empty()) {
                 std::error_code ec;
                 const bool isDir = std::filesystem::is_directory(path, ec);
+                activeViewerPath_ = isDir ? L"" : path;
+
+                // Show decoded pixels IMMEDIATELY (0 ms waiting on folder enumeration!).
+                editor_.openDocument(std::move(doc), false, isDir ? L"" : path);
+                editor_.showStatusToast(L"Opened " + std::filesystem::path(path).filename().wstring());
+
                 if (!isDir) {
-                    gallery_.setCurrentFile(path);
+                    if (gallery_.trySelectInCachedFolder(path)) {
+                        editor_.setGalleryStatus(gallery_.hasGallery(), gallery_.positionLabel());
+                        if (gallery_.hasGallery()) {
+                            scheduleGalleryPrefetch();
+                        }
+                    } else {
+                        gallery_.clear();
+                        editor_.setGalleryStatus(false, L"");
+                        recentsService_.scanGalleryAsync(path, [this](FolderGalleryScanResult scan) {
+                            bool shouldPost = false;
+                            {
+                                std::lock_guard<std::mutex> lock(galleryScanMutex_);
+                                pendingGalleryScan_ = std::move(scan);
+                                shouldPost = !hasPendingGalleryScan_;
+                                hasPendingGalleryScan_ = true;
+                            }
+                            if (shouldPost && msgHwnd_) PostMessageW(msgHwnd_, WM_GALLERY_SCANNED, 0, 0);
+                        });
+                    }
                 } else {
                     gallery_.clear();
-                }
-                editor_.openDocument(std::move(doc), false, isDir ? L"" : path);
-                editor_.setGalleryStatus(gallery_.hasGallery(), gallery_.positionLabel());
-                editor_.showStatusToast(L"Opened " + std::filesystem::path(path).filename().wstring());
-                if (!isDir && gallery_.hasGallery()) {
-                    scheduleGalleryPrefetch();
+                    editor_.setGalleryStatus(false, L"");
                 }
             } else {
                 editor_.showStatusToast(L"Could not load image file");
+            }
+            return 0;
+        }
+        case WM_GALLERY_SCANNED: {
+            FolderGalleryScanResult scan;
+            {
+                std::lock_guard<std::mutex> lock(galleryScanMutex_);
+                if (!hasPendingGalleryScan_) return 0;
+                scan = std::move(pendingGalleryScan_);
+                hasPendingGalleryScan_ = false;
+            }
+            if (!activeViewerPath_.empty() && _wcsicmp(activeViewerPath_.c_str(), scan.targetPath.c_str()) == 0) {
+                gallery_.applyScanResult(std::move(scan));
+                editor_.setGalleryStatus(gallery_.hasGallery(), gallery_.positionLabel());
+                if (gallery_.hasGallery()) {
+                    scheduleGalleryPrefetch();
+                }
             }
             return 0;
         }

@@ -9,10 +9,13 @@
 #include "ui/EditorMenuBar.h"
 #include "ui/EditorToolbar.h"
 
+#include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <propvarutil.h>
 #include <stdexcept>
 #include <string>
 #include <wrl/client.h>
@@ -39,9 +42,9 @@ void testExifMappingAndAnimatedGifRoundTrip() {
     CHECK(ImageFileLoader::wicTransformForExifOrientation(2) == WICBitmapTransformFlipHorizontal);
     CHECK(ImageFileLoader::wicTransformForExifOrientation(3) == WICBitmapTransformRotate180);
     CHECK(ImageFileLoader::wicTransformForExifOrientation(4) == WICBitmapTransformFlipVertical);
-    CHECK(ImageFileLoader::wicTransformForExifOrientation(5) == (WICBitmapTransformRotate90 | WICBitmapTransformFlipHorizontal));
+    CHECK(ImageFileLoader::wicTransformForExifOrientation(5) == (WICBitmapTransformRotate270 | WICBitmapTransformFlipHorizontal));
     CHECK(ImageFileLoader::wicTransformForExifOrientation(6) == WICBitmapTransformRotate90);
-    CHECK(ImageFileLoader::wicTransformForExifOrientation(7) == (WICBitmapTransformRotate270 | WICBitmapTransformFlipHorizontal));
+    CHECK(ImageFileLoader::wicTransformForExifOrientation(7) == (WICBitmapTransformRotate90 | WICBitmapTransformFlipHorizontal));
     CHECK(ImageFileLoader::wicTransformForExifOrientation(8) == WICBitmapTransformRotate270);
 
     CHECK(ImageFileLoader::isSupportedImageExtension(L".webp"));
@@ -227,9 +230,132 @@ void testMenuBarCloneToolbarAndViewerRegistry() {
     CHECK(hasPng && hasWebp && hasTiff);
 }
 
+void testExifOrientationExactParityAndFastJpegDecode() {
+    D2DContext d2d;
+    CHECK(d2d.initialize());
+    IWICImagingFactory* wic = d2d.wicFactory();
+    CHECK(wic != nullptr);
+
+    // 1. Verify ALL 8 EXIF Orientations match WIC's reference IWICBitmapFlipRotator bit-for-bit!
+    FrameBuffer src;
+    src.allocate(7, 5);
+    for (int y = 0; y < src.height; ++y) {
+        uint8_t* row = src.pixels.data() + static_cast<size_t>(y) * src.stride;
+        for (int x = 0; x < src.width; ++x) {
+            row[x * 4 + 0] = static_cast<uint8_t>(x * 30 + 11);
+            row[x * 4 + 1] = static_cast<uint8_t>(y * 45 + 17);
+            row[x * 4 + 2] = static_cast<uint8_t>((x * 7 + y * 13) & 0xFF);
+            row[x * 4 + 3] = 255;
+        }
+    }
+
+    ComPtr<IWICBitmap> wicSrc;
+    CHECK(SUCCEEDED(wic->CreateBitmapFromMemory(
+        static_cast<UINT>(src.width),
+        static_cast<UINT>(src.height),
+        GUID_WICPixelFormat32bppBGRA,
+        static_cast<UINT>(src.stride),
+        static_cast<UINT>(src.pixels.size()),
+        src.pixels.data(),
+        &wicSrc)));
+
+    for (int orient = 1; orient <= 8; ++orient) {
+        const FrameBuffer fastOut = ImageFileLoader::applyExifOrientation(src, orient);
+
+        ComPtr<IWICBitmapFlipRotator> rot;
+        CHECK(SUCCEEDED(wic->CreateBitmapFlipRotator(&rot)));
+        CHECK(SUCCEEDED(rot->Initialize(wicSrc.Get(), ImageFileLoader::wicTransformForExifOrientation(orient))));
+        UINT rw = 0, rh = 0;
+        CHECK(SUCCEEDED(rot->GetSize(&rw, &rh)));
+        CHECK(fastOut.width == static_cast<int>(rw) && fastOut.height == static_cast<int>(rh));
+
+        FrameBuffer refOut;
+        refOut.allocate(static_cast<int>(rw), static_cast<int>(rh));
+        CHECK(SUCCEEDED(rot->CopyPixels(nullptr, static_cast<UINT>(refOut.stride), static_cast<UINT>(refOut.pixels.size()), refOut.pixels.data())));
+        CHECK(fastOut.pixels == refOut.pixels);
+    }
+
+    // 2. Regression test for the 47-second EXIF-6 JPEG re-decode bug:
+    // encode a 2048x1536 JPEG with EXIF Orientation=6 (90° CW) and verify fast single-pass load + thumbnail.
+    const fs::path jpgPath = fs::temp_directory_path() / L"fastsnip_exif6_perf_test.jpg";
+    std::error_code ec;
+    fs::remove(jpgPath, ec);
+    {
+        FrameBuffer big;
+        big.allocate(2048, 1536);
+        big.clear(40, 40, 40, 255);
+        // Paint bright red block in source top-left (should land at top-right after 90° CW EXIF=6)
+        for (int y = 0; y < 64; ++y) {
+            uint8_t* r = big.pixels.data() + static_cast<size_t>(y) * big.stride;
+            for (int x = 0; x < 64; ++x) {
+                r[x * 4 + 0] = 10;
+                r[x * 4 + 1] = 10;
+                r[x * 4 + 2] = 245;
+                r[x * 4 + 3] = 255;
+            }
+        }
+
+        ComPtr<IWICStream> stream;
+        CHECK(SUCCEEDED(wic->CreateStream(&stream)));
+        CHECK(SUCCEEDED(stream->InitializeFromFilename(jpgPath.c_str(), GENERIC_WRITE)));
+        ComPtr<IWICBitmapEncoder> enc;
+        CHECK(SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &enc)));
+        CHECK(SUCCEEDED(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache)));
+        ComPtr<IWICBitmapFrameEncode> frame;
+        CHECK(SUCCEEDED(enc->CreateNewFrame(&frame, nullptr)));
+        CHECK(SUCCEEDED(frame->Initialize(nullptr)));
+        CHECK(SUCCEEDED(frame->SetSize(static_cast<UINT>(big.width), static_cast<UINT>(big.height))));
+        WICPixelFormatGUID pf = GUID_WICPixelFormat24bppBGR;
+        CHECK(SUCCEEDED(frame->SetPixelFormat(&pf)));
+
+        ComPtr<IWICMetadataQueryWriter> metaW;
+        CHECK(SUCCEEDED(frame->GetMetadataQueryWriter(&metaW)));
+        PROPVARIANT pv{};
+        PropVariantInit(&pv);
+        pv.vt = VT_UI2;
+        pv.uiVal = 6;
+        CHECK(SUCCEEDED(metaW->SetMetadataByName(L"/app1/ifd/{ushort=274}", &pv)));
+        PropVariantClear(&pv);
+
+        ComPtr<IWICBitmap> bigBmp;
+        CHECK(SUCCEEDED(wic->CreateBitmapFromMemory(
+            static_cast<UINT>(big.width), static_cast<UINT>(big.height),
+            GUID_WICPixelFormat32bppBGRA, static_cast<UINT>(big.stride),
+            static_cast<UINT>(big.pixels.size()), big.pixels.data(), &bigBmp)));
+        ComPtr<IWICFormatConverter> toBgr;
+        CHECK(SUCCEEDED(wic->CreateFormatConverter(&toBgr)));
+        CHECK(SUCCEEDED(toBgr->Initialize(bigBmp.Get(), GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom)));
+        CHECK(SUCCEEDED(frame->WriteSource(toBgr.Get(), nullptr)));
+        CHECK(SUCCEEDED(frame->Commit()));
+        CHECK(SUCCEEDED(enc->Commit()));
+    }
+
+    const auto t0 = std::chrono::steady_clock::now();
+    CaptureDocument loaded;
+    CHECK(ImageFileLoader::loadImageFile(wic, jpgPath.wstring(), loaded, true));
+    const double loadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(loaded.metadata().exifOrientation == 6);
+    CHECK(loaded.frameAt(0).image().width == 1536 && loaded.frameAt(0).image().height == 2048);
+    CHECK(loadMs < 1500.0); // Was >15,000-47,000 ms with streaming IWICBitmapFlipRotator!
+    // Source top-left red block MUST appear at destination top-right (x=1510, y=20)
+    const auto& rotImg = loaded.frameAt(0).image();
+    const uint8_t* trPx = rotImg.pixels.data() + static_cast<size_t>(20) * rotImg.stride + 1510u * 4u;
+    CHECK(trPx[2] > 200 && trPx[0] < 60);
+
+    const auto t1 = std::chrono::steady_clock::now();
+    FrameBuffer thumb;
+    CHECK(ImageFileLoader::loadThumbnailPremul(wic, jpgPath.wstring(), 144, 90, thumb));
+    const double thumbMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
+    CHECK(thumb.isValid() && thumb.width < thumb.height && thumb.height <= 90);
+    CHECK(thumbMs < 1500.0);
+
+    fs::remove(jpgPath, ec);
+}
+
 struct Registrar {
     Registrar() {
         fastsnip_test::registerTest("ImageFileLoader EXIF orientation & animated GIF round-trip", testExifMappingAndAnimatedGifRoundTrip);
+        fastsnip_test::registerTest("ImageFileLoader EXIF 1..8 bit-exact parity & instant EXIF-6 JPEG load", testExifOrientationExactParityAndFastJpegDecode);
         fastsnip_test::registerTest("FolderGalleryService natural sort & bounded prefetch", testFolderGalleryNaturalSortAndPrefetch);
         fastsnip_test::registerTest("PrintService fit layout & EditorFeatureDialogs formatters", testPrintFitPlacementAndFeatureDialogsHelpers);
         fastsnip_test::registerTest("EditorMenuBar, CloneStamp toolbar & ImageViewerRegistry", testMenuBarCloneToolbarAndViewerRegistry);

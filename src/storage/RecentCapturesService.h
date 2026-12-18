@@ -2,6 +2,7 @@
 
 #include "capture/CapturedFrame.h"
 #include "model/CaptureDocument.h"
+#include "storage/FolderGalleryService.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -58,6 +59,12 @@ public:
         const std::wstring& entryPath,
         std::function<void(CaptureDocument, std::wstring)> onPrefetched);
 
+    // Asynchronous folder gallery scan (reuses existing worker thread so opening an image
+    // NEVER blocks the UI thread even in 50,000-file or network folders).
+    void scanGalleryAsync(
+        const std::wstring& filePath,
+        std::function<void(FolderGalleryScanResult)> onScanned);
+
     // Asynchronously moves a single capture file or burst folder to the Windows Recycle Bin
     // without ever blocking the UI thread (even on slow SMB shares).
     void deleteCaptureAsync(
@@ -72,7 +79,7 @@ public:
 
 private:
     struct Request {
-        enum class Kind { Refresh, LoadCapture, PrefetchCapture, DeleteCapture } kind = Kind::Refresh;
+        enum class Kind { Refresh, LoadCapture, PrefetchCapture, ScanGallery, DeleteCapture } kind = Kind::Refresh;
         std::wstring path;
         bool isDirectory = false;
         bool isExternalViewer = false;
@@ -80,6 +87,7 @@ private:
         uint64_t generation = 0;
         std::function<void(std::vector<RecentCaptureEntry>, bool)> onUpdated;
         std::function<void(CaptureDocument, std::wstring)> onLoaded;
+        std::function<void(FolderGalleryScanResult)> onGalleryScanned;
         std::function<void(bool, std::wstring)> onDeleted;
     };
 
@@ -97,6 +105,7 @@ private:
     bool stopping_ = false;
     bool busy_ = false;
     std::atomic<uint64_t> refreshGeneration_{0};
+    std::atomic<uint64_t> urgentLoadSeq_{0};
     std::thread worker_;
 };
 

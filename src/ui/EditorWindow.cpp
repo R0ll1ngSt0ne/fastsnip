@@ -424,8 +424,9 @@ void EditorWindow::openDocument(CaptureDocument doc, bool autoCopiedToast, std::
     }
     presentDocumentWindow(false, toast);
 
-    // Kick off non-blocking async scan of recent captures AFTER the editor is already visible and interactive!
-    if (onRequestRecentsRefresh_) onRequestRecentsRefresh_();
+    // Kick off non-blocking async scan of recent captures ONLY when the Recents sidebar is actually visible
+    // (avoids unnecessary Auto-Save folder scans contending with image viewer opens & neighbor prefetch).
+    if (showRecentsPanel_ && onRequestRecentsRefresh_) onRequestRecentsRefresh_();
 }
 
 void EditorWindow::openReviewSession(CaptureDocument doc, ReviewSessionConfig cfg) {

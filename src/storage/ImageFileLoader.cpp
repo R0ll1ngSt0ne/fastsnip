@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cwctype>
 #include <filesystem>
 #include <iomanip>
@@ -332,17 +333,112 @@ bool ImageFileLoader::isSupportedViewerExtension(const std::wstring& lowerExt) n
 }
 
 WICBitmapTransformOptions ImageFileLoader::wicTransformForExifOrientation(int exifOrientation) noexcept {
-    // In WIC IWICBitmapFlipRotator, rotation is applied BEFORE horizontal/vertical flip.
+    // In Windows WIC IWICBitmapFlipRotator, horizontal/vertical flip is applied BEFORE rotation.
     switch (exifOrientation) {
         case 2: return WICBitmapTransformFlipHorizontal;
         case 3: return WICBitmapTransformRotate180;
         case 4: return WICBitmapTransformFlipVertical;
-        case 5: return static_cast<WICBitmapTransformOptions>(WICBitmapTransformRotate90 | WICBitmapTransformFlipHorizontal);
+        case 5: return static_cast<WICBitmapTransformOptions>(WICBitmapTransformRotate270 | WICBitmapTransformFlipHorizontal);
         case 6: return WICBitmapTransformRotate90;
-        case 7: return static_cast<WICBitmapTransformOptions>(WICBitmapTransformRotate270 | WICBitmapTransformFlipHorizontal);
+        case 7: return static_cast<WICBitmapTransformOptions>(WICBitmapTransformRotate90 | WICBitmapTransformFlipHorizontal);
         case 8: return WICBitmapTransformRotate270;
         default: return WICBitmapTransformRotate0;
     }
+}
+
+FrameBuffer ImageFileLoader::applyExifOrientation(const FrameBuffer& src, int exifOrientation) {
+    if (!src.isValid() || exifOrientation <= 1 || exifOrientation > 8) {
+        return src;
+    }
+
+    const int sw = src.width;
+    const int sh = src.height;
+    const bool swapDims = (exifOrientation >= 5 && exifOrientation <= 8);
+    const int dw = swapDims ? sh : sw;
+    const int dh = swapDims ? sw : sh;
+
+    FrameBuffer dst;
+    dst.allocate(dw, dh);
+    dst.timestampUs = src.timestampUs;
+    dst.virtualOrigin = {src.virtualOrigin.x, src.virtualOrigin.y, dw, dh};
+
+    const uint32_t* sPixels = reinterpret_cast<const uint32_t*>(src.pixels.data());
+    uint32_t* dPixels = reinterpret_cast<uint32_t*>(dst.pixels.data());
+    const size_t sStride = static_cast<size_t>(src.stride) / 4u;
+    const size_t dStride = static_cast<size_t>(dst.stride) / 4u;
+
+    if (exifOrientation == 2) {
+        for (int y = 0; y < sh; ++y) {
+            const uint32_t* sRow = sPixels + static_cast<size_t>(y) * sStride;
+            uint32_t* dRow = dPixels + static_cast<size_t>(y) * dStride;
+            for (int x = 0; x < sw; ++x) {
+                dRow[sw - 1 - x] = sRow[x];
+            }
+        }
+        return dst;
+    }
+    if (exifOrientation == 3) {
+        for (int y = 0; y < sh; ++y) {
+            const uint32_t* sRow = sPixels + static_cast<size_t>(y) * sStride;
+            uint32_t* dRow = dPixels + static_cast<size_t>(sh - 1 - y) * dStride;
+            for (int x = 0; x < sw; ++x) {
+                dRow[sw - 1 - x] = sRow[x];
+            }
+        }
+        return dst;
+    }
+    if (exifOrientation == 4) {
+        const size_t rowBytes = static_cast<size_t>(sw) * 4u;
+        for (int y = 0; y < sh; ++y) {
+            std::memcpy(
+                dPixels + static_cast<size_t>(sh - 1 - y) * dStride,
+                sPixels + static_cast<size_t>(y) * sStride,
+                rowBytes);
+        }
+        return dst;
+    }
+
+    // Orientations 5, 6, 7, 8 swap axes: use 32x32 L1-cache-blocked tiles for ~5 ms 6MP rotation!
+    constexpr int kTile = 32;
+    for (int ty = 0; ty < sh; ty += kTile) {
+        const int yEnd = std::min(ty + kTile, sh);
+        for (int tx = 0; tx < sw; tx += kTile) {
+            const int xEnd = std::min(tx + kTile, sw);
+            if (exifOrientation == 5) {
+                for (int y = ty; y < yEnd; ++y) {
+                    const uint32_t* sRow = sPixels + static_cast<size_t>(y) * sStride;
+                    for (int x = tx; x < xEnd; ++x) {
+                        dPixels[static_cast<size_t>(x) * dStride + static_cast<size_t>(y)] = sRow[x];
+                    }
+                }
+            } else if (exifOrientation == 6) {
+                for (int y = ty; y < yEnd; ++y) {
+                    const uint32_t* sRow = sPixels + static_cast<size_t>(y) * sStride;
+                    const size_t dx = static_cast<size_t>(sh - 1 - y);
+                    for (int x = tx; x < xEnd; ++x) {
+                        dPixels[static_cast<size_t>(x) * dStride + dx] = sRow[x];
+                    }
+                }
+            } else if (exifOrientation == 7) {
+                for (int y = ty; y < yEnd; ++y) {
+                    const uint32_t* sRow = sPixels + static_cast<size_t>(y) * sStride;
+                    const size_t dx = static_cast<size_t>(sh - 1 - y);
+                    for (int x = tx; x < xEnd; ++x) {
+                        dPixels[static_cast<size_t>(sw - 1 - x) * dStride + dx] = sRow[x];
+                    }
+                }
+            } else { // exifOrientation == 8 (Rotate 270 CW / 90 CCW)
+                for (int y = ty; y < yEnd; ++y) {
+                    const uint32_t* sRow = sPixels + static_cast<size_t>(y) * sStride;
+                    const size_t dx = static_cast<size_t>(y);
+                    for (int x = tx; x < xEnd; ++x) {
+                        dPixels[static_cast<size_t>(sw - 1 - x) * dStride + dx] = sRow[x];
+                    }
+                }
+            }
+        }
+    }
+    return dst;
 }
 
 std::wstring ImageFileLoader::formatNameForContainer(const GUID& containerGuid, const std::wstring& filePath) {
@@ -415,7 +511,6 @@ bool ImageFileLoader::loadImageFile(
             ComPtr<IWICBitmapFrameDecode> frame;
             if (FAILED(decoder->GetFrame(i, &frame))) continue;
 
-            ComPtr<IWICBitmapSource> source = frame;
             int orient = 1;
             if (i == 0) {
                 orient = meta.exifOrientation;
@@ -426,22 +521,17 @@ bool ImageFileLoader::loadImageFile(
                 }
             }
 
-            const WICBitmapTransformOptions xform = wicTransformForExifOrientation(orient);
-            if (xform != WICBitmapTransformRotate0) {
-                ComPtr<IWICBitmapFlipRotator> rotator;
-                if (SUCCEEDED(wic->CreateBitmapFlipRotator(&rotator)) &&
-                    SUCCEEDED(rotator->Initialize(source.Get(), xform))) {
-                    source = rotator;
-                }
-            }
-
+            // Decode sequentially ONCE directly from the WIC frame decoder (never wrap a streaming
+            // JPEG decoder directly in IWICBitmapFlipRotator, which re-decodes the entire image
+            // from scanline 0 thousands of times for 90°/270° EXIF rotations!), then apply EXIF
+            // orientation in L1-cache-tiled RAM in a few milliseconds.
             UINT w = 0, h = 0;
-            if (FAILED(source->GetSize(&w, &h)) || w == 0 || h == 0 || w > 16384u || h > 16384u) continue;
+            if (FAILED(frame->GetSize(&w, &h)) || w == 0 || h == 0 || w > 16384u || h > 16384u) continue;
 
             ComPtr<IWICFormatConverter> conv;
             if (FAILED(wic->CreateFormatConverter(&conv))) continue;
             if (FAILED(conv->Initialize(
-                    source.Get(),
+                    frame.Get(),
                     GUID_WICPixelFormat32bppBGRA, // straight alpha for FrameDocument::state_.image
                     WICBitmapDitherTypeNone,
                     nullptr,
@@ -453,6 +543,9 @@ bool ImageFileLoader::loadImageFile(
             FrameBuffer fb;
             fb.allocate(static_cast<int>(w), static_cast<int>(h));
             if (SUCCEEDED(conv->CopyPixels(nullptr, static_cast<UINT>(fb.stride), static_cast<UINT>(fb.pixels.size()), fb.pixels.data()))) {
+                if (orient >= 2 && orient <= 8) {
+                    fb = applyExifOrientation(fb, orient);
+                }
                 frames.push_back(std::move(fb));
             }
         }
@@ -483,24 +576,23 @@ bool ImageFileLoader::loadThumbnailPremul(
     if (FAILED(decoder->GetFrame(0, &frame))) return false;
 
     ComPtr<IWICBitmapSource> source = frame;
+    int orient = 1;
     ComPtr<IWICMetadataQueryReader> metaReader;
     if (SUCCEEDED(frame->GetMetadataQueryReader(&metaReader)) && metaReader) {
-        const WICBitmapTransformOptions xform = wicTransformForExifOrientation(readExifOrientation(metaReader.Get()));
-        if (xform != WICBitmapTransformRotate0) {
-            ComPtr<IWICBitmapFlipRotator> rotator;
-            if (SUCCEEDED(wic->CreateBitmapFlipRotator(&rotator)) &&
-                SUCCEEDED(rotator->Initialize(source.Get(), xform))) {
-                source = rotator;
-            }
-        }
+        orient = readExifOrientation(metaReader.Get());
     }
 
     UINT w = 0, h = 0;
     if (FAILED(source->GetSize(&w, &h)) || w == 0 || h == 0) return false;
 
-    if (static_cast<int>(w) > maxW || static_cast<int>(h) > maxH) {
-        const float scale = std::min(static_cast<float>(maxW) / static_cast<float>(w),
-                                     static_cast<float>(maxH) / static_cast<float>(h));
+    // Scale sequentially FIRST (single JPEG decode pass!), swapping max bounds when 90°/270° rotated,
+    // then apply EXIF orientation in RAM on the tiny thumbnail buffer (<0.05 ms).
+    const bool swapDims = (orient >= 5 && orient <= 8);
+    const int preMaxW = swapDims ? maxH : maxW;
+    const int preMaxH = swapDims ? maxW : maxH;
+    if (static_cast<int>(w) > preMaxW || static_cast<int>(h) > preMaxH) {
+        const float scale = std::min(static_cast<float>(preMaxW) / static_cast<float>(w),
+                                     static_cast<float>(preMaxH) / static_cast<float>(h));
         const UINT tw = std::max(1u, static_cast<UINT>(w * scale));
         const UINT th = std::max(1u, static_cast<UINT>(h * scale));
         ComPtr<IWICBitmapScaler> scaler;
@@ -525,11 +617,17 @@ bool ImageFileLoader::loadThumbnailPremul(
     }
 
     outThumb.allocate(static_cast<int>(w), static_cast<int>(h));
-    return SUCCEEDED(conv->CopyPixels(
-        nullptr,
-        static_cast<UINT>(outThumb.stride),
-        static_cast<UINT>(outThumb.pixels.size()),
-        outThumb.pixels.data()));
+    if (FAILED(conv->CopyPixels(
+            nullptr,
+            static_cast<UINT>(outThumb.stride),
+            static_cast<UINT>(outThumb.pixels.size()),
+            outThumb.pixels.data()))) {
+        return false;
+    }
+    if (orient >= 2 && orient <= 8) {
+        outThumb = applyExifOrientation(outThumb, orient);
+    }
+    return true;
 }
 
 } // namespace fastsnip

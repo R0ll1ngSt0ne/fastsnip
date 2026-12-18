@@ -22,74 +22,84 @@ bool FolderGalleryService::naturalLess(const std::wstring& a, const std::wstring
     return StrCmpLogicalW(a.c_str(), b.c_str()) < 0;
 }
 
-bool FolderGalleryService::setCurrentFile(const std::wstring& filePath) {
-    if (filePath.empty()) {
-        clear();
-        return false;
-    }
+FolderGalleryScanResult FolderGalleryService::scanDirectoryForFile(const std::wstring& filePath) {
+    FolderGalleryScanResult res;
+    res.targetPath = filePath;
+    if (filePath.empty()) return res;
 
-    std::error_code ec;
     const fs::path target(filePath);
-    if (!target.has_parent_path()) {
-        clear();
-        return false;
-    }
+    if (!target.has_parent_path()) return res;
 
     const fs::path parent = target.parent_path();
-    const std::wstring parentKey = normalizeKey(parent.wstring());
-    const std::wstring targetKey = normalizeKey(filePath);
-
-    // Rescan directory if switching folders or target isn't in the cached list
-    bool needScan = (normalizeKey(folderPath_) != parentKey) || files_.empty();
-    if (!needScan) {
-        bool found = false;
-        for (size_t i = 0; i < files_.size(); ++i) {
-            if (normalizeKey(files_[i]) == targetKey) {
-                currentIndex_ = i;
-                found = true;
-                break;
-            }
-        }
-        if (!found) needScan = true;
+    std::wstring dirPrefix = parent.wstring();
+    if (dirPrefix.empty()) return res;
+    res.folderPath = dirPrefix;
+    if (dirPrefix.back() != L'\\' && dirPrefix.back() != L'/') {
+        dirPrefix.push_back(L'\\');
     }
 
-    if (needScan) {
-        files_.clear();
-        folderPath_ = parent.wstring();
-        currentIndex_ = 0;
+    const std::wstring targetNameLower = [&]() {
+        std::wstring n = target.filename().wstring();
+        for (auto& ch : n) ch = static_cast<wchar_t>(std::towlower(ch));
+        return n;
+    }();
 
-        if (fs::exists(parent, ec) && fs::is_directory(parent, ec)) {
-            for (const auto& entry : fs::directory_iterator(parent, fs::directory_options::skip_permission_denied, ec)) {
-                if (!entry.is_regular_file(ec)) continue;
-                std::wstring ext = entry.path().extension().wstring();
-                for (auto& ch : ext) ch = static_cast<wchar_t>(std::towlower(ch));
-                if (ImageFileLoader::isSupportedViewerExtension(ext)) {
-                    files_.push_back(entry.path().wstring());
-                }
+    struct NamedEntry {
+        std::wstring name;
+        std::wstring fullPath;
+    };
+    std::vector<NamedEntry> entries;
+
+    const std::wstring pattern = dirPrefix + L"*";
+    WIN32_FIND_DATAW ffd{};
+    HANDLE hFind = FindFirstFileExW(
+        pattern.c_str(),
+        FindExInfoBasic,
+        &ffd,
+        FindExSearchNameMatch,
+        nullptr,
+        FIND_FIRST_EX_LARGE_FETCH);
+    if (hFind != INVALID_HANDLE_VALUE) {
+        do {
+            if ((ffd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
+            const wchar_t* dot = wcsrchr(ffd.cFileName, L'.');
+            if (!dot) continue;
+            std::wstring ext(dot);
+            for (auto& ch : ext) ch = static_cast<wchar_t>(std::towlower(ch));
+            if (ImageFileLoader::isSupportedViewerExtension(ext)) {
+                std::wstring name(ffd.cFileName);
+                std::wstring full = dirPrefix + name;
+                entries.push_back({std::move(name), std::move(full)});
             }
-        }
-
-        std::sort(files_.begin(), files_.end(), [](const std::wstring& a, const std::wstring& b) {
-            return naturalLess(fs::path(a).filename().wstring(), fs::path(b).filename().wstring());
-        });
-
-        bool found = false;
-        for (size_t i = 0; i < files_.size(); ++i) {
-            if (normalizeKey(files_[i]) == targetKey) {
-                currentIndex_ = i;
-                found = true;
-                break;
-            }
-        }
-        if (!found) {
-            files_.clear();
-            folderPath_.clear();
-            clearPrefetchCache();
-            return false;
-        }
+        } while (FindNextFileW(hFind, &ffd));
+        FindClose(hFind);
     }
 
-    // Evict prefetch entries that are no longer immediate neighbors
+    // Pre-extracted filename strings make natural Explorer sorting allocation-free in O(N log N).
+    std::sort(entries.begin(), entries.end(), [](const NamedEntry& a, const NamedEntry& b) {
+        return naturalLess(a.name, b.name);
+    });
+
+    res.files.reserve(entries.size());
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (!res.found) {
+            std::wstring curLower = entries[i].name;
+            for (auto& ch : curLower) ch = static_cast<wchar_t>(std::towlower(ch));
+            if (curLower == targetNameLower) {
+                res.currentIndex = i;
+                res.found = true;
+            }
+        }
+        res.files.push_back(std::move(entries[i].fullPath));
+    }
+    if (!res.found) {
+        res.files.clear();
+        res.folderPath.clear();
+    }
+    return res;
+}
+
+void FolderGalleryService::prunePrefetchCache() {
     const auto keepTargets = prefetchTargets();
     std::lock_guard<std::mutex> lock(cacheMutex_);
     for (auto it = prefetchCache_.begin(); it != prefetchCache_.end();) {
@@ -103,13 +113,59 @@ bool FolderGalleryService::setCurrentFile(const std::wstring& filePath) {
         if (!keep) it = prefetchCache_.erase(it);
         else ++it;
     }
+}
 
-    return !files_.empty();
+bool FolderGalleryService::trySelectInCachedFolder(const std::wstring& filePath) {
+    if (filePath.empty() || files_.empty()) return false;
+    const fs::path target(filePath);
+    if (!target.has_parent_path()) return false;
+
+    const std::wstring parentKey = normalizeKey(target.parent_path().wstring());
+    if (parentKey != folderKey_) return false;
+
+    const auto it = indexByKey_.find(normalizeKey(filePath));
+    if (it == indexByKey_.end()) return false;
+
+    currentIndex_ = it->second;
+    prunePrefetchCache();
+    return true;
+}
+
+bool FolderGalleryService::applyScanResult(FolderGalleryScanResult scan) {
+    if (!scan.found || scan.files.empty()) {
+        clear();
+        return false;
+    }
+    folderPath_ = std::move(scan.folderPath);
+    folderKey_ = normalizeKey(folderPath_);
+    files_ = std::move(scan.files);
+    currentIndex_ = std::min(scan.currentIndex, files_.size() - 1);
+
+    indexByKey_.clear();
+    indexByKey_.reserve(files_.size());
+    for (size_t i = 0; i < files_.size(); ++i) {
+        indexByKey_[normalizeKey(files_[i])] = i;
+    }
+    prunePrefetchCache();
+    return true;
+}
+
+bool FolderGalleryService::setCurrentFile(const std::wstring& filePath) {
+    if (filePath.empty()) {
+        clear();
+        return false;
+    }
+    if (trySelectInCachedFolder(filePath)) {
+        return true;
+    }
+    return applyScanResult(scanDirectoryForFile(filePath));
 }
 
 void FolderGalleryService::clear() {
     folderPath_.clear();
+    folderKey_.clear();
     files_.clear();
+    indexByKey_.clear();
     currentIndex_ = 0;
     clearPrefetchCache();
 }

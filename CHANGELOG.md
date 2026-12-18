@@ -2,6 +2,18 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [2.5.0] - 2026-12-18
+
+### Changed
+- **Crisp 24×24 Bezier/Arc Vector Icon System (`VectorIcons`, `EditorTheme`, `EditorToolbar`, `PdfReaderChrome`, `ViewerOverlayBar`, `EditorMenuBar`, `ToolbarContextMenu`, `FilmstripBar`, `SettingsWidgets`)**:
+  - Extracted all 67 UI vector icons out of `EditorTheme.cpp` into a dedicated `src/ui/VectorIcons.h/.cpp` engine authored on a normalized `24×24` optical grid with a shared round-cap/round-join Direct2D stroke style (`D2D1_CAP_STYLE_ROUND`, `D2D1_LINE_JOIN_ROUND`) and proportional stroke scaling.
+  - Replaced polygonal straight-segment approximations with exact geometric `AddArc` and cubic `AddBezier` curves (`Moon` analytical twin-arc crescent, `Eye`/`EyeOff`, `Undo`/`Redo`, `RotateCW`/`RotateCCW`/`Rotate180`, `ResetTransform`, `Update`, `Lock`, continuous 8-tooth `Settings` gear, spacious `FitWidth`, `ZoomFit`, `ContinuousScroll`, `Print`, `Save`, `Copy`, `Sidebar`, and `Eraser`).
+  - Standardized semantic icon sizing (`IconSize::kToolbar = 20 DIP`, `kButton = 18 DIP`, `kMenu = 16 DIP`, `kSmall = 14 DIP`) across every window, upgraded `PdfReaderChrome` top-bar icon buttons to match `EditorToolbar`'s `32×32` rhythm, added crisp vertical group dividers to `EditorToolbar`, and replaced ASCII `<`/`>` arrows in `FilmstripBar` with crisp vector chevrons.
+- **Unified Docked Pane Chrome & Symmetrical Open/Hide Controls (`RecentCapturesPanel`, `LayersPanel`, `EditorToolbar`, `EditorMenuBar`, `ToolbarContextMenu`, `EditorWindow`, `PdfNavigationSidebar`, `PdfReaderWindow`)**:
+  - Standardized docked pane headers across `RecentCapturesPanel` and `LayersPanel` (`34 DIP` `barBg` header over `subBarBg` body, `16 DIP` accent header icon, bold title, and a consistent `24×24` top-right `×` close button with hover tooltip); fixed `PdfNavigationSidebar`'s squished `×` close button to a crisp centered `24×24` square with tooltip.
+  - Aligned docked pane toolbar toggles spatially with their docked edges (`Recents` at the far left above the left sidebar; `Layers` at the far right directly above the right Layers panel, beside Settings), separated from tools by vertical dividers.
+  - Grouped **Recents Sidebar (`Ctrl+R`)** and **Layers Panel (`Ctrl+L`)** together in `View` and the toolbar customization context menu, and added checked **`Pages & Bookmarks Sidebar (Ctrl+B)`** and **`Find in PDF… (Ctrl+F)`** toggles to the PDF Reader right-click context menu.
+
 ## [2.4.1] - 2026-12-18
 
 ### Fixed

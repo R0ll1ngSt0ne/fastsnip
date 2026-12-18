@@ -44,6 +44,7 @@ public:
         D2D1_RECT_F bounds,
         const FrameDocument* doc,
         std::optional<uint64_t> selectedLayerId);
+    void renderTooltip(ID2D1RenderTarget* rt, D2D1_RECT_F bounds, float windowWidth) const;
 
     bool isDraggingReorder() const noexcept { return draggingReorder_; }
 
@@ -72,7 +73,7 @@ public:
     static IconId layerIcon(AnnotationKind kind) noexcept;
 
 private:
-    static constexpr float kHeaderH = 30.0f;
+    static constexpr float kHeaderH = 34.0f;
     static constexpr float kActionBarH = 34.0f;
     static constexpr float kRowH = 44.0f;
     static constexpr float kRowGap = 4.0f;

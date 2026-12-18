@@ -16,6 +16,7 @@ enum class RecentActionKind {
     OpenCapture,
     OpenFolder,
     DeleteCapture,
+    ClosePanel,
 };
 
 struct RecentClickAction {
@@ -29,7 +30,7 @@ struct RecentClickAction {
 // and mouse-wheel scrolling.
 class RecentCapturesPanel {
 public:
-    static constexpr float kWidth = 166.0f;
+    static constexpr float kWidth = 184.0f;
 
     explicit RecentCapturesPanel(D2DContext& d2d);
 
@@ -46,11 +47,12 @@ public:
     size_t entryCount() const noexcept { return entries_.size(); }
 
 private:
-    static constexpr float kHeaderH = 30.0f;
-    static constexpr float kCardW = 144.0f;
-    static constexpr float kCardH = 86.0f;
+    static constexpr float kHeaderH = 34.0f;
+    static constexpr float kCardW = 160.0f;
+    static constexpr float kCardH = 88.0f;
     static constexpr float kCardGap = 10.0f;
 
+    static D2D1_RECT_F closeButtonRect(D2D1_RECT_F bounds) noexcept;
     static D2D1_RECT_F folderButtonRect(D2D1_RECT_F bounds) noexcept;
     static D2D1_RECT_F cardDeleteButtonRect(D2D1_RECT_F card) noexcept;
     D2D1_RECT_F cardRectForIndex(size_t index, D2D1_RECT_F bounds) const noexcept;
@@ -64,6 +66,7 @@ private:
     int hoverIndex_ = -1;
     int hoverDeleteIndex_ = -1;
     bool hoverFolderBtn_ = false;
+    bool hoverCloseBtn_ = false;
 };
 
 } // namespace fastsnip

@@ -170,19 +170,22 @@ void testAsyncRecentCapturesAndLocalThumbCache() {
     recents.waitForIdle();
     CHECK(!loadedDoc.empty() && loadedDoc.frameAt(0).image().width == 180);
 
-    // Verify RecentCapturesPanel header Open-Folder button, card Open, and card Delete hit-testing
+    // Verify RecentCapturesPanel unified header (Close X + Open Folder), card Open, and card Delete hit-testing
     D2DContext d2d;
     CHECK(d2d.initialize());
     RecentCapturesPanel panel(d2d);
     panel.setEntries(pass1Entries, false);
     const D2D1_RECT_F bounds = D2D1::RectF(0.0f, 80.0f, RecentCapturesPanel::kWidth, 600.0f);
-    // Open Folder button sits at top-right of header (bounds.right - 30 .. bounds.right - 6, top + 4 .. top + 26)
-    auto folderAct = panel.onClick(bounds.right - 16.0f, bounds.top + 15.0f, bounds);
+    // Close (X) button sits at top-right of header (bounds.right - 30 .. bounds.right - 6, header center +- 12)
+    auto closeAct = panel.onClick(bounds.right - 18.0f, bounds.top + 17.0f, bounds);
+    CHECK(closeAct.has_value() && closeAct->kind == RecentActionKind::ClosePanel);
+    // Open Folder button sits immediately left of Close (bounds.right - 56 .. bounds.right - 32)
+    auto folderAct = panel.onClick(bounds.right - 44.0f, bounds.top + 17.0f, bounds);
     CHECK(folderAct.has_value() && folderAct->kind == RecentActionKind::OpenFolder);
-    // Card #0 sits at y = 80 + 31 + 10 = 121..207, x = 11..155; Delete button sits at bottom-right of card (131..151, 185..203)
-    auto openAct = panel.onClick(50.0f, 150.0f, bounds);
+    // Card #0 sits at y = 80 + 35 + 10 = 125..213, x = 12..172; Delete button sits at bottom-right (146..168, 189..209)
+    auto openAct = panel.onClick(50.0f, 155.0f, bounds);
     CHECK(openAct.has_value() && openAct->kind == RecentActionKind::OpenCapture && openAct->path == pass1Entries[0].path);
-    auto delAct = panel.onClick(142.0f, 194.0f, bounds);
+    auto delAct = panel.onClick(156.0f, 198.0f, bounds);
     CHECK(delAct.has_value() && delAct->kind == RecentActionKind::DeleteCapture && delAct->path == pass1Entries[0].path);
 
     // Verify async deleteCaptureAsync removes the file cleanly without blocking

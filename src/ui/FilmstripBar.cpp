@@ -118,17 +118,15 @@ void FilmstripBar::render(
         }
         ID2D1SolidColorBrush* fg = active ? onAccent.Get() : text.Get();
         if (icon.has_value()) {
-            const float cx = (r.left + r.right) * 0.5f;
-            const float cy = (r.top + r.bottom) * 0.5f;
-            drawVectorIcon(rt, d2d_.d2dFactory(), *icon, D2D1::RectF(cx - 7.5f, cy - 7.5f, cx + 7.5f, cy + 7.5f), fg);
+            drawVectorIcon(rt, d2d_.d2dFactory(), *icon, centeredIconBox(r, IconSize::kButton), fg);
         } else if (fmt) {
             rt->DrawTextW(lbl.c_str(), static_cast<UINT32>(lbl.size()), fmt.Get(), r, fg);
         }
     };
 
-    drawBtn(prevBtn, L"<", false);
+    drawBtn(prevBtn, L"", false, IconId::ArrowLeft);
     drawBtn(playBtn, L"", isPlaying, isPlaying ? IconId::Pause : IconId::Play);
-    drawBtn(nextBtn, L">", false);
+    drawBtn(nextBtn, L"", false, IconId::ArrowRight);
     drawBtn(fpsBtn, std::to_wstring(doc.playbackFps()) + L" FPS", false);
     drawBtn(onionBtn, L"Onion", onionSkin);
     drawBtn(copyAnnBtn, L"Ann->All", false);

@@ -212,7 +212,7 @@ void PdfSearchBar::render(ID2D1RenderTarget* rt) const {
     rt->DrawRoundedRectangle(D2D1::RoundedRect(inputBox, 6.0f, 6.0f), borderBrush.Get(), 1.0f);
 
     drawVectorIcon(rt, d2d_.d2dFactory(), IconId::Search,
-                   D2D1::RectF(inputBox.left + 5.0f, inputBox.top + 6.0f, inputBox.left + 20.0f, inputBox.bottom - 6.0f),
+                   centeredIconBox(inputBox.left + 13.0f, (inputBox.top + inputBox.bottom) * 0.5f, IconSize::kMenu),
                    mutedBrush.Get());
 
     // Match counter readout
@@ -255,7 +255,7 @@ void PdfSearchBar::render(ID2D1RenderTarget* rt) const {
             rt->FillRoundedRectangle(D2D1::RoundedRect(br, 5.0f, 5.0f), hoverBrush.Get());
         }
         drawVectorIcon(rt, d2d_.d2dFactory(), icon,
-                       D2D1::RectF(br.left + 5.0f, br.top + 6.0f, br.right - 5.0f, br.bottom - 6.0f),
+                       centeredIconBox(br, IconSize::kSmall),
                        textBrush.Get());
     };
 

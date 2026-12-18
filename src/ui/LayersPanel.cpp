@@ -120,7 +120,8 @@ std::wstring LayersPanel::layerSubtitle(const Annotation& ann) {
 }
 
 D2D1_RECT_F LayersPanel::closeButtonRect(D2D1_RECT_F bounds) noexcept {
-    return D2D1::RectF(bounds.right - 26.0f, bounds.top + 4.0f, bounds.right - 6.0f, bounds.top + kHeaderH - 4.0f);
+    const float cy = bounds.top + kHeaderH * 0.5f;
+    return D2D1::RectF(bounds.right - 30.0f, cy - 12.0f, bounds.right - 6.0f, cy + 12.0f);
 }
 
 D2D1_RECT_F LayersPanel::actionButtonRect(D2D1_RECT_F bounds, int index) noexcept {
@@ -185,7 +186,7 @@ void LayersPanel::render(
     rt->CreateSolidColorBrush(pal.subtleLine, &subtleLine);
     rt->CreateSolidColorBrush(pal.text, &text);
     rt->CreateSolidColorBrush(pal.mutedText, &muted);
-    rt->CreateSolidColorBrush(D2D1::ColorF(pal.mutedText.r, pal.mutedText.g, pal.mutedText.b, pal.isDark ? 0.35f : 0.40f), &disabledBr);
+    rt->CreateSolidColorBrush(D2D1::ColorF(pal.mutedText.r, pal.mutedText.g, pal.mutedText.b, pal.isDark ? 0.44f : 0.48f), &disabledBr);
     rt->CreateSolidColorBrush(pal.accent, &accent);
     rt->CreateSolidColorBrush(pal.cardBg, &cardBg);
     rt->CreateSolidColorBrush(pal.btnHover, &hoverBg);
@@ -202,10 +203,11 @@ void LayersPanel::render(
     rt->FillRectangle(headerRect, headerBg.Get());
     rt->DrawLine(D2D1::Point2F(bounds.left, bounds.top + kHeaderH), D2D1::Point2F(bounds.right, bounds.top + kHeaderH), border.Get(), 1.0f);
 
+    const float headerCy = bounds.top + kHeaderH * 0.5f;
     if (d2d_.d2dFactory()) {
         drawVectorIcon(
             rt, d2d_.d2dFactory(), IconId::Layers,
-            D2D1::RectF(bounds.left + 10.0f, bounds.top + 8.0f, bounds.left + 24.0f, bounds.top + 22.0f),
+            centeredIconBox(bounds.left + 18.0f, headerCy, IconSize::kMenu),
             accent.Get());
     }
     if (auto hdrFmt = d2d_.createTextFormat(11.0f, true)) {
@@ -213,7 +215,7 @@ void LayersPanel::render(
         const std::wstring hdr = L"LAYERS (" + std::to_wstring(count) + L")";
         rt->DrawTextW(
             hdr.c_str(), static_cast<UINT32>(hdr.size()), hdrFmt.Get(),
-            D2D1::RectF(bounds.left + 29.0f, bounds.top, bounds.right - 30.0f, bounds.top + kHeaderH),
+            D2D1::RectF(bounds.left + 30.0f, bounds.top, bounds.right - 34.0f, bounds.top + kHeaderH),
             text.Get());
     }
     {
@@ -222,10 +224,8 @@ void LayersPanel::render(
             rt->FillRoundedRectangle(D2D1::RoundedRect(cr, 4.0f, 4.0f), hoverBg.Get());
         }
         if (d2d_.d2dFactory()) {
-            const float cx = (cr.left + cr.right) * 0.5f;
-            const float cy = (cr.top + cr.bottom) * 0.5f;
             drawVectorIcon(rt, d2d_.d2dFactory(), IconId::CloseIcon,
-                           D2D1::RectF(cx - 5.0f, cy - 5.0f, cx + 5.0f, cy + 5.0f),
+                           centeredIconBox(cr, IconSize::kSmall),
                            hoverHeaderBtn_ == HeaderBtn::Close ? text.Get() : muted.Get());
         }
     }
@@ -266,13 +266,11 @@ void LayersPanel::render(
         rt->FillRoundedRectangle(rr, hov ? (actions[i].id == HeaderBtn::Delete ? dangerBr.Get() : hoverBg.Get()) : cardBg.Get());
         rt->DrawRoundedRectangle(rr, border.Get(), 1.0f);
         if (d2d_.d2dFactory()) {
-            const float cx = (br.left + br.right) * 0.5f;
-            const float cy = (br.top + br.bottom) * 0.5f;
             ID2D1SolidColorBrush* fg = !actions[i].enabled
                                            ? disabledBr.Get()
                                            : (hov && actions[i].id == HeaderBtn::Delete ? onAccent.Get() : text.Get());
             drawVectorIcon(rt, d2d_.d2dFactory(), actions[i].icon,
-                           D2D1::RectF(cx - 7.0f, cy - 7.0f, cx + 7.0f, cy + 7.0f), fg);
+                           centeredIconBox(br, IconSize::kMenu), fg);
         }
     }
 
@@ -337,12 +335,10 @@ void LayersPanel::render(
                 rt->FillRoundedRectangle(D2D1::RoundedRect(er, 4.0f, 4.0f), hoverBg.Get());
             }
             if (d2d_.d2dFactory()) {
-                const float ecx = (er.left + er.right) * 0.5f;
-                const float ecy = (er.top + er.bottom) * 0.5f;
                 drawVectorIcon(
                     rt, d2d_.d2dFactory(),
                     ann.visible ? IconId::Eye : IconId::EyeOff,
-                    D2D1::RectF(ecx - 6.5f, ecy - 6.5f, ecx + 6.5f, ecy + 6.5f),
+                    centeredIconBox(er, IconSize::kMenu),
                     ann.visible ? (isSel ? accent.Get() : text.Get()) : disabledBr.Get());
             }
 
@@ -355,7 +351,7 @@ void LayersPanel::render(
             if (d2d_.d2dFactory()) {
                 drawVectorIcon(
                     rt, d2d_.d2dFactory(), layerIcon(ann.kind),
-                    D2D1::RectF(chipL + 5.0f, chipT + 5.0f, chipL + 21.0f, chipT + 21.0f),
+                    centeredIconBox(chipR, IconSize::kMenu),
                     ann.visible ? text.Get() : disabledBr.Get());
             }
             const bool hasUserColor =
@@ -396,11 +392,9 @@ void LayersPanel::render(
                     rt->FillRoundedRectangle(D2D1::RoundedRect(dr, 4.0f, 4.0f), dangerBr.Get());
                 }
                 if (d2d_.d2dFactory()) {
-                    const float dcx = (dr.left + dr.right) * 0.5f;
-                    const float dcy = (dr.top + dr.bottom) * 0.5f;
                     drawVectorIcon(
                         rt, d2d_.d2dFactory(), IconId::CloseIcon,
-                        D2D1::RectF(dcx - 4.5f, dcy - 4.5f, dcx + 4.5f, dcy + 4.5f),
+                        centeredIconBox(dr, IconSize::kSmall),
                         delHov ? onAccent.Get() : muted.Get());
                 }
             }
@@ -431,7 +425,7 @@ void LayersPanel::render(
     if (d2d_.d2dFactory()) {
         const float lcy = (baseCard.top + baseCard.bottom) * 0.5f;
         drawVectorIcon(rt, d2d_.d2dFactory(), IconId::Lock,
-                       D2D1::RectF(baseCard.left + 8.0f, lcy - 7.0f, baseCard.left + 22.0f, lcy + 7.0f),
+                       centeredIconBox(baseCard.left + 15.0f, lcy, IconSize::kSmall),
                        muted.Get());
     }
     if (titleFmt) {
@@ -665,6 +659,47 @@ void LayersPanel::onMouseLeave() {
     hoverEyeVisualIdx_ = -1;
     hoverDeleteVisualIdx_ = -1;
     hoverHeaderBtn_ = HeaderBtn::None;
+}
+
+void LayersPanel::renderTooltip(ID2D1RenderTarget* rt, D2D1_RECT_F bounds, float windowWidth) const {
+    if (!rt || draggingReorder_) return;
+    std::wstring tip;
+    D2D1_RECT_F anchor{};
+    switch (hoverHeaderBtn_) {
+        case HeaderBtn::Close:
+            tip = L"Close Layers Panel (Ctrl+L)";
+            anchor = closeButtonRect(bounds);
+            break;
+        case HeaderBtn::MoveUp:
+            tip = L"Move Layer Up (Ctrl+])";
+            anchor = actionButtonRect(bounds, 0);
+            break;
+        case HeaderBtn::MoveDown:
+            tip = L"Move Layer Down (Ctrl+[)";
+            anchor = actionButtonRect(bounds, 1);
+            break;
+        case HeaderBtn::Duplicate:
+            tip = L"Duplicate Selected Layer";
+            anchor = actionButtonRect(bounds, 2);
+            break;
+        case HeaderBtn::Delete:
+            tip = L"Delete Selected Layer (Del)";
+            anchor = actionButtonRect(bounds, 3);
+            break;
+        case HeaderBtn::None:
+        default:
+            if (hoverEyeVisualIdx_ >= 0) {
+                tip = L"Toggle Layer Visibility";
+                anchor = eyeButtonRect(rowRectForVisualIndex(static_cast<size_t>(hoverEyeVisualIdx_), bounds));
+            } else if (hoverDeleteVisualIdx_ >= 0) {
+                tip = L"Delete Layer";
+                anchor = rowDeleteButtonRect(rowRectForVisualIndex(static_cast<size_t>(hoverDeleteVisualIdx_), bounds));
+            } else {
+                return;
+            }
+            break;
+    }
+    drawTooltipBubble(rt, d2d_.dwriteFactory(), tip, anchor.left - 8.0f, anchor.bottom + 6.0f, windowWidth);
 }
 
 bool LayersPanel::onMouseWheel(int delta, float x, float y, D2D1_RECT_F bounds, const FrameDocument* doc) {

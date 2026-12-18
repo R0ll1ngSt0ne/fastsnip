@@ -155,6 +155,7 @@ public:
     bool hasSizeSlider() const noexcept { return sliderMode_ != SliderMode::None; }
     bool hasPixelateSlider() const noexcept { return sliderMode_ == SliderMode::PixelateBlock; }
     bool hasButtonAction(ToolbarActionKind kind) const noexcept;
+    D2D1_RECT_F rectForAction(ToolbarActionKind kind) const noexcept;
     bool isButtonEnabled(ToolbarActionKind kind) const noexcept;
     bool hasToolButton(ToolKind tool) const noexcept;
     bool isToolButtonEnabled(ToolKind tool) const noexcept;
@@ -169,6 +170,7 @@ private:
         ToolbarAction action{};
         ToolbarSlot slot = ToolbarSlot::None;
         std::optional<IconId> icon;
+        float iconSize = IconSize::kToolbar;
         std::wstring label;
         std::wstring tooltip;
         bool active = false;
@@ -186,6 +188,7 @@ private:
     float topOffset_ = 0.0f;
     float width_ = 0.0f;
     std::vector<ButtonItem> items_;
+    std::vector<float> dividerXs_;
     int hoverIndex_ = -1;
 
     // Contextual continuous size slider (Stroke/Brush/Eraser 1..64 px OR Pixelate Block 4..48 px)

@@ -84,7 +84,8 @@ D2D1_RECT_F PdfNavigationSidebar::tabButtonRect(D2D1_RECT_F bounds, int tabIndex
 }
 
 D2D1_RECT_F PdfNavigationSidebar::closeButtonRect(D2D1_RECT_F bounds) const noexcept {
-    return D2D1::RectF(bounds.right - 30.0f, bounds.top + 7.0f, bounds.right - 6.0f, bounds.top + kHeaderH - 7.0f);
+    const float cy = bounds.top + kHeaderH * 0.5f;
+    return D2D1::RectF(bounds.right - 30.0f, cy - 12.0f, bounds.right - 6.0f, cy + 12.0f);
 }
 
 float PdfNavigationSidebar::maxScrollForActiveTab(D2D1_RECT_F bounds) const noexcept {
@@ -200,8 +201,8 @@ void PdfNavigationSidebar::render(
         rt->FillRoundedRectangle(D2D1::RoundedRect(closeR, 5.0f, 5.0f), hoverBrush.Get());
     }
     drawVectorIcon(rt, d2d_.d2dFactory(), IconId::CloseIcon,
-                   D2D1::RectF(closeR.left + 5.0f, closeR.top + 5.0f, closeR.right - 5.0f, closeR.bottom - 5.0f),
-                   mutedBrush.Get());
+                   centeredIconBox(closeR, IconSize::kSmall),
+                   hoverClose_ ? textBrush.Get() : mutedBrush.Get());
 
     rt->DrawLine(D2D1::Point2F(bounds.left, bounds.top + kHeaderH - 0.5f),
                  D2D1::Point2F(bounds.right, bounds.top + kHeaderH - 0.5f), borderBrush.Get(), 1.0f);
@@ -456,6 +457,16 @@ bool PdfNavigationSidebar::onMouseDown(float x, float y, D2D1_RECT_F bounds, Pdf
         }
     }
     return true;
+}
+
+void PdfNavigationSidebar::renderTooltip(ID2D1RenderTarget* rt, D2D1_RECT_F bounds, float windowWidth) const {
+    if (!rt || !hoverClose_) return;
+    const D2D1_RECT_F closeR = closeButtonRect(bounds);
+    drawTooltipBubble(
+        rt, d2d_.dwriteFactory(), L"Close Sidebar (Ctrl+B)",
+        closeR.right + 6.0f,
+        std::max(bounds.top + 4.0f, closeR.top),
+        windowWidth);
 }
 
 bool PdfNavigationSidebar::onMouseWheel(int delta, float x, float y, D2D1_RECT_F bounds) {

@@ -62,6 +62,7 @@ public:
         bool invertColors,
         PdfTileCache& tileCache,
         const BitmapLookupFn& bitmapForSurface);
+    void renderTooltip(ID2D1RenderTarget* rt, D2D1_RECT_F bounds, float windowWidth) const;
 
     bool onMouseMove(float x, float y, D2D1_RECT_F bounds);
     void onMouseLeave();

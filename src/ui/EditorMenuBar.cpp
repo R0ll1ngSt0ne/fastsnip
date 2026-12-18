@@ -8,13 +8,13 @@ namespace fastsnip {
 using Microsoft::WRL::ComPtr;
 
 namespace {
-constexpr float kDropdownMinW = 216.0f;
-constexpr float kDropdownItemH = 26.0f;
+constexpr float kDropdownMinW = 224.0f;
+constexpr float kDropdownItemH = 28.0f;
 constexpr float kDropdownSepH = 9.0f;
 constexpr float kDropdownPadY = 5.0f;
-constexpr float kIconBoxSize = 18.0f;
+constexpr float kIconBoxSize = 20.0f;
 constexpr float kIconLeftPad = 6.0f;
-constexpr float kLabelLeftPad = 30.0f;
+constexpr float kLabelLeftPad = 32.0f;
 constexpr float kLabelShortcutGap = 18.0f;
 constexpr float kShortcutRightPad = 10.0f;
 } // namespace
@@ -189,9 +189,10 @@ void EditorMenuBar::layout(float windowWidth, const MenuBarState& s) {
             makeItem(L"Actual Size (100%)", L"1", MenuActionKind::Zoom100, IconId::Zoom100, s.hasDocument),
             makeItem(L"Fit to Window", L"0", MenuActionKind::ZoomFit, IconId::ZoomFit, s.hasDocument),
             makeSep(),
-            makeItem(L"Pixel Grid (≥400%)", L"G", MenuActionKind::TogglePixelGrid, IconId::Grid, s.hasDocument, s.showPixelGrid),
             makeItem(L"Recents Sidebar", L"Ctrl+R", MenuActionKind::ToggleRecents, IconId::Recents, true, s.recentsOpen),
             makeItem(L"Layers Panel", L"Ctrl+L", MenuActionKind::ToggleLayers, IconId::Layers, true, s.layersOpen),
+            makeSep(),
+            makeItem(L"Pixel Grid (≥400%)", L"G", MenuActionKind::TogglePixelGrid, IconId::Grid, s.hasDocument, s.showPixelGrid),
             makeItem(L"Clean Viewer Mode", L"Ctrl+E", MenuActionKind::ToggleViewerMode, IconId::Eye, s.hasDocument, s.viewerMode),
             makeItem(L"Fullscreen", L"F11", MenuActionKind::ToggleFullscreen, IconId::Fullscreen, true, s.isFullscreen),
             makeSep(),
@@ -432,11 +433,7 @@ void EditorMenuBar::renderOpenDropdown(ID2D1RenderTarget* rt) const {
                 isHov ? onAccent.Get() : accent.Get());
         }
         if (it.icon.has_value()) {
-            const D2D1_RECT_F glyphBox = D2D1::RectF(
-                it.iconRect.left + 2.0f,
-                it.iconRect.top + 2.0f,
-                it.iconRect.right - 2.0f,
-                it.iconRect.bottom - 2.0f);
+            const D2D1_RECT_F glyphBox = centeredIconBox(it.iconRect, IconSize::kMenu);
             ID2D1SolidColorBrush* iconBrush = it.checked
                 ? (isHov ? accent.Get() : onAccent.Get())
                 : fg;

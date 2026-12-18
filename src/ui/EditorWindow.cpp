@@ -1307,6 +1307,9 @@ void EditorWindow::render() {
             if (showRecentsPanel_) {
                 recentsPanel_.renderTooltip(rt_.Get(), recentsPanelRect(), static_cast<float>(clientW_));
             }
+            if (showLayersPanel_) {
+                layersPanel_.renderTooltip(rt_.Get(), layersPanelRect(), static_cast<float>(clientW_));
+            }
         }
         menuBar_.renderOpenDropdown(rt_.Get());
         toolbarMenu_.render(rt_.Get());
@@ -2160,7 +2163,9 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             if (showRecentsPanel_ && mx <= RecentCapturesPanel::kWidth && my <= recentsPanelRect().bottom) {
                 if (auto click = recentsPanel_.onClick(mx, my, recentsPanelRect())) {
-                    if (click->kind == RecentActionKind::OpenFolder) {
+                    if (click->kind == RecentActionKind::ClosePanel) {
+                        toggleRecentsPanel();
+                    } else if (click->kind == RecentActionKind::OpenFolder) {
                         if (onOpenAutoSaveFolder_) onOpenAutoSaveFolder_();
                     } else if (click->kind == RecentActionKind::DeleteCapture) {
                         if (onDeleteRecent_) onDeleteRecent_(click->path, click->isDirectory);

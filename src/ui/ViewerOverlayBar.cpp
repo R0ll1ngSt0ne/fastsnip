@@ -12,7 +12,7 @@ namespace {
 constexpr float kBarH = 42.0f;
 constexpr float kBarBottomMargin = 16.0f;
 constexpr float kBtnH = 30.0f;
-constexpr float kIconBtnW = 30.0f;
+constexpr float kIconBtnW = 32.0f;
 constexpr float kBtnGap = 3.0f;
 constexpr float kSepGap = 11.0f;
 constexpr float kBarPadX = 10.0f;
@@ -139,7 +139,7 @@ void ViewerOverlayBar::layout(D2D1_RECT_F viewport, const ViewerBarState& state)
     }
 
     pushSep();
-    pushPill(ViewerBarActionKind::EnterEditMode, IconId::Pen, L"Edit", L"Switch to Full Editor (E / Ctrl+E)", 68.0f, state.hasDocument, true);
+    pushPill(ViewerBarActionKind::EnterEditMode, IconId::Pen, L"Edit", L"Switch to Full Editor (E / Ctrl+E)", 74.0f, state.hasDocument, true);
 
     float contentW = 0.0f;
     for (size_t i = 0; i < slots.size(); ++i) {
@@ -251,11 +251,9 @@ void ViewerOverlayBar::render(ID2D1RenderTarget* rt, const ViewerBarState& /*sta
             rt->FillRoundedRectangle(cr, isHov ? chevHoverBg.Get() : chevBg.Get());
             rt->DrawRoundedRectangle(cr, border.Get(), isHov ? 1.2f : 0.8f);
             if (item.icon.has_value() && d2d_.d2dFactory()) {
-                const float cx = (item.rect.left + item.rect.right) * 0.5f;
-                const float cy = (item.rect.top + item.rect.bottom) * 0.5f;
                 drawVectorIcon(
                     rt, d2d_.d2dFactory(), *item.icon,
-                    D2D1::RectF(cx - 8.5f, cy - 8.5f, cx + 8.5f, cy + 8.5f),
+                    centeredIconBox(item.rect, IconSize::kToolbar),
                     isHov ? textBr.Get() : mutedBr.Get());
             }
             continue;
@@ -275,18 +273,16 @@ void ViewerOverlayBar::render(ID2D1RenderTarget* rt, const ViewerBarState& /*sta
             : (item.enabled ? textBr.Get() : mutedBr.Get());
 
         if (item.icon.has_value() && item.label.empty() && d2d_.d2dFactory()) {
-            const float cx = (item.rect.left + item.rect.right) * 0.5f;
-            const float cy = (item.rect.top + item.rect.bottom) * 0.5f;
             drawVectorIcon(
                 rt, d2d_.d2dFactory(), *item.icon,
-                D2D1::RectF(cx - 8.0f, cy - 8.0f, cx + 8.0f, cy + 8.0f),
+                centeredIconBox(item.rect, IconSize::kToolbar),
                 fg);
         } else if (item.icon.has_value() && !item.label.empty()) {
             const float cy = (item.rect.top + item.rect.bottom) * 0.5f;
             if (d2d_.d2dFactory()) {
                 drawVectorIcon(
                     rt, d2d_.d2dFactory(), *item.icon,
-                    D2D1::RectF(item.rect.left + 9.0f, cy - 6.5f, item.rect.left + 22.0f, cy + 6.5f),
+                    centeredIconBox(item.rect.left + 8.0f + IconSize::kButton * 0.5f, cy, IconSize::kButton),
                     fg);
             }
             if (lblFmt) {
@@ -294,7 +290,7 @@ void ViewerOverlayBar::render(ID2D1RenderTarget* rt, const ViewerBarState& /*sta
                     item.label.c_str(),
                     static_cast<UINT32>(item.label.size()),
                     lblFmt.Get(),
-                    D2D1::RectF(item.rect.left + 24.0f, item.rect.top, item.rect.right - 6.0f, item.rect.bottom),
+                    D2D1::RectF(item.rect.left + 10.0f + IconSize::kButton, item.rect.top, item.rect.right - 6.0f, item.rect.bottom),
                     fg);
             }
         } else if (!item.label.empty() && lblFmt) {

@@ -1,9 +1,12 @@
 #pragma once
 
 #include "model/Geometry.h"
+#include "ui/VectorIcons.h"
 
 #include <array>
 #include <d2d1.h>
+#include <dwrite.h>
+#include <string>
 #include <windows.h>
 
 namespace fastsnip {
@@ -12,78 +15,6 @@ enum class ThemeMode : int {
     System = 0, // Tracks Windows AppsUseLightTheme live
     Light = 1,
     Dark = 2,
-};
-
-enum class IconId {
-    Select,
-    Pen,
-    Highlighter,
-    Arrow,
-    Line,
-    Rect,
-    Ellipse,
-    Text,
-    StepBadge,
-    Pixelate,
-    CloneStamp,
-    Eraser,
-    Crop,
-    Tear,
-    Undo,
-    Redo,
-    Copy,
-    Save,
-    ContactSheet,
-    SaveAll,
-    Gif,
-    Play,
-    Pause,
-    Trash,
-    Grid,
-    Settings,
-    Recents,
-    Folder,
-    ColorPicker,
-    // Menu & configurable toolbar action icons
-    TransformRegion,
-    Resize,
-    RotateCW,
-    RotateCCW,
-    Rotate180,
-    FlipH,
-    FlipV,
-    ResetTransform,
-    Print,
-    Info,
-    Paste,
-    Fullscreen,
-    NewSnip,
-    ZoomIn,
-    ZoomOut,
-    Zoom100,
-    ZoomFit,
-    Keyboard,
-    Update,
-    CloseIcon,
-    SelectAllIcon,
-    ArrowLeft,
-    ArrowRight,
-    Layers,
-    Eye,
-    EyeOff,
-    MoveUp,
-    MoveDown,
-    Lock,
-    // PDF Reader vector icons
-    Sidebar,
-    Search,
-    Bookmark,
-    SinglePage,
-    ContinuousScroll,
-    TwoPageSpread,
-    FitWidth,
-    Moon,
-    PdfDoc,
 };
 
 // Complete semantic UI palette for Light and Dark modes (WCAG AA contrast verified in both).
@@ -197,12 +128,13 @@ struct EditorPalette {
     static constexpr std::array<float, 5> kStrokeWidths = {{2.0f, 4.0f, 7.0f, 12.0f, 20.0f}};
 };
 
-// Draws a crisp Direct2D geometric vector icon centered in `box` (zero bitmap/emoji dependency).
-void drawVectorIcon(
+// Draws a standardized themed tooltip pill anchored near (anchorLeft, anchorTop), clamped within windowWidth.
+void drawTooltipBubble(
     ID2D1RenderTarget* rt,
-    ID2D1Factory* factory,
-    IconId icon,
-    D2D1_RECT_F box,
-    ID2D1Brush* brush);
+    IDWriteFactory* dwrite,
+    const std::wstring& text,
+    float preferredLeft,
+    float preferredTop,
+    float windowWidth);
 
 } // namespace fastsnip

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(FASTSNIP_VERSION "2.4.1" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
+set(FASTSNIP_VERSION "2.5.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
 project(FastSnip VERSION ${FASTSNIP_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -112,6 +112,7 @@ add_executable(FastSnip WIN32
     src/ui/OverlayHudRenderer.cpp
     src/ui/OverlayWindow.cpp
     src/ui/EditorTheme.cpp
+    src/ui/VectorIcons.cpp
     src/ui/EditorDialogs.cpp
     src/ui/ScaleSliderControl.cpp
     src/ui/EditorFeatureDialogs.cpp
@@ -202,6 +203,7 @@ add_executable(fastsnip_tests
     src/ui/BurstPreviewComposer.cpp
     src/ui/OverlayHudRenderer.cpp
     src/ui/EditorTheme.cpp
+    src/ui/VectorIcons.cpp
     src/ui/EditorDialogs.cpp
     src/ui/ScaleSliderControl.cpp
     src/ui/EditorFeatureDialogs.cpp

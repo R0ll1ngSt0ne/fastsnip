@@ -80,9 +80,9 @@ void PdfReaderChrome::layout(float windowW, float windowH, const PdfChromeState&
         return;
     }
 
-    // Standard 42 px Full Top Bar
+    // Standard 42 px Full Top Bar — uniform 32x32 buttons matching EditorToolbar
     barRect_ = D2D1::RectF(0.0f, 0.0f, windowW, kTopBarH);
-    constexpr float kBtnH = 28.0f;
+    constexpr float kBtnH = 32.0f;
     const float by = (kTopBarH - kBtnH) * 0.5f;
     constexpr float kGap = 3.0f;
 
@@ -99,15 +99,15 @@ void PdfReaderChrome::layout(float windowW, float windowH, const PdfChromeState&
 
     // Left cluster: Sidebar, Open, Back/Forward, Page Stepper & Jump
     float lx = 8.0f;
-    addBtn(lx, 30.0f, PdfChromeActionKind::ToggleSidebar, IconId::Sidebar, L"", L"Toggle Pages & Bookmarks Sidebar (Ctrl+B)", state.hasDocument, state.sidebarOpen);
-    addBtn(lx, 30.0f, PdfChromeActionKind::OpenPdf, IconId::Folder, L"", L"Open PDF… (Ctrl+O)", true);
+    addBtn(lx, 32.0f, PdfChromeActionKind::ToggleSidebar, IconId::Sidebar, L"", L"Toggle Pages & Bookmarks Sidebar (Ctrl+B)", state.hasDocument, state.sidebarOpen);
+    addBtn(lx, 32.0f, PdfChromeActionKind::OpenPdf, IconId::Folder, L"", L"Open PDF… (Ctrl+O)", true);
     addDiv(lx);
-    addBtn(lx, 26.0f, PdfChromeActionKind::NavBack, IconId::ArrowLeft, L"", L"Back to Previous View (Alt+Left)", state.canNavBack);
-    addBtn(lx, 26.0f, PdfChromeActionKind::NavForward, IconId::ArrowRight, L"", L"Forward (Alt+Right)", state.canNavForward);
+    addBtn(lx, 28.0f, PdfChromeActionKind::NavBack, IconId::ArrowLeft, L"", L"Back to Previous View (Alt+Left)", state.canNavBack);
+    addBtn(lx, 28.0f, PdfChromeActionKind::NavForward, IconId::ArrowRight, L"", L"Forward (Alt+Right)", state.canNavForward);
     addDiv(lx);
-    addBtn(lx, 26.0f, PdfChromeActionKind::PrevPage, IconId::MoveUp, L"", L"Previous Page (PageUp)", state.hasDocument && state.currentPage1Based > 1);
+    addBtn(lx, 28.0f, PdfChromeActionKind::PrevPage, IconId::MoveUp, L"", L"Previous Page (PageUp)", state.hasDocument && state.currentPage1Based > 1);
     addBtn(lx, 74.0f, PdfChromeActionKind::GoToPage, std::nullopt, pageLabel, L"Go to Page… (Ctrl+G)", state.hasDocument);
-    addBtn(lx, 26.0f, PdfChromeActionKind::NextPage, IconId::MoveDown, L"", L"Next Page (PageDown)", state.hasDocument && state.currentPage1Based < state.totalPages);
+    addBtn(lx, 28.0f, PdfChromeActionKind::NextPage, IconId::MoveDown, L"", L"Next Page (PageDown)", state.hasDocument && state.currentPage1Based < state.totalPages);
 
     // Right cluster (placed right-to-left)
     float rx = windowW - 8.0f;
@@ -118,12 +118,12 @@ void PdfReaderChrome::layout(float windowW, float windowH, const PdfChromeState&
         rx -= kGap;
     };
 
-    addRightBtn(84.0f, PdfChromeActionKind::SnipPageToEditor, IconId::Pen, L"Markup", L"Send Current Page to FastSnip Editor (E)", state.hasDocument, false, true);
-    addRightBtn(30.0f, PdfChromeActionKind::OpenSettings, IconId::Settings, L"", L"FastSnip Settings", true);
-    addRightBtn(30.0f, PdfChromeActionKind::ToggleFullscreen, IconId::Fullscreen, L"", L"Fullscreen Reader (F11)", state.hasDocument, state.isFullscreen);
-    addRightBtn(30.0f, PdfChromeActionKind::DocumentInfo, IconId::Info, L"", L"Document Properties (Alt+Enter)", state.hasDocument);
-    addRightBtn(30.0f, PdfChromeActionKind::PrintPdf, IconId::Print, L"", L"Print PDF… (Ctrl+P)", state.hasDocument);
-    addRightBtn(30.0f, PdfChromeActionKind::ToggleSearch, IconId::Search, L"", L"Find in PDF (Ctrl+F)", state.hasDocument, state.searchOpen);
+    addRightBtn(90.0f, PdfChromeActionKind::SnipPageToEditor, IconId::Pen, L"Markup", L"Send Current Page to FastSnip Editor (E)", state.hasDocument, false, true);
+    addRightBtn(32.0f, PdfChromeActionKind::OpenSettings, IconId::Settings, L"", L"FastSnip Settings", true);
+    addRightBtn(32.0f, PdfChromeActionKind::ToggleFullscreen, IconId::Fullscreen, L"", L"Fullscreen Reader (F11)", state.hasDocument, state.isFullscreen);
+    addRightBtn(32.0f, PdfChromeActionKind::DocumentInfo, IconId::Info, L"", L"Document Properties (Alt+Enter)", state.hasDocument);
+    addRightBtn(32.0f, PdfChromeActionKind::PrintPdf, IconId::Print, L"", L"Print PDF… (Ctrl+P)", state.hasDocument);
+    addRightBtn(32.0f, PdfChromeActionKind::ToggleSearch, IconId::Search, L"", L"Find in PDF (Ctrl+F)", state.hasDocument, state.searchOpen);
 
     // Center cluster: Zoom, Fit, ViewMode, Rotate, Dark Paper (centered in remaining space if wide enough)
     struct CenterSpec {
@@ -136,15 +136,15 @@ void PdfReaderChrome::layout(float windowW, float windowH, const PdfChromeState&
         bool dividerBefore;
     };
     std::vector<CenterSpec> centerSpecs = {
-        {28.0f, PdfChromeActionKind::ZoomOut, IconId::ZoomOut, L"", L"Zoom Out (Ctrl+-)", false, false},
-        {48.0f, PdfChromeActionKind::Zoom100, std::nullopt, zoomLabel, L"Actual Size 100% (Ctrl+1)", state.zoomMode == PdfZoomMode::Custom && std::abs(state.zoom - 1.0f) < 0.02f, false},
-        {28.0f, PdfChromeActionKind::ZoomIn, IconId::ZoomIn, L"", L"Zoom In (Ctrl++)", false, false},
-        {28.0f, PdfChromeActionKind::FitWidth, IconId::FitWidth, L"", L"Fit Page Width (Ctrl+0)", state.zoomMode == PdfZoomMode::FitWidth, true},
-        {28.0f, PdfChromeActionKind::FitPage, IconId::ZoomFit, L"", L"Fit Whole Page (Ctrl+2)", state.zoomMode == PdfZoomMode::FitPage, false},
-        {28.0f, PdfChromeActionKind::CycleViewMode, viewModeIcon, L"", viewModeTip, false, true},
-        {28.0f, PdfChromeActionKind::RotateCCW, IconId::RotateCCW, L"", L"Rotate Counter-Clockwise (Ctrl+Shift+R)", false, true},
-        {28.0f, PdfChromeActionKind::RotateCW, IconId::RotateCW, L"", L"Rotate Clockwise (Ctrl+R)", false, false},
-        {28.0f, PdfChromeActionKind::ToggleDarkPaper, IconId::Moon, L"", L"Toggle Dark Reading Paper (Ctrl+I)", state.darkPaper, true},
+        {30.0f, PdfChromeActionKind::ZoomOut, IconId::ZoomOut, L"", L"Zoom Out (Ctrl+-)", false, false},
+        {50.0f, PdfChromeActionKind::Zoom100, std::nullopt, zoomLabel, L"Actual Size 100% (Ctrl+1)", state.zoomMode == PdfZoomMode::Custom && std::abs(state.zoom - 1.0f) < 0.02f, false},
+        {30.0f, PdfChromeActionKind::ZoomIn, IconId::ZoomIn, L"", L"Zoom In (Ctrl++)", false, false},
+        {32.0f, PdfChromeActionKind::FitWidth, IconId::FitWidth, L"", L"Fit Page Width (Ctrl+0)", state.zoomMode == PdfZoomMode::FitWidth, true},
+        {32.0f, PdfChromeActionKind::FitPage, IconId::ZoomFit, L"", L"Fit Whole Page (Ctrl+2)", state.zoomMode == PdfZoomMode::FitPage, false},
+        {32.0f, PdfChromeActionKind::CycleViewMode, viewModeIcon, L"", viewModeTip, false, true},
+        {32.0f, PdfChromeActionKind::RotateCCW, IconId::RotateCCW, L"", L"Rotate Counter-Clockwise (Ctrl+Shift+R)", false, true},
+        {32.0f, PdfChromeActionKind::RotateCW, IconId::RotateCW, L"", L"Rotate Clockwise (Ctrl+R)", false, false},
+        {32.0f, PdfChromeActionKind::ToggleDarkPaper, IconId::Moon, L"", L"Toggle Dark Reading Paper (Ctrl+I)", state.darkPaper, true},
     };
 
     float centerW = 0.0f;
@@ -237,17 +237,16 @@ void PdfReaderChrome::render(ID2D1RenderTarget* rt, float windowW, float /*windo
                              : ((it.primary || it.active) ? onAccentBrush.Get() : textBrush.Get());
 
         if (it.icon.has_value() && !it.label.empty()) {
-            const float iconLeft = it.rect.left + 8.0f;
-            const float iconTop = (it.rect.top + it.rect.bottom) * 0.5f - 7.0f;
-            drawVectorIcon(rt, d2d_.d2dFactory(), *it.icon,
-                           D2D1::RectF(iconLeft, iconTop, iconLeft + 14.0f, iconTop + 14.0f), fg);
-            rt->DrawText(it.label.c_str(), static_cast<UINT32>(it.label.size()), lblFmt.Get(),
-                         D2D1::RectF(iconLeft + 16.0f, it.rect.top, it.rect.right - 6.0f, it.rect.bottom), fg);
-        } else if (it.icon.has_value()) {
-            const float cx = (it.rect.left + it.rect.right) * 0.5f;
             const float cy = (it.rect.top + it.rect.bottom) * 0.5f;
+            const float iconCx = it.rect.left + 8.0f + IconSize::kButton * 0.5f;
             drawVectorIcon(rt, d2d_.d2dFactory(), *it.icon,
-                           D2D1::RectF(cx - 7.5f, cy - 7.5f, cx + 7.5f, cy + 7.5f), fg);
+                           centeredIconBox(iconCx, cy, IconSize::kButton), fg);
+            rt->DrawText(it.label.c_str(), static_cast<UINT32>(it.label.size()), lblFmt.Get(),
+                         D2D1::RectF(it.rect.left + 10.0f + IconSize::kButton, it.rect.top, it.rect.right - 6.0f, it.rect.bottom), fg);
+        } else if (it.icon.has_value()) {
+            const float iconSz = isFullscreenPill_ ? IconSize::kButton : IconSize::kToolbar;
+            drawVectorIcon(rt, d2d_.d2dFactory(), *it.icon,
+                           centeredIconBox(it.rect, iconSz), fg);
         } else if (!it.label.empty()) {
             rt->DrawText(it.label.c_str(), static_cast<UINT32>(it.label.size()), lblFmt.Get(), it.rect, fg);
         }

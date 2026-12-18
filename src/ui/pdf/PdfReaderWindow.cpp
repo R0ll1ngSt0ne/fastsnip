@@ -32,6 +32,8 @@ constexpr UINT kCtxRotateCCW = 7107;
 constexpr UINT kCtxDarkPaper = 7108;
 constexpr UINT kCtxPrint = 7109;
 constexpr UINT kCtxInfo = 7110;
+constexpr UINT kCtxToggleSidebar = 7111;
+constexpr UINT kCtxToggleSearch = 7112;
 
 bool isSafeExternalUri(const std::wstring& uri) {
     auto startsWithI = [&](const wchar_t* prefix) {
@@ -383,6 +385,9 @@ void PdfReaderWindow::render() {
     chrome_.render(rt_.Get(), winW, winH, chromeState);
     canvasRenderer_.renderStatusBadges(rt_.Get(), rp);
     chrome_.renderTooltip(rt_.Get(), winW);
+    if (sidebarOpen_ && !isFullscreen_ && doc_.isOpen()) {
+        sidebar_.renderTooltip(rt_.Get(), sb, winW);
+    }
 
     const HRESULT hr = rt_->EndDraw();
     if (hr == D2DERR_RECREATE_TARGET) {
@@ -748,6 +753,11 @@ void PdfReaderWindow::showCanvasContextMenu(int screenX, int screenY) {
     AppendMenuW(menu, MF_STRING, kCtxRotateCCW, L"Rotate Counter-Clockwise\tCtrl+Shift+R");
     AppendMenuW(menu, darkPaper_ ? (MF_STRING | MF_CHECKED) : MF_STRING, kCtxDarkPaper, L"Dark Reading Paper\tCtrl+I");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, doc_.isOpen() ? (sidebarOpen_ ? (MF_STRING | MF_CHECKED) : MF_STRING) : (MF_STRING | MF_GRAYED),
+                kCtxToggleSidebar, L"Pages & Bookmarks Sidebar\tCtrl+B");
+    AppendMenuW(menu, doc_.isOpen() ? (searchBar_.isOpen() ? (MF_STRING | MF_CHECKED) : MF_STRING) : (MF_STRING | MF_GRAYED),
+                kCtxToggleSearch, L"Find in PDF…\tCtrl+F");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, doc_.isOpen() ? MF_STRING : MF_STRING | MF_GRAYED, kCtxPrint, L"Print PDF…\tCtrl+P");
     AppendMenuW(menu, doc_.isOpen() ? MF_STRING : MF_STRING | MF_GRAYED, kCtxInfo, L"Document Properties…\tAlt+Enter");
 
@@ -763,6 +773,8 @@ void PdfReaderWindow::showCanvasContextMenu(int screenX, int screenY) {
         case kCtxRotateCW: dispatchChromeAction(PdfChromeActionKind::RotateCW); break;
         case kCtxRotateCCW: dispatchChromeAction(PdfChromeActionKind::RotateCCW); break;
         case kCtxDarkPaper: dispatchChromeAction(PdfChromeActionKind::ToggleDarkPaper); break;
+        case kCtxToggleSidebar: dispatchChromeAction(PdfChromeActionKind::ToggleSidebar); break;
+        case kCtxToggleSearch: dispatchChromeAction(PdfChromeActionKind::ToggleSearch); break;
         case kCtxPrint: dispatchChromeAction(PdfChromeActionKind::PrintPdf); break;
         case kCtxInfo: dispatchChromeAction(PdfChromeActionKind::DocumentInfo); break;
         default: break;

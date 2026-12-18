@@ -9,13 +9,13 @@ namespace fastsnip {
 using Microsoft::WRL::ComPtr;
 
 namespace {
-constexpr float kMinPopupW = 220.0f;
-constexpr float kItemH = 26.0f;
+constexpr float kMinPopupW = 228.0f;
+constexpr float kItemH = 28.0f;
 constexpr float kSepH = 9.0f;
 constexpr float kPadY = 5.0f;
-constexpr float kIconBox = 18.0f;
+constexpr float kIconBox = 20.0f;
 constexpr float kIconLeftPad = 6.0f;
-constexpr float kLabelLeftPad = 30.0f;
+constexpr float kLabelLeftPad = 32.0f;
 constexpr float kRightPad = 14.0f;
 } // namespace
 
@@ -86,9 +86,10 @@ void ToolbarContextMenu::openAt(
         IconId icon;
     };
     static constexpr ToggleEntry kQuickToggles[] = {
+        {ToolbarSlot::Recents, L"Recents Sidebar (Ctrl+R)", IconId::Recents},
+        {ToolbarSlot::LayersBtn, L"Layers Panel (Ctrl+L)", IconId::Layers},
         {ToolbarSlot::FreeTransform, L"Free Transform (Q)", IconId::TransformRegion},
         {ToolbarSlot::CloneStamp, L"Clone Stamp (S)", IconId::CloneStamp},
-        {ToolbarSlot::LayersBtn, L"Layers Panel (Ctrl+L)", IconId::Layers},
         {ToolbarSlot::ResizeBtn, L"Resize Image", IconId::Resize},
         {ToolbarSlot::RotateButtons, L"Rotate 90° ↻ / ↺", IconId::RotateCW},
         {ToolbarSlot::FlipButtons, L"Flip Horizontal / Vertical", IconId::FlipH},
@@ -193,9 +194,7 @@ void ToolbarContextMenu::render(ID2D1RenderTarget* rt) const {
             rt->FillRoundedRectangle(D2D1::RoundedRect(it.iconRect, 4.0f, 4.0f), isHov ? onAccent.Get() : accent.Get());
         }
         if (it.icon.has_value()) {
-            const D2D1_RECT_F g = D2D1::RectF(
-                it.iconRect.left + 2.0f, it.iconRect.top + 2.0f,
-                it.iconRect.right - 2.0f, it.iconRect.bottom - 2.0f);
+            const D2D1_RECT_F g = centeredIconBox(it.iconRect, IconSize::kMenu);
             ID2D1SolidColorBrush* ib = it.checked ? (isHov ? accent.Get() : onAccent.Get()) : fg;
             drawVectorIcon(rt, d2d_.d2dFactory(), *it.icon, g, ib);
         }

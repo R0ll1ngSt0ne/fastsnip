@@ -176,14 +176,14 @@ float SettingsWidgets::drawToggleRow(
             const float cx = x + kChipW * 0.5f;
             drawVectorIcon(
                 rt, d2d_.d2dFactory(), leadingIcons[0],
-                D2D1::RectF(cx - 9.0f, cy - 9.0f, cx + 9.0f, cy + 9.0f),
+                centeredIconBox(cx, cy, IconSize::kToolbar),
                 iconBrush);
         } else {
-            const float cx1 = x + 12.5f;
-            const float cx2 = x + kChipW - 12.5f;
+            const float cx1 = x + 12.0f;
+            const float cx2 = x + kChipW - 12.0f;
             drawVectorIcon(
                 rt, d2d_.d2dFactory(), leadingIcons[0],
-                D2D1::RectF(cx1 - 8.0f, cy - 8.0f, cx1 + 8.0f, cy + 8.0f),
+                centeredIconBox(cx1, cy, IconSize::kMenu),
                 iconBrush);
             rt->DrawLine(
                 D2D1::Point2F(x + kChipW * 0.5f, chipY + 6.0f),
@@ -191,7 +191,7 @@ float SettingsWidgets::drawToggleRow(
                 divLine.Get(), 1.0f);
             drawVectorIcon(
                 rt, d2d_.d2dFactory(), leadingIcons[1],
-                D2D1::RectF(cx2 - 8.0f, cy - 8.0f, cx2 + 8.0f, cy + 8.0f),
+                centeredIconBox(cx2, cy, IconSize::kMenu),
                 iconBrush);
         }
         textLeft = x + kChipW + 12.0f;

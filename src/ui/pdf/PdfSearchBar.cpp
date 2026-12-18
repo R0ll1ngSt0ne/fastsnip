@@ -185,14 +185,14 @@ void PdfSearchBar::render(ID2D1RenderTarget* rt) const {
     if (!open_ || !rt) return;
 
     const UiPalette& pal = EditorPalette::current();
-    ComPtr<ID2D1SolidColorBrush> shadowBrush, bgBrush, inputBrush, borderBrush, hoverBrush, activeBrush, accentBrush, textBrush, mutedBrush;
+    ComPtr<ID2D1SolidColorBrush> shadowBrush, bgBrush, inputBrush, borderBrush, hoverBrush, activeBrush, onAccentBrush, textBrush, mutedBrush;
     rt->CreateSolidColorBrush(pal.canvasShadow, &shadowBrush);
     rt->CreateSolidColorBrush(pal.pillBg, &bgBrush);
     rt->CreateSolidColorBrush(pal.inputBg, &inputBrush);
     rt->CreateSolidColorBrush(pal.border, &borderBrush);
     rt->CreateSolidColorBrush(pal.btnHover, &hoverBrush);
     rt->CreateSolidColorBrush(pal.btnActive, &activeBrush);
-    rt->CreateSolidColorBrush(pal.accent, &accentBrush);
+    rt->CreateSolidColorBrush(pal.textOnAccent, &onAccentBrush);
     rt->CreateSolidColorBrush(pal.text, &textBrush);
     rt->CreateSolidColorBrush(pal.mutedText, &mutedBrush);
 
@@ -245,11 +245,8 @@ void PdfSearchBar::render(ID2D1RenderTarget* rt) const {
         if (active || hoverBtn_ == id) {
             rt->FillRoundedRectangle(D2D1::RoundedRect(br, 5.0f, 5.0f), active ? activeBrush.Get() : hoverBrush.Get());
         }
-        if (active) {
-            rt->DrawRoundedRectangle(D2D1::RoundedRect(br, 5.0f, 5.0f), accentBrush.Get(), 1.0f);
-        }
         rt->DrawText(label, static_cast<UINT32>(wcslen(label)), chipFmt.Get(), br,
-                     active ? accentBrush.Get() : textBrush.Get());
+                     active ? onAccentBrush.Get() : textBrush.Get());
     };
 
     auto drawIconBtn = [&](BtnId id, IconId icon) {

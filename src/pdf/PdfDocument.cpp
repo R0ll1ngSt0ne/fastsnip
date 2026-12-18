@@ -44,6 +44,34 @@ std::wstring PdfMetadata::versionString() const {
     return std::to_wstring(major) + L"." + std::to_wstring(minor);
 }
 
+std::wstring PdfMetadata::displayTitle() const {
+    auto trim = [](std::wstring s) {
+        size_t a = 0;
+        while (a < s.size() && std::iswspace(s[a])) ++a;
+        size_t b = s.size();
+        while (b > a && std::iswspace(s[b - 1])) --b;
+        return s.substr(a, b - a);
+    };
+
+    std::wstring clean = trim(title);
+    // Some PDF exporters emit literal empty quotes ("" or '') as /Info /Title.
+    while (clean.size() >= 2 &&
+           ((clean.front() == L'"' && clean.back() == L'"') ||
+            (clean.front() == L'\'' && clean.back() == L'\''))) {
+        clean = trim(clean.substr(1, clean.size() - 2));
+    }
+
+    if (clean.empty()) return fileName;
+    if (fileName.empty()) return clean;
+
+    const std::wstring stem = std::filesystem::path(fileName).stem().wstring();
+    if (_wcsicmp(clean.c_str(), fileName.c_str()) == 0 ||
+        _wcsicmp(clean.c_str(), stem.c_str()) == 0) {
+        return fileName;
+    }
+    return clean + L" — " + fileName;
+}
+
 PdfDocument::~PdfDocument() {
     close();
 }

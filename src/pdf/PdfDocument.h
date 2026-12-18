@@ -46,6 +46,8 @@ struct PdfMetadata {
     std::wstring modDate;
 
     std::wstring versionString() const;
+    // Returns a clean display title (ignoring blank/empty-quoted metadata like "\"\""), falling back to fileName.
+    std::wstring displayTitle() const;
 };
 
 struct PdfBookmarkItem {

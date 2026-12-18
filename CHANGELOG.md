@@ -2,6 +2,13 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [2.2.1] - 2026-12-17
+
+### Fixed
+- **Printer Preferences Preservation & Live WYSIWYG Print Preview (`PrintService`, `PrintPreviewDialog`)**:
+  - Replaced the bare 220-byte stub `DEVMODEW` passed into `PrintDlgExW` (which had `dmDriverExtra = 0` and empty `dmDeviceName`, causing Canon IJ and other vendor printer drivers with large private `dmDriverExtra` blocks to lose Letter/Borderless preferences and revert to Legal/Fit-to-Page) with a dedicated **`PrinterDevModeSession`** that owns the printer's full driver-allocated `DEVMODEW` (`sizeof(DEVMODEW) + dmDriverExtra`), opens native **`Properties…`** directly via `DocumentPropertiesW(DM_IN_PROMPT | DM_IN_BUFFER | DM_OUT_BUFFER)`, and prints directly through `CreateDCW` without ever truncating vendor settings.
+  - Added a Light/Dark/System-themed **Print Preview & Setup Dialog (`PrintPreviewDialog`)** with a live Direct2D WYSIWYG page preview displaying the printer's actual paper size (`Letter 8.5" × 11.0"`, `Legal 8.5" × 14.0"`, etc.), Borderless vs Standard printable margins, **Orientation** (`Auto` / `Portrait` / `Landscape`), **Copies**, **Page Sizing & Handling** (**Fit to Page**, **Fill Page** edge-to-edge crop, **Actual Size** 100% DPI, **Custom Scale %** with slider + presets + exact entry), and **Extra Margin** (defaulting to **`0.00"`** instead of the old hardcoded `0.25"` shrink) plus symmetric physical-paper centering.
+
 ## [2.2.0] - 2026-12-17
 
 ### Added

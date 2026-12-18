@@ -9,6 +9,7 @@
 #include "ui/EditorFeatureDialogs.h"
 #include "ui/EditorMenuBar.h"
 #include "ui/EditorToolbar.h"
+#include "ui/PrintPreviewDialog.h"
 #include "ui/ViewerOverlayBar.h"
 
 #include <chrono>
@@ -562,6 +563,108 @@ void testCleanViewerModeKeyboardRouting() {
     CHECK(host.hidden);
 }
 
+void testPrintPlacementModesDevModePreservationAndPreviewRender() {
+    // 1. Standard Letter @ 600 DPI with asymmetric printer offsets (matching Canon G600 Letter):
+    //    PHYSICAL 5100x6600, HORZ 4800, VERT 6411, OFF (151, 70)
+    PrinterPaperMetrics letter;
+    letter.pageW = 4800;
+    letter.pageH = 6411;
+    letter.physicalW = 5100;
+    letter.physicalH = 6600;
+    letter.offsetX = 151;
+    letter.offsetY = 70;
+    letter.dpiX = 600;
+    letter.dpiY = 600;
+    letter.dmPaperSize = DMPAPER_LETTER;
+    letter.isBorderless = false;
+    letter.paperLabel = PrinterDevModeSession::formatPaperLabel(letter);
+    CHECK(letter.paperLabel == L"Letter (8.5\" × 11.0\")");
+
+    // FitToPage with 0" extra margin fills full 4800px printable width and centers symmetrically on physical 6600px height!
+    PrintJobSettings fitZero;
+    fitZero.scaleMode = PrintScaleMode::FitToPage;
+    fitZero.extraMarginInches = 0.0f;
+    fitZero.centerOnPhysicalPaper = true;
+    const PrintPlacement pFit = PrintService::computePlacement(1545, 2000, 96.0f, 96.0f, letter, fitZero);
+    CHECK(pFit.isValid());
+    CHECK(pFit.width == 4800);
+    CHECK(pFit.x == 0);
+    CHECK(pFit.srcX == 0 && pFit.srcY == 0 && pFit.srcWidth == 1545 && pFit.srcHeight == 2000);
+    // Physical top margin = offsetY + y; physical bottom margin = physicalH - (offsetY + y + height) -> equal within 1 px!
+    const int physTop = letter.offsetY + pFit.y;
+    const int physBot = letter.physicalH - (letter.offsetY + pFit.y + pFit.height);
+    CHECK(std::abs(physTop - physBot) <= 1);
+
+    // Borderless Letter fills edge-to-edge with zero margin shrink
+    PrinterPaperMetrics borderless = letter;
+    borderless.pageW = 5100;
+    borderless.pageH = 6600;
+    borderless.offsetX = 0;
+    borderless.offsetY = 0;
+    borderless.isBorderless = true;
+    const PrintPlacement pB = PrintService::computePlacement(850, 1100, 100.0f, 100.0f, borderless, fitZero);
+    CHECK(pB.x == 0 && pB.y == 0 && pB.width == 5100 && pB.height == 6600);
+
+    // FillPage on wider image center-crops horizontally while filling full printable height & width
+    PrintJobSettings fillSet;
+    fillSet.scaleMode = PrintScaleMode::FillPage;
+    fillSet.extraMarginInches = 0.0f;
+    const PrintPlacement pFill = PrintService::computePlacement(2000, 1000, 96.0f, 96.0f, borderless, fillSet);
+    CHECK(pFill.isValid() && pFill.x == 0 && pFill.y == 0 && pFill.width == 5100 && pFill.height == 6600);
+    CHECK(pFill.srcWidth < 2000 && pFill.srcHeight == 1000 && pFill.srcX > 0);
+
+    // CustomScale 50% produces half dimensions centered cleanly
+    PrintJobSettings customHalf;
+    customHalf.scaleMode = PrintScaleMode::CustomScale;
+    customHalf.customScalePercent = 50.0f;
+    const PrintPlacement pHalf = PrintService::computePlacement(850, 1100, 100.0f, 100.0f, borderless, customHalf);
+    CHECK(std::abs(pHalf.width - 2550) <= 1 && std::abs(pHalf.height - 3300) <= 1);
+    CHECK(pHalf.srcWidth == 850 && pHalf.srcHeight == 1100);
+
+    // ActualSize @ 300 DPI for 1500x1200 image -> 5" x 4" = 3000 x 2400 px at 600 DPI
+    PrintJobSettings actualSet;
+    actualSet.scaleMode = PrintScaleMode::ActualSize;
+    const PrintPlacement pAct = PrintService::computePlacement(1500, 1200, 300.0f, 300.0f, borderless, actualSet);
+    CHECK(pAct.width == 3000 && pAct.height == 2400 && pAct.srcWidth == 1500 && pAct.srcHeight == 1200);
+
+    // 2. Real printer full DEVMODE session preserves vendor dmDriverExtra bytes across orientation edits (read-only)
+    const auto printers = PrinterDevModeSession::enumeratePrinters();
+    if (!printers.empty()) {
+        std::wstring target = PrinterDevModeSession::defaultPrinterName();
+        if (target.empty()) target = printers.front();
+        PrinterDevModeSession sess;
+        if (sess.loadForPrinter(target)) {
+            const WORD origExtra = sess.driverExtraBytes();
+            CHECK(sess.applyOrientation(DMORIENT_PORTRAIT));
+            CHECK(sess.driverExtraBytes() == origExtra); // NEVER wipe vendor dmDriverExtra to 0!
+            CHECK(sess.orientation() == DMORIENT_PORTRAIT);
+            const PrinterPaperMetrics pm = sess.queryPaperMetrics();
+            CHECK(pm.isValid());
+        }
+    }
+
+    // 3. Direct2D PrintPreviewDialog::renderPreview renders cleanly in BOTH Dark & Light themes
+    D2DContext d2d;
+    CHECK(d2d.initialize());
+    ComPtr<IWICBitmap> bmp;
+    CHECK(SUCCEEDED(d2d.wicFactory()->CreateBitmap(460, 500, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand, &bmp)));
+    ComPtr<ID2D1RenderTarget> rt;
+    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    CHECK(SUCCEEDED(d2d.d2dFactory()->CreateWicBitmapRenderTarget(bmp.Get(), props, &rt)));
+    for (ThemeMode m : {ThemeMode::Dark, ThemeMode::Light}) {
+        EditorPalette::setActiveThemeMode(m);
+        rt->BeginDraw();
+        rt->Clear(EditorPalette::current().windowBg);
+        PrintPreviewDialog::renderPreview(
+            d2d, rt.Get(), nullptr, D2D1::RectF(0, 0, 460, 500),
+            1545, 2000, 96.0f, 96.0f, letter, fitZero);
+        CHECK(SUCCEEDED(rt->EndDraw()));
+    }
+    EditorPalette::setActiveThemeMode(ThemeMode::System);
+}
+
 struct Registrar {
     Registrar() {
         fastsnip_test::registerTest("ImageFileLoader EXIF orientation & animated GIF round-trip", testExifMappingAndAnimatedGifRoundTrip);
@@ -571,6 +674,7 @@ struct Registrar {
         fastsnip_test::registerTest("EditorMenuBar, CloneStamp toolbar & ImageViewerRegistry", testMenuBarCloneToolbarAndViewerRegistry);
         fastsnip_test::registerTest("ViewerOverlayBar layout, hit-testing, Light/Dark render & View menu toggle", testViewerOverlayBarLayoutAndMenuToggle);
         fastsnip_test::registerTest("Clean Photo Viewer Mode keyboard routing & on-demand Edit toggle", testCleanViewerModeKeyboardRouting);
+        fastsnip_test::registerTest("PrintService full DEVMODE preservation, layout modes & PrintPreviewDialog render", testPrintPlacementModesDevModePreservationAndPreviewRender);
     }
 } gReg;
 

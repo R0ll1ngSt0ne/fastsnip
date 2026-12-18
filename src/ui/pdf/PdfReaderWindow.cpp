@@ -1,5 +1,6 @@
 #include "ui/pdf/PdfReaderWindow.h"
 
+#include "app/ResourceIds.h"
 #include "render/CanvasRenderer.h"
 #include "render/Exporter.h"
 #include "ui/EditorTheme.h"
@@ -62,8 +63,12 @@ bool PdfReaderWindow::ensureCreated() {
     wc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
     wc.lpfnWndProc = wndProc;
     wc.hInstance = hInstance_;
-    wc.hIcon = LoadIconW(hInstance_, MAKEINTRESOURCEW(101));
-    wc.hIconSm = wc.hIcon;
+    wc.hIcon = static_cast<HICON>(LoadImageW(
+        hInstance_, MAKEINTRESOURCEW(kIconIdPdf), IMAGE_ICON,
+        GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
+    wc.hIconSm = static_cast<HICON>(LoadImageW(
+        hInstance_, MAKEINTRESOURCEW(kIconIdPdf), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.lpszClassName = kPdfWindowClass;
     RegisterClassExW(&wc);

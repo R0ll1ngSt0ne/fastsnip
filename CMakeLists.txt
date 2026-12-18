@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(FASTSNIP_VERSION "2.3.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
+set(FASTSNIP_VERSION "2.4.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
 project(FastSnip VERSION ${FASTSNIP_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -86,8 +86,11 @@ target_link_libraries(fastsnip_pdf PUBLIC
     pdfium_headers
 )
 
-# Configure Windows version info & application icon resource
+# Configure Windows version info & multi-document application icon resources
 set(FASTSNIP_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/fastsnip.ico")
+set(FASTSNIP_IMAGE_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/fastsnip_image.ico")
+set(FASTSNIP_PDF_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/fastsnip_pdf.ico")
+set(FASTSNIP_FSNIP_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/fastsnip_fsnip.ico")
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FastSnip.rc.in
     ${CMAKE_CURRENT_BINARY_DIR}/FastSnip.rc
@@ -254,5 +257,5 @@ add_executable(fastsnip_tests
     tests/test_pdf_document_and_cache.cpp
 )
 target_link_libraries(fastsnip_tests PRIVATE fastsnip_pdf dwmapi shell32 comdlg32 comctl32 advapi32 shlwapi uxtheme)
-add_dependencies(fastsnip_tests FastSnipShellExt fastsnip_stage_pdfium)
+add_dependencies(fastsnip_tests FastSnip FastSnipShellExt fastsnip_stage_pdfium)
 add_test(NAME FastSnipUnitTests COMMAND fastsnip_tests)

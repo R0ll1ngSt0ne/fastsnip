@@ -2,6 +2,17 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [2.4.0] - 2026-12-18
+
+### Added
+- **Distinct Per-Document Windows Shell Icons (`ResourceIds`, `FastSnip.rc.in`, `ImageViewerRegistry`, `AppConfig`, `FastSnip.iss`)**:
+  - Embedded 4 cohesive, multi-resolution (`16×16` through `256×256`) icons inside `FastSnip.exe` matching FastSnip's slate/cyan/red visual language:
+    - **`-101` (`fastsnip.ico`)**: Main FastSnip application, tray, and Screenshot/Photo Editor window icon.
+    - **`-102` (`fastsnip_image.ico`)**: Document-sheet **Image** icon (`IMG` cyan ribbon + slate mountain/sun frame) for `FastSnip.Image` (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.tif`, `.ico`).
+    - **`-103` (`fastsnip_pdf.ico`)**: Document-sheet **PDF** icon (crimson-red `PDF` ribbon + subtle FastSnip cyan corner mark) for `FastSnip.Pdf` (`.pdf`) **and** the `PdfReaderWindow` titlebar/taskbar icon so open PDFs stand out immediately from Editor windows in the Windows Taskbar and `Alt+Tab`.
+    - **`-104` (`fastsnip_fsnip.ico`)**: Dark-slate **Layered `.fsnip`** document icon (stacked cyan/white/red isometric layers) for `FastSnip.Document` in Details/List views.
+  - Existing per-user `HKCU` shell registrations automatically migrate `DefaultIcon` from `,0` to resource-ID syntax (`,-102` / `,-103` / `,-104`) on launch and notify Explorer via `SHChangeNotify(SHCNE_ASSOCCHANGED, ...)`.
+
 ## [2.3.0] - 2026-12-18
 
 ### Added

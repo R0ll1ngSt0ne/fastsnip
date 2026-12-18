@@ -148,6 +148,7 @@ void TrayIcon::showContextMenu(
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, IDM_SHOW_EDITOR,
                 editorHasDoc ? L"Show Editor Window" : L"Open Editor / Recent Captures");
+    AppendMenuW(menu, MF_STRING, IDM_OPEN_PDF, L"Open PDF Reader...");
     AppendMenuW(menu, MF_STRING, IDM_OPEN_AUTOSAVE_FOLDER, L"Open Auto-Save Folder");
     AppendMenuW(menu, MF_STRING, IDM_OPEN_SETTINGS, L"Settings...\tCtrl+,");
     AppendMenuW(menu, MF_STRING, IDM_CHECK_UPDATES, L"Check for Updates...");

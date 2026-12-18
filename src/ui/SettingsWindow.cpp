@@ -89,13 +89,15 @@ void SettingsWindow::open(
     const std::wstring& availableUpdateVersion,
     SettingsCategory initialCategory,
     bool isElevated,
-    bool viewerRegistered) {
+    bool viewerRegistered,
+    bool pdfReaderRegistered) {
     if (!hwnd_) return;
 
     config_ = config;
     autoStartEnabled_ = autoStartEnabled;
     fsnipAssociated_ = fsnipAssociated;
     viewerRegistered_ = viewerRegistered;
+    pdfReaderRegistered_ = pdfReaderRegistered;
     isElevated_ = isElevated;
     appVersion_ = appVersion;
     availableUpdateVersion_ = availableUpdateVersion;
@@ -130,11 +132,13 @@ void SettingsWindow::syncState(
     const std::wstring& availableUpdateVersion,
     const std::wstring& statusBanner,
     bool isElevated,
-    bool viewerRegistered) {
+    bool viewerRegistered,
+    bool pdfReaderRegistered) {
     config_ = config;
     autoStartEnabled_ = autoStartEnabled;
     fsnipAssociated_ = fsnipAssociated;
     viewerRegistered_ = viewerRegistered;
+    pdfReaderRegistered_ = pdfReaderRegistered;
     isElevated_ = isElevated;
     availableUpdateVersion_ = availableUpdateVersion;
     refreshFolderStats();
@@ -206,6 +210,7 @@ SettingsPageContext SettingsWindow::buildPageContext() {
     ctx.autoStartEnabled = &autoStartEnabled_;
     ctx.fsnipAssociated = &fsnipAssociated_;
     ctx.viewerRegistered = &viewerRegistered_;
+    ctx.pdfReaderRegistered = &pdfReaderRegistered_;
     ctx.isElevated = isElevated_;
     ctx.appVersion = &appVersion_;
     ctx.availableUpdateVersion = &availableUpdateVersion_;

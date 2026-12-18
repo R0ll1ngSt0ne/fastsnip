@@ -1,6 +1,9 @@
 #include "app/AppController.h"
 #include "app/ElevationService.h"
 #include "app/ImageViewerRegistry.h"
+#include "pdf/PdfDocument.h"
+#include "pdf/PdfiumLibrary.h"
+#include "ui/pdf/PdfDialogs.h"
 
 #include <cwctype>
 #include <filesystem>
@@ -36,6 +39,7 @@ AppController::AppController(HINSTANCE hInstance)
       burstHud_(hInstance, d2d_),
       overlay_(hInstance, d2d_),
       editor_(hInstance, d2d_),
+      pdfReader_(hInstance, d2d_),
       settingsWin_(hInstance, d2d_),
       exporter_(d2d_),
       reviewBridge_(d2d_),
@@ -102,15 +106,17 @@ bool AppController::initialize(
         config_.toolbar = nextTb;
         config_.save();
         if (settingsWin_.isVisible()) {
-            settingsWin_.syncState(
-                config_,
-                AppConfig::isAutoStartEnabled(),
-                AppConfig::isFsnipAssociated(),
-                availableUpdateVersion_,
-                L"",
-                ElevationService::isProcessElevated(),
-                ImageViewerRegistry::isRegisteredAsImageViewer());
+            syncSettingsWindow();
         }
+    });
+    pdfReader_.setOnOpenSettings([this]() { openSettingsWindow(); });
+    pdfReader_.setOnSnipPageToEditor([this](CaptureDocument pageDoc, std::wstring label) {
+        editor_.openDocument(std::move(pageDoc), false);
+        editor_.showStatusToast(L"Opened " + label + L" in Editor");
+    });
+    pdfReader_.setOnOpenOtherFile([this](std::wstring otherPath) {
+        std::error_code ec;
+        openFileAsync(otherPath, std::filesystem::is_directory(otherPath, ec));
     });
     editor_.setOnNewCapture([this]() { triggerSingleCapture(); });
     editor_.setOnCheckUpdates([this]() { triggerUpdateCheck(true); });
@@ -184,6 +190,7 @@ bool AppController::initialize(
     sc.onRunElevatedToggled = [this](bool enable) { handleRunElevatedToggle(enable); };
     sc.onFileAssocToggled = [](bool enable) { AppConfig::setFsnipAssociated(enable); };
     sc.onViewerRegistryToggled = [](bool enable) { ImageViewerRegistry::setRegisteredAsImageViewer(enable); };
+    sc.onPdfReaderRegistryToggled = [](bool enable) { ImageViewerRegistry::setRegisteredAsPdfReader(enable); };
     sc.onOpenDefaultAppsSettings = []() { ImageViewerRegistry::openWindowsDefaultAppsSettings(); };
     sc.onRunCleanupNow = [this]() { triggerManualCleanup(); };
     sc.onCheckUpdatesNow = [this]() { triggerUpdateCheck(true); };
@@ -201,14 +208,7 @@ bool AppController::initialize(
         config_.save();
         editor_.setToolbarConfig(config_.toolbar);
         applyThemeGlobally();
-        settingsWin_.syncState(
-            config_,
-            AppConfig::isAutoStartEnabled(),
-            AppConfig::isFsnipAssociated(),
-            availableUpdateVersion_,
-            L"Restored default settings",
-            ElevationService::isProcessElevated(),
-            ImageViewerRegistry::isRegisteredAsImageViewer());
+        syncSettingsWindow(L"Restored default settings");
         triggerRecentsRefresh();
     };
     settingsWin_.setCallbacks(std::move(sc));
@@ -237,16 +237,10 @@ bool AppController::initialize(
 
     if (openSettingsOnStart) {
         openSettingsWindow(SettingsCategory::GeneralCapture);
-        settingsWin_.syncState(
-            config_,
-            AppConfig::isAutoStartEnabled(),
-            AppConfig::isFsnipAssociated(),
-            availableUpdateVersion_,
+        syncSettingsWindow(
             elevated
                 ? L"Running elevated (Admin) — PrintScreen works over Admin windows"
-                : L"Running in standard mode",
-            elevated,
-            ImageViewerRegistry::isRegisteredAsImageViewer());
+                : L"Running in standard mode");
     } else if (!initialReviewManifest.empty()) {
         openReviewManifestAsync(initialReviewManifest);
     } else if (!initialUrlToOpen.empty()) {
@@ -288,7 +282,9 @@ void AppController::shutdown() {
     burstHud_.destroy();
     overlay_.destroy();
     settingsWin_.destroy();
+    pdfReader_.destroy();
     editor_.destroy();
+    PdfiumLibrary::instance().shutdown();
     autoSaveQueue_.shutdown();
     capture_.shutdown();
     if (msgHwnd_) {
@@ -306,7 +302,30 @@ void AppController::openSettingsWindow(SettingsCategory cat) {
         availableUpdateVersion_,
         cat,
         ElevationService::isProcessElevated(),
-        ImageViewerRegistry::isRegisteredAsImageViewer());
+        ImageViewerRegistry::isRegisteredAsImageViewer(),
+        ImageViewerRegistry::isRegisteredAsPdfReader());
+}
+
+void AppController::syncSettingsWindow(const std::wstring& statusBanner) {
+    settingsWin_.syncState(
+        config_,
+        AppConfig::isAutoStartEnabled(),
+        AppConfig::isFsnipAssociated(),
+        availableUpdateVersion_,
+        statusBanner,
+        ElevationService::isProcessElevated(),
+        ImageViewerRegistry::isRegisteredAsImageViewer(),
+        ImageViewerRegistry::isRegisteredAsPdfReader());
+}
+
+void AppController::openPdfPromptOrFocus() {
+    if (pdfReader_.hasDocument()) {
+        pdfReader_.bringToFront();
+        return;
+    }
+    if (auto picked = PdfDialogs::pickOpenPdfPath(msgHwnd_)) {
+        pdfReader_.openFile(*picked);
+    }
 }
 
 void AppController::handleRunElevatedToggle(bool enable) {
@@ -320,14 +339,7 @@ void AppController::handleRunElevatedToggle(bool enable) {
             if (AppConfig::isAutoStartEnabled()) {
                 AppConfig::setAutoStartEnabled(true, true);
             }
-            settingsWin_.syncState(
-                config_,
-                AppConfig::isAutoStartEnabled(),
-                AppConfig::isFsnipAssociated(),
-                availableUpdateVersion_,
-                L"Running elevated (Admin)",
-                true,
-                ImageViewerRegistry::isRegisteredAsImageViewer());
+            syncSettingsWindow(L"Running elevated (Admin)");
             return;
         }
         if (ElevationService::relaunchElevated(
@@ -340,14 +352,7 @@ void AppController::handleRunElevatedToggle(bool enable) {
         // User declined UAC — revert cleanly without disrupting the running session
         config_.runElevated = false;
         config_.save();
-        settingsWin_.syncState(
-            config_,
-            AppConfig::isAutoStartEnabled(),
-            AppConfig::isFsnipAssociated(),
-            availableUpdateVersion_,
-            L"Elevation cancelled — staying in standard mode",
-            false,
-            ImageViewerRegistry::isRegisteredAsImageViewer());
+        syncSettingsWindow(L"Elevation cancelled — staying in standard mode");
         return;
     }
 
@@ -363,29 +368,16 @@ void AppController::handleRunElevatedToggle(bool enable) {
             PostQuitMessage(0);
             return;
         }
-        settingsWin_.syncState(
-            config_,
-            AppConfig::isAutoStartEnabled(),
-            AppConfig::isFsnipAssociated(),
-            availableUpdateVersion_,
-            L"Elevated mode disabled (takes effect on next restart)",
-            true,
-            ImageViewerRegistry::isRegisteredAsImageViewer());
+        syncSettingsWindow(L"Elevated mode disabled (takes effect on next restart)");
         return;
     }
-    settingsWin_.syncState(
-        config_,
-        AppConfig::isAutoStartEnabled(),
-        AppConfig::isFsnipAssociated(),
-        availableUpdateVersion_,
-        L"Standard mode active",
-        false,
-        ImageViewerRegistry::isRegisteredAsImageViewer());
+    syncSettingsWindow(L"Standard mode active");
 }
 
 void AppController::applyThemeGlobally() {
     EditorPalette::setActiveThemeMode(config_.themeMode);
     editor_.applyTheme();
+    pdfReader_.applyTheme();
     settingsWin_.applyTheme();
 }
 
@@ -428,6 +420,11 @@ void AppController::navigateGallery(int delta) {
 }
 
 void AppController::openFileAsync(const std::wstring& path, bool isDirectory) {
+    if (!isDirectory && PdfDocument::isPdfExtension(path)) {
+        pdfReader_.openFile(path);
+        return;
+    }
+
     const bool isExternalViewer = !isDirectory && (!endsWithFsnip(path) || !isPathInsideAutoSaveFolder(path));
 
     // Fast path: 0 ms instant hit from 1-ahead/1-behind folder gallery prefetch cache!
@@ -694,7 +691,7 @@ void AppController::onUpdateCheckDone(const UpdateCheckResult& result) {
         if (result.isManual) {
             balloonClickOpensUpdate_ = false;
             tray_.showBalloon(L"Update Check Failed", L"Could not reach GitHub Releases. Please check your connection.");
-            settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Update check failed (offline)", ElevationService::isProcessElevated(), ImageViewerRegistry::isRegisteredAsImageViewer());
+            syncSettingsWindow(L"Update check failed (offline)");
         }
         return;
     }
@@ -712,12 +709,12 @@ void AppController::onUpdateCheckDone(const UpdateCheckResult& result) {
             const std::wstring title = L"FastSnip v" + latestStr + L" Available";
             tray_.showBalloon(title.c_str(), L"Click here or open Settings to download the new release.");
         }
-        settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Update v" + latestStr + L" available!", ElevationService::isProcessElevated(), ImageViewerRegistry::isRegisteredAsImageViewer());
+        syncSettingsWindow(L"Update v" + latestStr + L" available!");
     } else if (result.isManual) {
         balloonClickOpensUpdate_ = false;
         const std::wstring body = L"You are running the latest version (v" + result.currentVersion.toString() + L").";
         tray_.showBalloon(L"FastSnip Is Up to Date", body.c_str());
-        settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"Up to date (v" + result.currentVersion.toString() + L")", ElevationService::isProcessElevated(), ImageViewerRegistry::isRegisteredAsImageViewer());
+        syncSettingsWindow(L"Up to date (v" + result.currentVersion.toString() + L")");
     }
     config_.save();
 }
@@ -739,6 +736,9 @@ void AppController::onTrayCommand(UINT cmd) {
         case IDM_SHOW_EDITOR:
             if (editor_.hasDocument()) editor_.bringToFront();
             else editor_.openBrowserOnly();
+            break;
+        case IDM_OPEN_PDF:
+            openPdfPromptOrFocus();
             break;
         case IDM_CHECK_UPDATES: triggerUpdateCheck(true); break;
         case IDM_OPEN_UPDATE_URL: openPendingUpdateUrl(); break;
@@ -766,6 +766,7 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (lParam != 0 && _wcsicmp(reinterpret_cast<LPCWSTR>(lParam), L"ImmersiveColorSet") == 0) {
                 if (config_.themeMode == ThemeMode::System && EditorPalette::refreshFromSystem()) {
                     editor_.applyTheme();
+                    pdfReader_.applyTheme();
                     settingsWin_.applyTheme();
                 }
             }
@@ -833,7 +834,7 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (res.success) {
                 if (editor_.isVisible()) triggerRecentsRefresh();
                 if (settingsWin_.isVisible()) {
-                    settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"", ElevationService::isProcessElevated(), ImageViewerRegistry::isRegisteredAsImageViewer());
+                    syncSettingsWindow();
                 }
             }
             return 0;
@@ -931,7 +932,7 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 editor_.showStatusToast(L"Moved capture to Recycle Bin");
                 triggerRecentsRefresh();
                 if (settingsWin_.isVisible()) {
-                    settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, L"", ElevationService::isProcessElevated(), ImageViewerRegistry::isRegisteredAsImageViewer());
+                    syncSettingsWindow();
                 }
             } else {
                 editor_.showStatusToast(L"Could not delete capture");
@@ -990,7 +991,7 @@ LRESULT AppController::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 msgText = L"Folder is already within retention limits";
                 tray_.showBalloon(L"Auto-Save Folder Clean", msgText.c_str());
             }
-            settingsWin_.syncState(config_, AppConfig::isAutoStartEnabled(), AppConfig::isFsnipAssociated(), availableUpdateVersion_, msgText, ElevationService::isProcessElevated(), ImageViewerRegistry::isRegisteredAsImageViewer());
+            syncSettingsWindow(msgText);
             if (editor_.isVisible()) triggerRecentsRefresh();
             return 0;
         }

@@ -2,6 +2,18 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [2.3.0] - 2026-12-18
+
+### Added
+- **Ultra-Fast Native PDF Reader (`fastsnip_pdf`, `PdfReaderWindow`, `PdfCanvasRenderer`, `PdfTileCache`, `PdfNavigationSidebar`, `PdfSearchBar`, `PdfReaderChrome`, `PdfPrintPreviewDialog`)**:
+  - Added a dedicated hardware-accelerated Direct2D **PDF Reader** powered by **delay-loaded PDFium (Apache-2.0)** (`PdfiumLibrary` resolves `pdfium.dll` dynamically via `LoadLibraryW` strictly on first `.pdf` open — **zero** `pdfium.dll` import in `FastSnip.exe`, `0 MB` idle tray RAM overhead, `0 ms` impact on `PrintScreen` capture, and zero VC++ redistributable dependencies).
+  - **Instant Open & Progressive Two-Tier Tiled Rendering (`PdfDocument`, `PdfPageLayout`, `PdfTileCache`)**: Opens local PDFs via Win32 Unicode `CreateFileW` + demand-paged memory mapping, supports password-protected PDFs via a themed password prompt, handles heterogeneous page sizes and multi-thousand-page documents with `O(log N)` visible-page culling, eliminates scroll flashes with instant Tier-A page previews + razor-sharp `512×512` physical-pixel Tier-B viewport tiles + 1-behind/2-ahead prefetch, and releases all PDF handles, tiles, and worker threads immediately on close.
+  - **Flexible Reading & Navigation**: Supports **Continuous Scroll**, **Single Page**, and **Two-Page Spread** view modes; **Fit Width (`Ctrl+0`)**, **Fit Page (`Ctrl+2`)**, **Actual Size (`Ctrl+1`)**, and cursor-anchored **`Ctrl+Wheel`** zoom (`25%–800%`); **Rotate 90° (`Ctrl+R` / `Ctrl+Shift+R`)**; eye-friendly **Dark Reading Paper (`Ctrl+I`)**; **`F11` Fullscreen** with floating bottom HUD pill; **`Ctrl+G`** Go to Page; **Back/Forward (`Alt+←`/`Alt+→`)** jump history; clickable internal document links and safe external web links (`http(s)://`/`mailto:`) with hover URL preview; and drag-and-drop `.pdf` opening.
+  - **Text Selection & Non-Blocking Incremental Search (`PdfTextSelection`, `PdfSearchBar`)**: Drag to select text across single or multiple pages, double-click for word selection, triple-click for line selection, `Ctrl+A` / `Ctrl+C` clipboard copy, and a floating Light/Dark/System-themed **`Ctrl+F`** search bar with incremental background scanning, match counter, Case-Sensitive (`Aa`) & Whole-Word (`W`) toggles, and vivid orange/yellow match highlights (`Enter` / `Shift+Enter` / `F3`).
+  - **Collapsible Pages & Bookmarks Sidebar (`PdfNavigationSidebar`)**: Toggleable (`Ctrl+B`) Light/Dark/System left panel with lazy virtualized **Page Thumbnails** and an interactive collapsible **PDF Outline / Bookmarks** tree.
+  - **Multi-Page Vector PDF Printing (`PdfPrintService`, `PdfPrintPreviewDialog`) & 1-Click Markup Handoff (`E`)**: Preserves 100% of vendor printer `DEVMODEW` (`dmDriverExtra`) preferences via `PrinterDevModeSession`, adds **All / Current / Custom Page Range (`1-3, 5, 8-10`)**, live WYSIWYG sheet-by-sheet Direct2D preview, and native PDFium vector printing via `FPDF_RenderPage`; press **`E`** (or click **Markup**) anytime to render the current page at crisp 216 DPI straight into FastSnip's layered Editor.
+  - **Optional Per-User Windows PDF Reader Registration (`ImageViewerRegistry`, `SettingsWindow`, `FastSnip.iss`)**: Independently toggle **`Register as Windows PDF Reader (.pdf)`** in **Settings → General & Capture** (or during Inno Setup install) with zero admin privileges required, plus **Open PDF Reader…** in the tray menu and `.pdf` support in `File → Open…`.
+
 ## [2.2.1] - 2026-12-17
 
 ### Fixed

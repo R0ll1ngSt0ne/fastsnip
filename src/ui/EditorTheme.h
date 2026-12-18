@@ -74,6 +74,16 @@ enum class IconId {
     MoveUp,
     MoveDown,
     Lock,
+    // PDF Reader vector icons
+    Sidebar,
+    Search,
+    Bookmark,
+    SinglePage,
+    ContinuousScroll,
+    TwoPageSpread,
+    FitWidth,
+    Moon,
+    PdfDoc,
 };
 
 // Complete semantic UI palette for Light and Dark modes (WCAG AA contrast verified in both).

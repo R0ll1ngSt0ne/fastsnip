@@ -144,9 +144,23 @@ float SettingsPageRenderer::renderGeneralCards(
                                                               ? L"Registered as Windows Image Viewer — click Set Default Apps"
                                                               : L"Image Viewer registration removed");
                                         });
+            if (ctx.pdfReaderRegistered) {
+                cy = widgets_.drawDivider(t, ix, cy, iw);
+                cy = widgets_.drawToggleRow(t, ix, cy, iw, 107,
+                                            L"Register as Windows PDF Reader (.pdf)",
+                                            L"Opens .pdf files in FastSnip's ultra-fast native PDF Reader via Default Apps & 'Open with'",
+                                            *ctx.pdfReaderRegistered, [ctx]() {
+                                                *ctx.pdfReaderRegistered = !(*ctx.pdfReaderRegistered);
+                                                if (ctx.callbacks->onPdfReaderRegistryToggled) ctx.callbacks->onPdfReaderRegistryToggled(*ctx.pdfReaderRegistered);
+                                                ctx.showToast(*ctx.pdfReaderRegistered
+                                                                  ? L"Registered as Windows PDF Reader — click Set Default Apps"
+                                                                  : L"PDF Reader registration removed");
+                                            });
+            }
             cy += 4.0f;
-            widgets_.drawButton(t, D2D1::RectF(ix, cy, ix + 224.0f, cy + 30.0f), 106, L"Set as Default Image Viewer...", false, [ctx]() {
-                if (ctx.viewerRegistered && !(*ctx.viewerRegistered)) {
+            widgets_.drawButton(t, D2D1::RectF(ix, cy, ix + 240.0f, cy + 30.0f), 106, L"Set Default Apps in Windows...", false, [ctx]() {
+                if (ctx.viewerRegistered && !(*ctx.viewerRegistered) &&
+                    (!ctx.pdfReaderRegistered || !(*ctx.pdfReaderRegistered))) {
                     *ctx.viewerRegistered = true;
                     if (ctx.callbacks->onViewerRegistryToggled) ctx.callbacks->onViewerRegistryToggled(true);
                 }

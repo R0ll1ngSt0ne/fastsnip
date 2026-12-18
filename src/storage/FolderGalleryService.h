@@ -11,11 +11,28 @@
 
 namespace fastsnip {
 
+struct FolderGalleryScanResult {
+    std::wstring folderPath;
+    std::wstring targetPath;
+    std::vector<std::wstring> files;
+    size_t currentIndex = 0;
+    bool found = false;
+};
+
 // Manages natural Explorer-sorted sibling image lists for fast Left/Right gallery navigation
 // and a bounded 2-slot prefetch cache (previous + next image) for zero-latency browsing.
 class FolderGalleryService {
 public:
     FolderGalleryService() = default;
+
+    // Fast Win32 FindFirstFileExW + zero-allocation natural-sort directory scan (safe to call off UI thread).
+    static FolderGalleryScanResult scanDirectoryForFile(const std::wstring& filePath);
+
+    // O(1) instant cursor update when `filePath` is already in the currently cached folder.
+    bool trySelectInCachedFolder(const std::wstring& filePath);
+
+    // Applies an asynchronously scanned directory snapshot on the UI thread.
+    bool applyScanResult(FolderGalleryScanResult scan);
 
     // Scans the parent directory of `filePath` (if changed) and positions the cursor on `filePath`.
     // Returns true if `filePath` is part of a browsable folder.
@@ -50,9 +67,12 @@ public:
 
 private:
     static std::wstring normalizeKey(const std::wstring& path);
+    void prunePrefetchCache();
 
     std::wstring folderPath_;
+    std::wstring folderKey_;
     std::vector<std::wstring> files_;
+    std::unordered_map<std::wstring, size_t> indexByKey_;
     size_t currentIndex_ = 0;
 
     mutable std::mutex cacheMutex_;

@@ -53,6 +53,7 @@ enum class MenuActionKind {
     TogglePixelGrid,
     ToggleRecents,
     ToggleLayers,
+    ToggleViewerMode,
     ToggleFullscreen,
     PrevGalleryImage,
     NextGalleryImage,
@@ -74,6 +75,7 @@ struct MenuBarState {
     bool showPixelGrid = true;
     bool recentsOpen = true;
     bool layersOpen = false;
+    bool viewerMode = false;
     bool isFullscreen = false;
     bool hasGallery = false;
     std::wstring galleryPosition; // e.g. L"3 / 18"

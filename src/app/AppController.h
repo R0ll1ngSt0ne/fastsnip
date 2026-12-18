@@ -57,6 +57,7 @@ private:
     static constexpr UINT WM_AUTOSAVE_DONE = WM_APP + 25;
     static constexpr UINT WM_REVIEW_LOADED = WM_APP + 26;
     static constexpr UINT WM_RECENT_DELETED = WM_APP + 27;
+    static constexpr UINT WM_GALLERY_SCANNED = WM_APP + 28;
 
     static constexpr UINT_PTR kTimerStartupUpdate = 301;
     static constexpr UINT_PTR kTimerPeriodicUpdate = 302;
@@ -135,6 +136,11 @@ private:
     CaptureDocument pendingLoadedDoc_;
     std::wstring pendingLoadedPath_;
     bool hasPendingLoadedDoc_ = false;
+
+    std::wstring activeViewerPath_;
+    std::mutex galleryScanMutex_;
+    FolderGalleryScanResult pendingGalleryScan_;
+    bool hasPendingGalleryScan_ = false;
 
     std::mutex deletedRecentMutex_;
     bool pendingDeleteOk_ = false;

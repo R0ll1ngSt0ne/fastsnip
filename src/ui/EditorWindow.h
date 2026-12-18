@@ -19,6 +19,7 @@
 #include "ui/ReviewOverlayController.h"
 #include "ui/ToolbarContextMenu.h"
 #include "ui/TransformOverlayRenderer.h"
+#include "ui/ViewerOverlayBar.h"
 
 #include <d2d1.h>
 #include <wrl/client.h>
@@ -119,6 +120,9 @@ private:
     void requestOpenDocumentPath(const std::wstring& path) override;
     void loadPastedDocument(CaptureDocument doc) override;
     void hideEditorWindow() override { hideAndReleaseMemory(); }
+    bool isViewerMode() const noexcept override { return viewerMode_; }
+    void setViewerMode(bool enable) override;
+    void toggleViewerMode() override;
     void toggleFullscreen() override;
     bool isFullscreen() const noexcept override { return isFullscreen_; }
     bool hasFolderGallery() const noexcept override { return hasFolderGallery_; }
@@ -157,6 +161,7 @@ private:
     EditorChromeState buildChromeState() const noexcept;
     ToolbarState buildToolbarState() const noexcept;
     MenuBarState buildMenuBarState() const noexcept;
+    ViewerBarState buildViewerBarState() const noexcept;
 
     D2D1_RECT_F reviewBannerRect() const noexcept;
     D2D1_RECT_F recentsPanelRect() const noexcept;
@@ -172,6 +177,7 @@ private:
     void handleReviewBannerAction(const ReviewBannerAction& action);
     void handleToolbarMenuAction(const ToolbarMenuAction& action);
     void handleLayerPanelAction(const LayerPanelAction& action);
+    void handleViewerBarAction(ViewerBarActionKind act);
     void promptTileNoteAt(int tileIndex);
     void requestSendActiveReviewFeedback();
     void requestApproveActiveReview();
@@ -199,6 +205,7 @@ private:
     EditorCommandController commands_;
     EditorMenuBar menuBar_;
     EditorToolbar toolbar_;
+    ViewerOverlayBar viewerBar_;
     EditorViewport viewport_;
     FilmstripBar filmstrip_;
     RecentCapturesPanel recentsPanel_;
@@ -232,6 +239,7 @@ private:
     bool showPixelGrid_ = true;
     bool showRecentsPanel_ = true;
     bool showLayersPanel_ = false;
+    bool viewerMode_ = false;
     bool onionSkin_ = false;
     bool isPlaying_ = false;
     bool isFullscreen_ = false;

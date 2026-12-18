@@ -261,6 +261,7 @@ void EditorCommandController::handleMenuAction(IEditorCommandHost& host, MenuAct
         case MenuActionKind::TogglePixelGrid: host.togglePixelGrid(); return;
         case MenuActionKind::ToggleRecents: host.toggleRecentsPanel(); return;
         case MenuActionKind::ToggleLayers: host.toggleLayersPanel(); return;
+        case MenuActionKind::ToggleViewerMode: host.toggleViewerMode(); return;
         case MenuActionKind::ToggleFullscreen: host.toggleFullscreen(); return;
         case MenuActionKind::PrevGalleryImage: host.navigateGallery(-1); return;
         case MenuActionKind::NextGalleryImage: host.navigateGallery(1); return;
@@ -361,20 +362,47 @@ void EditorCommandController::handleKeyDown(
 
     if (ctrlHeld) {
         if (key == VK_OEM_COMMA) { host.openSettingsDialog(); return; }
+        if (key == 'E' && !doc.empty()) { host.toggleViewerMode(); return; }
         if (key == 'R') {
             if (shiftHeld && !doc.empty()) rotateImage(host, 1);
-            else handleToolbarAction(host, {ToolbarActionKind::ToggleRecents});
+            else {
+                if (host.isViewerMode()) host.setViewerMode(false);
+                handleToolbarAction(host, {ToolbarActionKind::ToggleRecents});
+            }
             return;
         }
         if (key == 'O') { openDocumentDialog(host); return; }
-        if (key == 'L') { host.toggleLayersPanel(); return; }
-        if (key == VK_OEM_6) { handleMenuAction(host, MenuActionKind::BringLayerForward); return; }
-        if (key == VK_OEM_4) { handleMenuAction(host, MenuActionKind::SendLayerBackward); return; }
-        if (key == 'T' && !doc.empty()) { host.startFreeTransform(true); return; }
+        if (key == 'L') {
+            if (host.isViewerMode()) host.setViewerMode(false);
+            host.toggleLayersPanel();
+            return;
+        }
+        if (key == VK_OEM_6) {
+            if (!host.isViewerMode()) handleMenuAction(host, MenuActionKind::BringLayerForward);
+            return;
+        }
+        if (key == VK_OEM_4) {
+            if (!host.isViewerMode()) handleMenuAction(host, MenuActionKind::SendLayerBackward);
+            return;
+        }
+        if (key == 'T' && !doc.empty()) {
+            if (host.isViewerMode()) host.setViewerMode(false);
+            host.startFreeTransform(true);
+            return;
+        }
         if (key == 'P' && !doc.empty()) { printCurrentFrame(host); return; }
         if (key == 'V') { pasteImageFromClipboard(host); return; }
-        if (key == 'A' && !doc.empty()) { host.applyToolOutcome(tools.selectAllImage(doc)); return; }
-        if (key == 'D') { tools.clearSelectionAndTransientState(); host.triggerRepaint(); return; }
+        if (key == 'A' && !doc.empty()) {
+            if (!host.isViewerMode()) host.applyToolOutcome(tools.selectAllImage(doc));
+            return;
+        }
+        if (key == 'D') {
+            if (!host.isViewerMode()) {
+                tools.clearSelectionAndTransientState();
+                host.triggerRepaint();
+            }
+            return;
+        }
         if (key == 'Z') { handleToolbarAction(host, {shiftHeld ? ToolbarActionKind::Redo : ToolbarActionKind::Undo}); return; }
         if (key == 'Y') { handleToolbarAction(host, {ToolbarActionKind::Redo}); return; }
         if (key == VK_RIGHT && !doc.empty()) { rotateImage(host, 1); return; }
@@ -394,6 +422,77 @@ void EditorCommandController::handleKeyDown(
     if (shiftHeld && !ctrlHeld && !altHeld && !doc.empty()) {
         if (key == 'H') { flipImage(host, true); return; }
         if (key == 'V') { flipImage(host, false); return; }
+    }
+
+    // Clean Photo Viewer Mode shortcuts: Windows Photo Viewer navigation & viewing only.
+    // Single-key annotation tools are suppressed until Edit Mode is toggled ON (E / Ctrl+E).
+    if (host.isViewerMode()) {
+        switch (key) {
+            case 'E':
+                if (!doc.empty()) host.setViewerMode(false);
+                return;
+            case 'I':
+                if (!doc.empty()) showImageInfo(host);
+                return;
+            case VK_F1:
+                EditorFeatureDialogs::showKeyboardShortcutsDialog(host.editorHwnd());
+                return;
+            case VK_F11:
+                host.toggleFullscreen();
+                return;
+            case VK_ESCAPE:
+                if (host.isFullscreen()) host.toggleFullscreen();
+                else if (host.tryResumePausedReview()) return;
+                else host.hideEditorWindow();
+                return;
+            case VK_LEFT:
+            case VK_BACK:
+                if (doc.frameCount() > 1) handleFilmstripAction(host, {FilmstripActionKind::PrevFrame});
+                else if (host.hasFolderGallery()) host.navigateGallery(-1);
+                return;
+            case VK_RIGHT:
+                if (doc.frameCount() > 1) handleFilmstripAction(host, {FilmstripActionKind::NextFrame});
+                else if (host.hasFolderGallery()) host.navigateGallery(1);
+                return;
+            case VK_PRIOR:
+                if (host.hasFolderGallery()) host.navigateGallery(-1);
+                else if (doc.frameCount() > 1) handleFilmstripAction(host, {FilmstripActionKind::PrevFrame});
+                return;
+            case VK_NEXT:
+                if (host.hasFolderGallery()) host.navigateGallery(1);
+                else if (doc.frameCount() > 1) handleFilmstripAction(host, {FilmstripActionKind::NextFrame});
+                return;
+            case VK_SPACE:
+                if (doc.frameCount() > 1) handleFilmstripAction(host, {FilmstripActionKind::TogglePlay});
+                else if (host.hasFolderGallery()) host.navigateGallery(1);
+                return;
+            case VK_HOME:
+                if (doc.frameCount() > 1) handleFilmstripAction(host, {FilmstripActionKind::SelectFrame, 0});
+                else if (host.hasFolderGallery()) host.navigateGallery(-2);
+                return;
+            case VK_END:
+                if (doc.frameCount() > 1) handleFilmstripAction(host, {FilmstripActionKind::SelectFrame, doc.frameCount() - 1});
+                else if (host.hasFolderGallery()) host.navigateGallery(2);
+                return;
+            case '0':
+            case VK_NUMPAD0:
+                host.fitCanvasToWindow();
+                return;
+            case '1':
+            case VK_NUMPAD1:
+                host.resetZoom100();
+                return;
+            case VK_OEM_PLUS:
+            case VK_ADD:
+                host.zoomStepCentered(1.25f);
+                return;
+            case VK_OEM_MINUS:
+            case VK_SUBTRACT:
+                host.zoomStepCentered(1.0f / 1.25f);
+                return;
+            default:
+                return;
+        }
     }
 
     ToolEventOutcome out;
@@ -420,6 +519,14 @@ void EditorCommandController::handleKeyDown(
         case VK_RIGHT: case VK_OEM_PERIOD:
             if (doc.frameCount() > 1) handleFilmstripAction(host, {FilmstripActionKind::NextFrame});
             else if (key == VK_RIGHT && host.hasFolderGallery()) host.navigateGallery(1);
+            return;
+        case VK_PRIOR:
+            if (host.hasFolderGallery()) host.navigateGallery(-1);
+            else if (doc.frameCount() > 1) handleFilmstripAction(host, {FilmstripActionKind::PrevFrame});
+            return;
+        case VK_NEXT:
+            if (host.hasFolderGallery()) host.navigateGallery(1);
+            else if (doc.frameCount() > 1) handleFilmstripAction(host, {FilmstripActionKind::NextFrame});
             return;
         case VK_HOME:
             if (doc.frameCount() <= 1 && host.hasFolderGallery()) host.navigateGallery(-2);
@@ -450,8 +557,8 @@ void EditorCommandController::handleKeyDown(
         case 'J': handleToolbarAction(host, {ToolbarActionKind::SelectTool, ToolKind::Tear}); return;
         case 'G': handleToolbarAction(host, {ToolbarActionKind::TogglePixelGrid}); return;
         case 'O': if (doc.frameCount() > 1) handleFilmstripAction(host, {FilmstripActionKind::ToggleOnionSkin}); return;
-        case '0': handleToolbarAction(host, {ToolbarActionKind::ZoomFit}); return;
-        case '1': handleToolbarAction(host, {ToolbarActionKind::Zoom100}); return;
+        case '0': case VK_NUMPAD0: handleToolbarAction(host, {ToolbarActionKind::ZoomFit}); return;
+        case '1': case VK_NUMPAD1: handleToolbarAction(host, {ToolbarActionKind::Zoom100}); return;
         case VK_OEM_PLUS: case VK_ADD: handleToolbarAction(host, {ToolbarActionKind::ZoomIn}); return;
         case VK_OEM_MINUS: case VK_SUBTRACT: handleToolbarAction(host, {ToolbarActionKind::ZoomOut}); return;
         case VK_OEM_4:

@@ -2,6 +2,20 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [2.2.0] - 2026-12-17
+
+### Added
+- **Clean Photo Viewer Mode & On-Demand Edit Mode Toggle (`ViewerOverlayBar`, `EditorWindow`, `EditorCommandController`, `EditorMenuBar`)**:
+  - Opening any external image file (`.jpg`, `.png`, `.webp`, `.gif`, `.bmp`, `.tif`, `.ico` — from Explorer or `Ctrl+O`) now launches directly into a distraction-free **Clean Photo Viewer Mode**, hiding the top menu bar, 2-row annotation toolbar, Recents/Layers sidebars, status bar, and drawing overlays so the photo takes center stage.
+  - Added a sleek Light/Dark/System-themed floating bottom **`ViewerOverlayBar`** pill (Previous/Next + folder counter, Zoom Out / `100%` / Zoom In / Fit, Rotate 90° ↺/↻, Copy, Print, Image Info & EXIF, Fullscreen, and an accent **`Edit`** button) plus subtle left/right edge chevrons for effortless mouse browsing.
+  - Full Windows Photo Viewer navigation & ergonomics: **`←`/`→`**, **`PageUp`/`PageDown`**, **`Backspace`/`Space`** flip between neighboring photos (instant via 1-ahead/1-behind prefetch); **`Home`/`End`** jump to first/last photo; **left-drag** pans directly (zero accidental drawing); **double-click** toggles `100%` ↔ `Fit`; **mouse wheel** zooms centered on cursor; **`+`/`-`/`0`/`1`** zoom; **`I`** / **`Alt+Enter`** Image Info & EXIF; **`F11`** Fullscreen; **`Esc`** exits Fullscreen or closes. Single-key drawing tool shortcuts are suppressed while browsing.
+  - Toggle full **Edit Mode** ON instantaneously on demand via **`E`**, **`Ctrl+E`**, or the **`Edit`** pill button — and switch back anytime via **`View → Clean Viewer Mode (Ctrl+E)`**.
+
+### Fixed
+- **Instant Opening of EXIF-Rotated Camera JPEGs (`ImageFileLoader`)**: Fixed a severe ~47-second stall when opening portrait camera photos with EXIF Orientation `5/6/7/8` (90°/270° rotation) caused by wrapping streaming WIC JPEG decoders directly in `IWICBitmapFlipRotator` (which forced Windows' JPEG decoder to re-decode the entire image from scanline 0 thousands of times). Images and thumbnails now decode sequentially in a single pass and apply EXIF orientation via L1-cache-tiled in-memory transforms (~20–30 ms instead of ~47,000 ms, nearly 2,000× faster).
+- **Non-Blocking Asynchronous Folder Gallery Scan (`FolderGalleryService`, `RecentCapturesService`, `AppController`)**: Replaced `std::filesystem::directory_iterator` + per-comparison path allocations with Win32 `FindFirstFileExW(..., FIND_FIRST_EX_LARGE_FETCH)` and moved new-folder gallery scans off the UI thread so images display immediately even in massive local or SMB/NAS directories. Also prevents hidden Recents sidebar refreshes from contending with user image opens and preempts in-flight refreshes on urgent file opens.
+- **Single-Draw-Call GPU Checkerboard (`CanvasRenderer`)**: Replaced the nested per-tile `FillRectangle` loop with a `2×2` wrapped `ID2D1BitmapBrush` for smooth zero-jank zooming on large high-resolution photos.
+
 ## [2.1.0] - 2026-12-16
 
 ### Added

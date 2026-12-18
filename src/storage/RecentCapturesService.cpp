@@ -197,6 +197,7 @@ void RecentCapturesService::loadCaptureAsync(
     req.isExternalViewer = isExternalViewer;
     req.onLoaded = std::move(onLoaded);
 
+    urgentLoadSeq_.fetch_add(1, std::memory_order_acq_rel);
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!running_ || stopping_) return;
@@ -206,6 +207,28 @@ void RecentCapturesService::loadCaptureAsync(
                            [](const Request& r) { return r.kind == Request::Kind::PrefetchCapture; }),
             requests_.end());
         requests_.push_front(std::move(req));
+    }
+    cv_.notify_one();
+}
+
+void RecentCapturesService::scanGalleryAsync(
+    const std::wstring& filePath,
+    std::function<void(FolderGalleryScanResult)> onScanned) {
+    if (filePath.empty()) return;
+    Request req;
+    req.kind = Request::Kind::ScanGallery;
+    req.path = filePath;
+    req.onGalleryScanned = std::move(onScanned);
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!running_ || stopping_) return;
+        // Coalesce stale gallery scans when rapidly switching folders
+        requests_.erase(
+            std::remove_if(requests_.begin(), requests_.end(),
+                           [](const Request& r) { return r.kind == Request::Kind::ScanGallery; }),
+            requests_.end());
+        requests_.push_back(std::move(req));
     }
     cv_.notify_one();
 }
@@ -378,14 +401,22 @@ void RecentCapturesService::workerLoop() {
             if (req.onLoaded && !stopping_) {
                 req.onLoaded(std::move(doc), req.path);
             }
+        } else if (req.kind == Request::Kind::ScanGallery) {
+            FolderGalleryScanResult scan = FolderGalleryService::scanDirectoryForFile(req.path);
+            if (req.onGalleryScanned && !stopping_) {
+                req.onGalleryScanned(std::move(scan));
+            }
         } else if (req.kind == Request::Kind::DeleteCapture) {
             const bool ok = recycleCaptureItem(req.path);
             if (req.onDeleted && !stopping_) {
                 req.onDeleted(ok, req.path);
             }
         } else if (req.kind == Request::Kind::Refresh) {
+            const uint64_t loadSeqAtStart = urgentLoadSeq_.load(std::memory_order_acquire);
             auto isSuperseded = [&]() {
-                return stopping_ || (refreshGeneration_.load(std::memory_order_acquire) != req.generation);
+                return stopping_ ||
+                       (refreshGeneration_.load(std::memory_order_acquire) != req.generation) ||
+                       (urgentLoadSeq_.load(std::memory_order_acquire) != loadSeqAtStart);
             };
 
             struct RawCandidate {

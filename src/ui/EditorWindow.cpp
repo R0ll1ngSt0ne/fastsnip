@@ -30,6 +30,7 @@ EditorWindow::EditorWindow(HINSTANCE hInstance, D2DContext& d2d)
       commands_(d2d),
       menuBar_(d2d),
       toolbar_(d2d),
+      viewerBar_(d2d),
       filmstrip_(d2d),
       recentsPanel_(d2d),
       layersPanel_(d2d),
@@ -159,6 +160,8 @@ void EditorWindow::hideAndReleaseMemory() {
     review_.resetForNonReviewDoc();
     doc_.clear();
     backedFilePath_.clear();
+    viewerMode_ = false;
+    viewerBar_.onMouseLeave();
     viewport_.resetTransient();
     viewport_.setAutoFitActive(false);
     freeTransform_.cancel();
@@ -178,6 +181,7 @@ EditorDocumentSnapshot EditorWindow::captureCurrentSnapshot() {
     snap.initialRevisionSig = initialRevisionSig_;
     snap.lastManualSaveSig = lastManualSaveSig_;
     snap.showRecentsPanel = showRecentsPanel_;
+    snap.viewerMode = viewerMode_;
     snap.review = review_.captureSnapshot();
     doc_.clear();
     backedFilePath_.clear();
@@ -216,8 +220,10 @@ void EditorWindow::restoreDocumentSnapshot(EditorDocumentSnapshot snap, const st
     lastManualSaveSig_ = snap.lastManualSaveSig;
     showRecentsPanel_ = snap.showRecentsPanel;
     if (snap.review.has_value()) {
+        viewerMode_ = false;
         review_.restoreSnapshot(*snap.review);
     } else {
+        viewerMode_ = snap.viewerMode;
         review_.resetForNonReviewDoc();
     }
 
@@ -281,6 +287,7 @@ bool EditorWindow::tryResumePausedReview() {
 
 void EditorWindow::openBrowserOnly() {
     if (!hwnd_) return;
+    viewerMode_ = false;
     showRecentsPanel_ = true;
     const bool wasHidden = !IsWindowVisible(hwnd_);
     if (IsIconic(hwnd_)) {
@@ -347,12 +354,16 @@ void EditorWindow::presentDocumentWindow(bool allowResizeIfVisible, const std::w
     sizing.workH = workH;
     sizing.nonClientW = frameRc.right - frameRc.left;
     sizing.nonClientH = frameRc.bottom - frameRc.top;
-    sizing.chromeW = (showRecentsPanel_ ? RecentCapturesPanel::kWidth : 0.0f) +
-                     (showLayersPanel_ ? LayersPanel::kWidth : 0.0f);
-    sizing.chromeH = kChromeTopH +
-                     review_.bannerHeight(activePausedReview()) +
-                     kStatusBarH +
-                     (doc_.frameCount() > 1 ? FilmstripBar::kHeight : 0.0f);
+    sizing.chromeW = viewerMode_
+        ? 0.0f
+        : ((showRecentsPanel_ ? RecentCapturesPanel::kWidth : 0.0f) +
+           (showLayersPanel_ ? LayersPanel::kWidth : 0.0f));
+    sizing.chromeH = viewerMode_
+        ? (ViewerOverlayBar::kReservedBottomH + review_.bannerHeight(activePausedReview()))
+        : (kChromeTopH +
+           review_.bannerHeight(activePausedReview()) +
+           kStatusBarH +
+           (doc_.frameCount() > 1 ? FilmstripBar::kHeight : 0.0f));
     sizing.isReview = review_.isActive();
     const EditorWindowSize desired = EditorViewport::computeInitialWindowSize(sizing);
 
@@ -387,6 +398,7 @@ void EditorWindow::openDocument(CaptureDocument doc, bool autoCopiedToast, std::
     if (!hwnd_ || doc.empty()) return;
 
     const bool wasHiddenOrEmpty = !IsWindowVisible(hwnd_) || doc_.empty();
+    const bool prevWasExternal = !doc_.empty() && doc_.isExternalViewerFile();
     commitActiveFreeTransformIfNeeded();
     applyOutcome(tools_.commitTextEdit(doc_));
     if (!doc_.empty()) {
@@ -399,12 +411,17 @@ void EditorWindow::openDocument(CaptureDocument doc, bool autoCopiedToast, std::
     review_.resetForNonReviewDoc();
 
     const bool externalViewer = doc.isExternalViewerFile();
-    if (wasHiddenOrEmpty && externalViewer) {
-        showRecentsPanel_ = false;
-    } else if (!externalViewer && wasHiddenOrEmpty) {
-        showRecentsPanel_ = true;
-    }
-    if (!externalViewer) {
+    if (externalViewer) {
+        if (wasHiddenOrEmpty || !prevWasExternal) {
+            viewerMode_ = true;
+            showRecentsPanel_ = false;
+            showLayersPanel_ = false;
+        }
+    } else {
+        viewerMode_ = false;
+        if (wasHiddenOrEmpty) {
+            showRecentsPanel_ = true;
+        }
         hasFolderGallery_ = false;
         galleryPositionLabel_.clear();
     }
@@ -424,8 +441,9 @@ void EditorWindow::openDocument(CaptureDocument doc, bool autoCopiedToast, std::
     }
     presentDocumentWindow(false, toast);
 
-    // Kick off non-blocking async scan of recent captures AFTER the editor is already visible and interactive!
-    if (onRequestRecentsRefresh_) onRequestRecentsRefresh_();
+    // Kick off non-blocking async scan of recent captures ONLY when the Recents sidebar is actually visible
+    // (avoids unnecessary Auto-Save folder scans contending with image viewer opens & neighbor prefetch).
+    if (!viewerMode_ && showRecentsPanel_ && onRequestRecentsRefresh_) onRequestRecentsRefresh_();
 }
 
 void EditorWindow::openReviewSession(CaptureDocument doc, ReviewSessionConfig cfg) {
@@ -444,6 +462,7 @@ void EditorWindow::openReviewSession(CaptureDocument doc, ReviewSessionConfig cf
         }
     }
 
+    viewerMode_ = false;
     showRecentsPanel_ = false;
     doc_ = std::move(doc);
     backedFilePath_.clear();
@@ -817,7 +836,7 @@ void EditorWindow::ensureCachedBitmaps() {
 }
 
 D2D1_RECT_F EditorWindow::reviewBannerRect() const noexcept {
-    const float top = kChromeTopH;
+    const float top = viewerMode_ ? 0.0f : kChromeTopH;
     return D2D1::RectF(0.0f, top, static_cast<float>(clientW_), top + review_.bannerHeight(activePausedReview()));
 }
 
@@ -836,6 +855,15 @@ D2D1_RECT_F EditorWindow::layersPanelRect() const noexcept {
 }
 
 D2D1_RECT_F EditorWindow::canvasViewport() const noexcept {
+    if (viewerMode_) {
+        const float top = (activePausedReview() != nullptr) ? review_.bannerHeight(activePausedReview()) : 0.0f;
+        const float bottomPad = isFullscreen_ ? 0.0f : ViewerOverlayBar::kReservedBottomH;
+        return D2D1::RectF(
+            0.0f,
+            top,
+            std::max(20.0f, static_cast<float>(clientW_)),
+            std::max(top + 40.0f, static_cast<float>(clientH_) - bottomPad));
+    }
     const float left = showRecentsPanel_ ? RecentCapturesPanel::kWidth : 0.0f;
     const float rightLimit = showLayersPanel_
         ? std::max(left + 20.0f, static_cast<float>(clientW_) - LayersPanel::kWidth)
@@ -929,10 +957,103 @@ MenuBarState EditorWindow::buildMenuBarState() const noexcept {
     m.showPixelGrid = showPixelGrid_;
     m.recentsOpen = showRecentsPanel_;
     m.layersOpen = showLayersPanel_;
+    m.viewerMode = viewerMode_;
     m.isFullscreen = isFullscreen_;
     m.hasGallery = hasFolderGallery_ && doc_.frameCount() <= 1;
     m.galleryPosition = galleryPositionLabel_;
     return m;
+}
+
+ViewerBarState EditorWindow::buildViewerBarState() const noexcept {
+    ViewerBarState s;
+    s.hasDocument = !doc_.empty();
+    s.isMultiFrame = doc_.frameCount() > 1;
+    s.hasGallery = hasFolderGallery_ && !s.isMultiFrame;
+    s.isFullscreen = isFullscreen_;
+    s.zoom = viewport_.zoom();
+    if (s.isMultiFrame) {
+        s.positionLabel = std::to_wstring(doc_.activeIndex() + 1) + L" / " + std::to_wstring(doc_.frameCount());
+    } else if (s.hasGallery) {
+        s.positionLabel = galleryPositionLabel_;
+    }
+    return s;
+}
+
+void EditorWindow::handleViewerBarAction(ViewerBarActionKind act) {
+    switch (act) {
+        case ViewerBarActionKind::PrevImage:
+            if (doc_.frameCount() > 1) commands_.handleFilmstripAction(*this, {FilmstripActionKind::PrevFrame});
+            else if (hasFolderGallery_) navigateGallery(-1);
+            return;
+        case ViewerBarActionKind::NextImage:
+            if (doc_.frameCount() > 1) commands_.handleFilmstripAction(*this, {FilmstripActionKind::NextFrame});
+            else if (hasFolderGallery_) navigateGallery(1);
+            return;
+        case ViewerBarActionKind::ZoomOut: zoomStepCentered(1.0f / 1.25f); return;
+        case ViewerBarActionKind::Zoom100: resetZoom100(); return;
+        case ViewerBarActionKind::ZoomIn: zoomStepCentered(1.25f); return;
+        case ViewerBarActionKind::ZoomFit: fitCanvasToWindow(); return;
+        case ViewerBarActionKind::RotateCCW: commands_.rotateImage(*this, 3); return;
+        case ViewerBarActionKind::RotateCW: commands_.rotateImage(*this, 1); return;
+        case ViewerBarActionKind::CopyImage: commands_.copyCurrentFrame(*this); return;
+        case ViewerBarActionKind::PrintImage: commands_.printCurrentFrame(*this); return;
+        case ViewerBarActionKind::ImageInfo: commands_.showImageInfo(*this); return;
+        case ViewerBarActionKind::ToggleFullscreen: toggleFullscreen(); return;
+        case ViewerBarActionKind::EnterEditMode: setViewerMode(false); return;
+        case ViewerBarActionKind::None: return;
+    }
+}
+
+void EditorWindow::setViewerMode(bool enable) {
+    if (enable && (doc_.empty() || review_.isActive())) return;
+    if (viewerMode_ == enable) return;
+
+    if (enable) {
+        commitActiveFreeTransformIfNeeded();
+        applyOutcome(tools_.commitTextEdit(doc_));
+        menuBar_.dismiss();
+        toolbarMenu_.dismiss();
+        tools_.clearSelectionAndTransientState();
+        isBrushSizingDrag_ = false;
+        viewport_.resetTransient();
+        viewerMode_ = true;
+    } else {
+        viewerMode_ = false;
+        viewerBar_.onMouseLeave();
+        viewport_.endPan();
+        if (hwnd_ && !IsZoomed(hwnd_) && !isFullscreen_) {
+            RECT wr{};
+            if (GetWindowRect(hwnd_, &wr)) {
+                const int curW = wr.right - wr.left;
+                const int curH = wr.bottom - wr.top;
+                if (curW < kMinWindowW || curH < kMinWindowH) {
+                    SetWindowPos(
+                        hwnd_, nullptr, 0, 0,
+                        std::max(curW, kMinWindowW),
+                        std::max(curH, kMinWindowH),
+                        SWP_NOMOVE | SWP_NOZORDER);
+                }
+            }
+        }
+    }
+
+    if (!doc_.empty()) {
+        const int dw = doc_.activeFrame().displayWidth();
+        const int dh = doc_.activeFrame().displayHeight();
+        if (viewport_.isAutoFitActive()) {
+            viewport_.zoomToFit(canvasViewport(), dw, dh);
+        } else {
+            viewport_.onViewportResized(canvasViewport(), dw, dh);
+        }
+    }
+    updateWindowTitle();
+    showToast(viewerMode_
+        ? L"Clean Viewer Mode — Press E or click Edit to annotate"
+        : L"Edit Mode ON — Press Ctrl+E for Clean Viewer Mode");
+}
+
+void EditorWindow::toggleViewerMode() {
+    setViewerMode(!viewerMode_);
 }
 
 void EditorWindow::applyOutcome(const ToolEventOutcome& outcome) {
@@ -980,7 +1101,7 @@ void EditorWindow::updateWindowTitle() {
     std::wostringstream oss;
     if (review_.isActive() && review_.session()) {
         oss << L"FastSnip Review — " << review_.session()->title << L"  (" << dw << L"×" << dh << L")";
-    } else if (doc_.isExternalViewerFile()) {
+    } else if (viewerMode_) {
         oss << L"FastSnip Viewer — " << dw << L"×" << dh;
     } else {
         oss << L"FastSnip Editor — " << dw << L"×" << dh;
@@ -1016,10 +1137,14 @@ void EditorWindow::render() {
     ensureRenderTarget();
     if (!rt_) return;
 
-    const MenuBarState mbState = buildMenuBarState();
-    menuBar_.layout(static_cast<float>(clientW_), mbState);
-    const ToolbarState tbState = buildToolbarState();
-    toolbar_.layout(static_cast<float>(clientW_), tbState);
+    MenuBarState mbState{};
+    ToolbarState tbState{};
+    if (!viewerMode_) {
+        mbState = buildMenuBarState();
+        menuBar_.layout(static_cast<float>(clientW_), mbState);
+        tbState = buildToolbarState();
+        toolbar_.layout(static_cast<float>(clientW_), tbState);
+    }
     const auto& pal = EditorPalette::current();
 
     rt_->BeginDraw();
@@ -1046,19 +1171,21 @@ void EditorWindow::render() {
 
         RenderOptions ro;
         ro.drawCheckerboard = true;
-        ro.drawPixelGrid = showPixelGrid_;
+        ro.drawPixelGrid = !viewerMode_ && showPixelGrid_;
         ro.zoom = z;
-        ro.selectedAnnotationId = freeTransform_.isActive() ? std::nullopt : tools_.selectedAnnotationId();
-        ro.hiddenAnnotationId = freeTransform_.editingExistingId();
-        ro.activeDraftAnnotation = freeTransform_.isActive() ? freeTransform_.draftAnnotation() : tools_.activeDraft();
-        ro.draftAtBottomOfStack = freeTransform_.isActive() && !freeTransform_.editingExistingId().has_value();
-        ro.overrideAnnotations = (freeTransform_.isActive() && !freeTransform_.liveCompanionAnnotations().empty())
+        ro.selectedAnnotationId = (viewerMode_ || freeTransform_.isActive()) ? std::nullopt : tools_.selectedAnnotationId();
+        ro.hiddenAnnotationId = viewerMode_ ? std::nullopt : freeTransform_.editingExistingId();
+        ro.activeDraftAnnotation = viewerMode_
+            ? nullptr
+            : (freeTransform_.isActive() ? freeTransform_.draftAnnotation() : tools_.activeDraft());
+        ro.draftAtBottomOfStack = !viewerMode_ && freeTransform_.isActive() && !freeTransform_.editingExistingId().has_value();
+        ro.overrideAnnotations = (!viewerMode_ && freeTransform_.isActive() && !freeTransform_.liveCompanionAnnotations().empty())
             ? &freeTransform_.liveCompanionAnnotations()
             : nullptr;
-        ro.editingTextId = tools_.editingTextId();
-        ro.showTextCaret = tools_.caretVisible();
+        ro.editingTextId = viewerMode_ ? std::nullopt : tools_.editingTextId();
+        ro.showTextCaret = !viewerMode_ && tools_.caretVisible();
         ro.cachedEffectiveImage = cachedEffectiveImg_.isValid() ? &cachedEffectiveImg_ : nullptr;
-        ro.onionSkinOpacity = onionSkin_ ? 0.35f : 0.0f;
+        ro.onionSkinOpacity = (!viewerMode_ && onionSkin_) ? 0.35f : 0.0f;
         ro.checkerLight = pal.checkerLight;
         ro.checkerDark = pal.checkerDark;
 
@@ -1084,17 +1211,19 @@ void EditorWindow::render() {
             renderer_.renderDocument(rt_.Get(), fd, cachedFrameBmp_.Get(), cachedOnionBmp_.Get(), ro);
         }
 
-        if (review_.hasGridForFrame(doc_.activeIndex())) {
+        if (!viewerMode_ && review_.hasGridForFrame(doc_.activeIndex())) {
             review_.renderCanvasOverlays(rt_.Get(), doc_.activeIndex());
         }
-        chrome_.renderCanvasToolOverlays(rt_.Get(), fd, tools_, z);
+        if (!viewerMode_) {
+            chrome_.renderCanvasToolOverlays(rt_.Get(), fd, tools_, z);
+        }
         rt_->SetTransform(prevXform);
 
-        if (freeTransform_.isActive() || freeTransform_.isDraggingRegionPick()) {
+        if (!viewerMode_ && (freeTransform_.isActive() || freeTransform_.isDraggingRegionPick())) {
             transformOverlay_.render(rt_.Get(), freeTransform_, buildTransformViewport(), transformCaretVisible_, shiftHeld_, altHeld_, &fd);
         }
 
-        if (review_.isSplitWipeActive() && doc_.frameCount() >= 2) {
+        if (!viewerMode_ && review_.isSplitWipeActive() && doc_.frameCount() >= 2) {
             const size_t cmpIdx = review_.compareBeforeFrameIndex(doc_);
             const std::wstring leftLbl = review_.isActive()
                 ? review_.sheetLabelAt(cmpIdx)
@@ -1105,9 +1234,11 @@ void EditorWindow::render() {
             review_.renderSplitWipeOverlay(rt_.Get(), vp, currentSplitScreenX(), leftLbl, rightLbl);
         }
 
-        const EditorChromeState chromeState = buildChromeState();
-        if (!review_.isTileFlagModeForFrame(doc_.activeIndex()) && !review_.isDraggingWipe()) {
-            chrome_.renderBrushCursorOverlay(rt_.Get(), tools_, chromeState);
+        if (!viewerMode_) {
+            const EditorChromeState chromeState = buildChromeState();
+            if (!review_.isTileFlagModeForFrame(doc_.activeIndex()) && !review_.isDraggingWipe()) {
+                chrome_.renderBrushCursorOverlay(rt_.Get(), tools_, chromeState);
+            }
         }
     } else if (auto emptyFmt = d2d_.createTextFormat(14.0f, false)) {
         ComPtr<ID2D1SolidColorBrush> muted;
@@ -1119,50 +1250,67 @@ void EditorWindow::render() {
     }
     rt_->PopAxisAlignedClip();
 
-    if (showRecentsPanel_) {
-        recentsPanel_.render(rt_.Get(), recentsPanelRect());
-    }
-    if (showLayersPanel_) {
-        layersPanel_.render(
-            rt_.Get(),
-            layersPanelRect(),
-            doc_.empty() ? nullptr : &doc_.activeFrame(),
-            freeTransform_.isActive() ? freeTransform_.editingExistingId() : tools_.selectedAnnotationId());
-    }
-    toolbar_.render(rt_.Get(), tbState);
-    menuBar_.renderBar(rt_.Get(), mbState);
     const ReviewSessionSnapshot* pausedRev = activePausedReview();
-    if (review_.isActive() || pausedRev != nullptr) {
-        const auto br = reviewBannerRect();
-        review_.layoutBanner(br, doc_.frameCount(), doc_.activeIndex(), pausedRev);
-        review_.renderBanner(rt_.Get(), br, doc_.frameCount(), doc_.activeIndex(), pausedRev);
-    }
-    if (doc_.frameCount() > 1) {
-        if (review_.isPerSheetMode()) {
-            std::vector<bool> sheetNotes;
-            sheetNotes.reserve(doc_.frameCount());
-            for (size_t i = 0; i < doc_.frameCount(); ++i) {
-                sheetNotes.push_back(review_.hasSheetNoteAt(i));
-            }
-            filmstrip_.render(
-                rt_.Get(), doc_, filmstripRect(), isPlaying_, onionSkin_,
-                &review_.openSheetIndices(), &sheetNotes);
-        } else {
-            filmstrip_.render(rt_.Get(), doc_, filmstripRect(), isPlaying_, onionSkin_);
+    if (viewerMode_) {
+        if (pausedRev != nullptr) {
+            const auto br = reviewBannerRect();
+            review_.layoutBanner(br, doc_.frameCount(), doc_.activeIndex(), pausedRev);
+            review_.renderBanner(rt_.Get(), br, doc_.frameCount(), doc_.activeIndex(), pausedRev);
         }
-    }
-    const EditorChromeState chromeState = buildChromeState();
-    chrome_.renderStatusBar(rt_.Get(), doc_, tools_, chromeState);
-    chrome_.renderResizeGrip(rt_.Get(), chromeState);
-    chrome_.renderToast(rt_.Get(), chromeState);
-    if (!menuBar_.isDropdownOpen() && !toolbarMenu_.isOpen()) {
-        toolbar_.renderTooltip(rt_.Get(), static_cast<float>(clientW_));
+        const float hudTop = (pausedRev != nullptr) ? review_.bannerHeight(pausedRev) : 0.0f;
+        const ViewerBarState vbs = buildViewerBarState();
+        viewerBar_.layout(D2D1::RectF(0.0f, hudTop, static_cast<float>(clientW_), static_cast<float>(clientH_)), vbs);
+        viewerBar_.render(rt_.Get(), vbs);
+
+        const EditorChromeState chromeState = buildChromeState();
+        chrome_.renderResizeGrip(rt_.Get(), chromeState);
+        chrome_.renderToast(rt_.Get(), chromeState);
+        viewerBar_.renderTooltip(rt_.Get(), static_cast<float>(clientW_));
+    } else {
         if (showRecentsPanel_) {
-            recentsPanel_.renderTooltip(rt_.Get(), recentsPanelRect(), static_cast<float>(clientW_));
+            recentsPanel_.render(rt_.Get(), recentsPanelRect());
         }
+        if (showLayersPanel_) {
+            layersPanel_.render(
+                rt_.Get(),
+                layersPanelRect(),
+                doc_.empty() ? nullptr : &doc_.activeFrame(),
+                freeTransform_.isActive() ? freeTransform_.editingExistingId() : tools_.selectedAnnotationId());
+        }
+        toolbar_.render(rt_.Get(), tbState);
+        menuBar_.renderBar(rt_.Get(), mbState);
+        if (review_.isActive() || pausedRev != nullptr) {
+            const auto br = reviewBannerRect();
+            review_.layoutBanner(br, doc_.frameCount(), doc_.activeIndex(), pausedRev);
+            review_.renderBanner(rt_.Get(), br, doc_.frameCount(), doc_.activeIndex(), pausedRev);
+        }
+        if (doc_.frameCount() > 1) {
+            if (review_.isPerSheetMode()) {
+                std::vector<bool> sheetNotes;
+                sheetNotes.reserve(doc_.frameCount());
+                for (size_t i = 0; i < doc_.frameCount(); ++i) {
+                    sheetNotes.push_back(review_.hasSheetNoteAt(i));
+                }
+                filmstrip_.render(
+                    rt_.Get(), doc_, filmstripRect(), isPlaying_, onionSkin_,
+                    &review_.openSheetIndices(), &sheetNotes);
+            } else {
+                filmstrip_.render(rt_.Get(), doc_, filmstripRect(), isPlaying_, onionSkin_);
+            }
+        }
+        const EditorChromeState chromeState = buildChromeState();
+        chrome_.renderStatusBar(rt_.Get(), doc_, tools_, chromeState);
+        chrome_.renderResizeGrip(rt_.Get(), chromeState);
+        chrome_.renderToast(rt_.Get(), chromeState);
+        if (!menuBar_.isDropdownOpen() && !toolbarMenu_.isOpen()) {
+            toolbar_.renderTooltip(rt_.Get(), static_cast<float>(clientW_));
+            if (showRecentsPanel_) {
+                recentsPanel_.renderTooltip(rt_.Get(), recentsPanelRect(), static_cast<float>(clientW_));
+            }
+        }
+        menuBar_.renderOpenDropdown(rt_.Get());
+        toolbarMenu_.render(rt_.Get());
     }
-    menuBar_.renderOpenDropdown(rt_.Get());
-    toolbarMenu_.render(rt_.Get());
 
     if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
         invalidateBitmapCache();
@@ -1177,7 +1325,9 @@ EditorChromeState EditorWindow::buildChromeState() const noexcept {
     s.clientW = clientW_;
     s.clientH = clientH_;
     s.statusBarH = kStatusBarH;
-    s.toolbarTotalH = kChromeTopH;
+    s.toolbarTotalH = viewerMode_
+        ? ((activePausedReview() != nullptr) ? review_.bannerHeight(activePausedReview()) : 0.0f)
+        : kChromeTopH;
     s.canvasViewport = canvasViewport();
     s.zoom = viewport_.zoom();
     s.isZoomedWindow = isFullscreen_ || (hwnd_ && IsZoomed(hwnd_) != FALSE);
@@ -1633,8 +1783,8 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_CLOSE: hideAndReleaseMemory(); return 0;
         case WM_GETMINMAXINFO: {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
-            mmi->ptMinTrackSize.x = kMinWindowW;
-            mmi->ptMinTrackSize.y = kMinWindowH;
+            mmi->ptMinTrackSize.x = viewerMode_ ? 520 : kMinWindowW;
+            mmi->ptMinTrackSize.y = viewerMode_ ? 360 : kMinWindowH;
             return 0;
         }
         case WM_NCHITTEST: {
@@ -1736,6 +1886,22 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
             if (delta == 0) return 0;
 
+            if (viewerMode_) {
+                if (!doc_.empty()) {
+                    const auto vp = canvasViewport();
+                    const float ax = std::clamp(mx, vp.left, vp.right);
+                    const float ay = std::clamp(my, vp.top, vp.bottom);
+                    const float notches = static_cast<float>(delta) / static_cast<float>(WHEEL_DELTA);
+                    const float factor = std::pow(1.18f, notches);
+                    viewport_.setZoomCentered(
+                        viewport_.zoom() * factor, ax, ay, vp,
+                        doc_.activeFrame().displayWidth(),
+                        doc_.activeFrame().displayHeight());
+                    render();
+                }
+                return 0;
+            }
+
             const auto recRect = recentsPanelRect();
             const auto layRect = layersPanelRect();
             const auto filmRect = filmstripRect();
@@ -1797,6 +1963,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         case WM_RBUTTONDOWN: {
+            if (viewerMode_) return 0;
             const float mx = static_cast<float>(GET_X_LPARAM(lParam));
             const float my = static_cast<float>(GET_Y_LPARAM(lParam));
             if (menuBar_.isDropdownOpen()) {
@@ -1841,6 +2008,32 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_LBUTTONDBLCLK: {
             const float mx = static_cast<float>(GET_X_LPARAM(lParam));
             const float my = static_cast<float>(GET_Y_LPARAM(lParam));
+            if (viewerMode_) {
+                if (!doc_.empty() && !viewerBar_.isPointOverControls(mx, my)) {
+                    const auto vp = canvasViewport();
+                    if (mx >= vp.left && mx <= vp.right && my >= vp.top && my <= vp.bottom) {
+                        const int dw = doc_.activeFrame().displayWidth();
+                        const int dh = doc_.activeFrame().displayHeight();
+                        const bool fitsAt100 =
+                            (static_cast<float>(dw) <= (vp.right - vp.left - 16.0f)) &&
+                            (static_cast<float>(dh) <= (vp.bottom - vp.top - 16.0f));
+                        if (std::abs(viewport_.zoom() - 1.0f) < 0.02f) {
+                            if (fitsAt100) {
+                                viewport_.setZoomCentered(2.0f, mx, my, vp, dw, dh);
+                                render();
+                            } else {
+                                fitCanvasToWindow();
+                            }
+                        } else if (fitsAt100) {
+                            resetZoom100();
+                        } else {
+                            viewport_.setZoomCentered(1.0f, mx, my, vp, dw, dh);
+                            render();
+                        }
+                    }
+                }
+                return 0;
+            }
             if (showLayersPanel_) {
                 LayerPanelAction lAct;
                 if (layersPanel_.onDoubleClick(mx, my, layersPanelRect(), doc_.empty() ? nullptr : &doc_.activeFrame(), lAct)) {
@@ -1897,6 +2090,25 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_LBUTTONDOWN: {
             const float mx = static_cast<float>(GET_X_LPARAM(lParam));
             const float my = static_cast<float>(GET_Y_LPARAM(lParam));
+            if (viewerMode_) {
+                if (activePausedReview() != nullptr && my <= reviewBannerRect().bottom) {
+                    if (auto act = review_.onBannerMouseDown(mx, my)) {
+                        handleReviewBannerAction(*act);
+                    }
+                    return 0;
+                }
+                if (auto vAct = viewerBar_.onMouseDown(mx, my)) {
+                    if (*vAct != ViewerBarActionKind::None) {
+                        handleViewerBarAction(*vAct);
+                    }
+                    return 0;
+                }
+                if (!doc_.empty()) {
+                    viewport_.beginPan(mx, my, false);
+                    SetCapture(hwnd_);
+                }
+                return 0;
+            }
             if (toolbarMenu_.isOpen()) {
                 bool tbMenuConsumed = false;
                 if (auto tbAct = toolbarMenu_.onMouseDown(mx, my, tbMenuConsumed)) {
@@ -2064,6 +2276,17 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 render();
                 return 0;
             }
+            if (viewerMode_) {
+                const bool barChanged = viewerBar_.onMouseMove(mx, my);
+                const bool revBannerChanged = (activePausedReview() != nullptr) && review_.onBannerMouseMove(mx, my);
+                const auto vp = canvasViewport();
+                cursorInCanvas_ = (!doc_.empty() && !viewerBar_.isPointOverControls(mx, my) &&
+                                   mx >= vp.left && mx <= vp.right && my >= vp.top && my <= vp.bottom);
+                if (barChanged || revBannerChanged) render();
+                TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd_, 0};
+                TrackMouseEvent(&tme);
+                return 0;
+            }
             if (freeTransform_.isDraggingHandle() && !doc_.empty()) {
                 const bool shiftHeld = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
                 const bool altHeld = (GetKeyState(VK_MENU) & 0x8000) != 0;
@@ -2143,6 +2366,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             menuBar_.onMouseLeave();
             toolbarMenu_.onMouseLeave();
             toolbar_.onMouseLeave();
+            viewerBar_.onMouseLeave();
             recentsPanel_.onMouseLeave();
             layersPanel_.onMouseLeave();
             review_.onMouseLeave();
@@ -2150,6 +2374,13 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             render();
             return 0;
         case WM_LBUTTONUP:
+            if (viewerMode_) {
+                if (viewport_.endPan()) {
+                    ReleaseCapture();
+                    render();
+                }
+                return 0;
+            }
             if (showLayersPanel_) {
                 const bool wasDraggingLayer = layersPanel_.isDraggingReorder();
                 const float mxUp = static_cast<float>(GET_X_LPARAM(lParam));
@@ -2209,6 +2440,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             applyOutcome(tools_.onPointerUp(doc_, GetTickCount()));
             return 0;
         case WM_CHAR:
+            if (viewerMode_) return 0;
             if (freeTransform_.isEditingField()) {
                 if (freeTransform_.onChar(static_cast<wchar_t>(wParam))) {
                     transformCaretVisible_ = true;
@@ -2227,6 +2459,27 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 const float my = static_cast<float>(pt.y);
                 const auto vp = canvasViewport();
                 const bool inCanvas = (!doc_.empty() && mx >= vp.left && mx <= vp.right && my >= vp.top && my <= vp.bottom);
+
+                if (viewerMode_) {
+                    if (viewport_.isPanning()) {
+                        SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
+                        return TRUE;
+                    }
+                    if (auto vAct = viewerBar_.onMouseDown(mx, my)) {
+                        SetCursor(LoadCursorW(nullptr, (*vAct != ViewerBarActionKind::None) ? IDC_HAND : IDC_ARROW));
+                        return TRUE;
+                    }
+                    if (inCanvas && !doc_.empty()) {
+                        const float imgScreenW = static_cast<float>(doc_.activeFrame().displayWidth()) * viewport_.zoom();
+                        const float imgScreenH = static_cast<float>(doc_.activeFrame().displayHeight()) * viewport_.zoom();
+                        const bool scrollable = (imgScreenW > (vp.right - vp.left) + 1.0f) ||
+                                                (imgScreenH > (vp.bottom - vp.top) + 1.0f);
+                        SetCursor(LoadCursorW(nullptr, scrollable ? IDC_SIZEALL : IDC_ARROW));
+                        return TRUE;
+                    }
+                    SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+                    return TRUE;
+                }
 
                 if (review_.isDraggingWipe() ||
                     (inCanvas && review_.isSplitWipeActive() && doc_.frameCount() >= 2 &&
@@ -2323,7 +2576,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (syncModifierStates()) render();
                 return 0;
             }
-            if (wParam == VK_SPACE) {
+            if (!viewerMode_ && wParam == VK_SPACE) {
                 const bool wasDown = viewport_.isSpaceDown();
                 if (viewport_.releaseSpace() && doc_.frameCount() > 1 && !tools_.editingTextId().has_value()) {
                     if (doc_.frameCount() == 2 && !review_.isSplitWipeActive()) {
@@ -2364,7 +2617,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             const bool ctrl = ctrlHeld_;
             const bool shift = shiftHeld_;
             const bool alt = altHeld_;
-            if (wParam == VK_SPACE && !tools_.editingTextId().has_value() && !freeTransform_.isEditingField()) {
+            if (!viewerMode_ && wParam == VK_SPACE && !tools_.editingTextId().has_value() && !freeTransform_.isEditingField()) {
                 const bool wasDown = viewport_.isSpaceDown();
                 viewport_.setSpaceDown();
                 if (!wasDown) render();
@@ -2401,7 +2654,7 @@ LRESULT EditorWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                     return 0;
                 }
             }
-            if (!tools_.editingTextId().has_value()) {
+            if (!viewerMode_ && !tools_.editingTextId().has_value()) {
                 if (review_.isActive() && ctrl && (wParam == VK_RETURN || (wParam == 'S' && !shift))) {
                     if (wParam == VK_RETURN && shift) {
                         requestApproveActiveReview();

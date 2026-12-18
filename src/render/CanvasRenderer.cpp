@@ -214,18 +214,36 @@ void CanvasRenderer::drawCheckerboard(
     float cellSize,
     D2D1_COLOR_F lightCol,
     D2D1_COLOR_F darkCol) const {
-    ComPtr<ID2D1SolidColorBrush> lightBrush, darkBrush;
-    rt->CreateSolidColorBrush(lightCol, &lightBrush);
-    rt->CreateSolidColorBrush(darkCol, &darkBrush);
-
-    rt->FillRectangle(D2D1::RectF(0.0f, 0.0f, w, h), darkBrush.Get());
     const float step = std::max(6.0f, cellSize);
-    for (float y = 0.0f; y < h; y += step) {
-        const int rowIdx = static_cast<int>(y / step);
-        for (float x = (rowIdx % 2) * step; x < w; x += step * 2.0f) {
-            rt->FillRectangle(D2D1::RectF(x, y, std::min(x + step, w), std::min(y + step, h)), lightBrush.Get());
+    auto toByte = [](float c) noexcept -> uint8_t {
+        return static_cast<uint8_t>(std::clamp(std::round(c * 255.0f), 0.0f, 255.0f));
+    };
+    const uint8_t lB = toByte(lightCol.b), lG = toByte(lightCol.g), lR = toByte(lightCol.r);
+    const uint8_t dB = toByte(darkCol.b), dG = toByte(darkCol.g), dR = toByte(darkCol.r);
+    const uint8_t tilePixels[16] = {
+        lB, lG, lR, 255,   dB, dG, dR, 255,
+        dB, dG, dR, 255,   lB, lG, lR, 255,
+    };
+
+    ComPtr<ID2D1Bitmap> tileBmp;
+    const D2D1_BITMAP_PROPERTIES bmpProps = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    if (SUCCEEDED(rt->CreateBitmap(D2D1::SizeU(2, 2), tilePixels, 8, bmpProps, &tileBmp)) && tileBmp) {
+        ComPtr<ID2D1BitmapBrush> brush;
+        const D2D1_BITMAP_BRUSH_PROPERTIES brushProps = D2D1::BitmapBrushProperties(
+            D2D1_EXTEND_MODE_WRAP,
+            D2D1_EXTEND_MODE_WRAP,
+            D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+        if (SUCCEEDED(rt->CreateBitmapBrush(tileBmp.Get(), brushProps, &brush)) && brush) {
+            brush->SetTransform(D2D1::Matrix3x2F::Scale(step, step));
+            rt->FillRectangle(D2D1::RectF(0.0f, 0.0f, w, h), brush.Get());
+            return;
         }
     }
+
+    ComPtr<ID2D1SolidColorBrush> darkBrush;
+    rt->CreateSolidColorBrush(darkCol, &darkBrush);
+    rt->FillRectangle(D2D1::RectF(0.0f, 0.0f, w, h), darkBrush.Get());
 }
 
 void CanvasRenderer::renderDocument(

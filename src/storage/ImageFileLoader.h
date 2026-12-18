@@ -13,7 +13,8 @@ namespace fastsnip {
 // High-speed native WIC image decoder for Windows image viewer mode:
 //   - Supports PNG, JPG/JPEG/JFIF, BMP, GIF (with multi-frame canvas compositing),
 //     WebP, TIFF, ICO, WDP/HDP, AVIF, and HEIC (whenever installed WIC codecs exist).
-//   - Automatically applies EXIF Orientation (values 1..8) via IWICBitmapFlipRotator.
+//   - Decodes sequentially in a single pass and applies EXIF Orientation (1..8) via
+//     L1-cache-tiled in-memory transforms (avoiding WIC's O(W*H) JPEG re-decode stall).
 //   - Extracts rich ImageMetadata (format, file size, DPI, EXIF camera/date/ISO/shutter/aperture/focal length).
 class ImageFileLoader {
 public:
@@ -25,6 +26,9 @@ public:
 
     // Maps EXIF Orientation tag (1..8) to WICBitmapTransformOptions (rotation applied before flip).
     static WICBitmapTransformOptions wicTransformForExifOrientation(int exifOrientation) noexcept;
+
+    // Fast L1-cache-tiled in-memory EXIF Orientation (1..8) transform on a 32-bit BGRA FrameBuffer.
+    static FrameBuffer applyExifOrientation(const FrameBuffer& src, int exifOrientation);
 
     // Human-readable format name for a WIC container GUID or extension fallback.
     static std::wstring formatNameForContainer(const GUID& containerGuid, const std::wstring& filePath);

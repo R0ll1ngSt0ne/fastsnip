@@ -4,6 +4,7 @@
 #include "storage/LayeredDocumentIO.h"
 #include "ui/EditorDialogs.h"
 #include "ui/EditorFeatureDialogs.h"
+#include "ui/PrintPreviewDialog.h"
 
 #include <algorithm>
 #include <cwctype>
@@ -678,7 +679,13 @@ void EditorCommandController::printCurrentFrame(IEditorCommandHost& host) {
     const std::wstring jobName = host.backedFilePath().empty()
         ? L"FastSnip Image"
         : std::filesystem::path(host.backedFilePath()).filename().wstring();
-    const PrintOutcome res = PrintService::printFrame(host.editorHwnd(), d2d_, doc.activeFrame(), jobName);
+    const PrintOutcome res = PrintPreviewDialog::showAndPrint(
+        host.editorHwnd(),
+        d2d_,
+        doc.activeFrame(),
+        static_cast<float>(doc.metadata().dpiX),
+        static_cast<float>(doc.metadata().dpiY),
+        jobName);
     if (res == PrintOutcome::Printed) {
         host.showStatusToast(L"Sent to printer");
     } else if (res == PrintOutcome::Failed) {

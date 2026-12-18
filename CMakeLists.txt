@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(FASTSNIP_VERSION "2.2.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
+set(FASTSNIP_VERSION "2.2.1" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
 project(FastSnip VERSION ${FASTSNIP_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -66,6 +66,7 @@ target_link_libraries(fastsnip_engine PUBLIC
     comdlg32
     shlwapi
     winhttp
+    winspool
 )
 
 # Configure Windows version info & application icon resource
@@ -94,6 +95,7 @@ add_executable(FastSnip WIN32
     src/ui/EditorDialogs.cpp
     src/ui/ScaleSliderControl.cpp
     src/ui/EditorFeatureDialogs.cpp
+    src/ui/PrintPreviewDialog.cpp
     src/ui/EditorChromeRenderer.cpp
     src/ui/EditorCommandController.cpp
     src/ui/EditorDocumentHistory.cpp
@@ -124,6 +126,7 @@ target_link_libraries(FastSnip PRIVATE
     dwmapi
     shell32
     comdlg32
+    comctl32
     advapi32
     shlwapi
     uxtheme
@@ -174,6 +177,7 @@ add_executable(fastsnip_tests
     src/ui/EditorDialogs.cpp
     src/ui/ScaleSliderControl.cpp
     src/ui/EditorFeatureDialogs.cpp
+    src/ui/PrintPreviewDialog.cpp
     src/ui/EditorChromeRenderer.cpp
     src/ui/EditorCommandController.cpp
     src/ui/EditorDocumentHistory.cpp
@@ -218,6 +222,6 @@ add_executable(fastsnip_tests
     tests/test_free_transform_and_toolbar_config.cpp
     tests/test_annotation_transform_and_layers.cpp
 )
-target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine dwmapi shell32 comdlg32 advapi32 shlwapi uxtheme)
+target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine dwmapi shell32 comdlg32 comctl32 advapi32 shlwapi uxtheme)
 add_dependencies(fastsnip_tests FastSnipShellExt)
 add_test(NAME FastSnipUnitTests COMMAND fastsnip_tests)

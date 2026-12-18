@@ -35,6 +35,9 @@ struct IEditorCommandHost {
     virtual void requestOpenDocumentPath(const std::wstring& path) = 0;
     virtual void loadPastedDocument(CaptureDocument doc) = 0;
     virtual void hideEditorWindow() = 0;
+    virtual bool isViewerMode() const noexcept = 0;
+    virtual void setViewerMode(bool enable) = 0;
+    virtual void toggleViewerMode() = 0;
     virtual void toggleFullscreen() = 0;
     virtual bool isFullscreen() const noexcept = 0;
     virtual bool hasFolderGallery() const noexcept = 0;

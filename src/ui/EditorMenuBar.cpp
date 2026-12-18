@@ -192,6 +192,7 @@ void EditorMenuBar::layout(float windowWidth, const MenuBarState& s) {
             makeItem(L"Pixel Grid (≥400%)", L"G", MenuActionKind::TogglePixelGrid, IconId::Grid, s.hasDocument, s.showPixelGrid),
             makeItem(L"Recents Sidebar", L"Ctrl+R", MenuActionKind::ToggleRecents, IconId::Recents, true, s.recentsOpen),
             makeItem(L"Layers Panel", L"Ctrl+L", MenuActionKind::ToggleLayers, IconId::Layers, true, s.layersOpen),
+            makeItem(L"Clean Viewer Mode", L"Ctrl+E", MenuActionKind::ToggleViewerMode, IconId::Eye, s.hasDocument, s.viewerMode),
             makeItem(L"Fullscreen", L"F11", MenuActionKind::ToggleFullscreen, IconId::Fullscreen, true, s.isFullscreen),
             makeSep(),
             makeItem(L"Previous Image", L"Left", MenuActionKind::PrevGalleryImage, IconId::ArrowLeft, s.hasGallery),

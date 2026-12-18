@@ -5,9 +5,11 @@
 #include "render/PrintService.h"
 #include "storage/FolderGalleryService.h"
 #include "storage/ImageFileLoader.h"
+#include "ui/EditorCommandController.h"
 #include "ui/EditorFeatureDialogs.h"
 #include "ui/EditorMenuBar.h"
 #include "ui/EditorToolbar.h"
+#include "ui/ViewerOverlayBar.h"
 
 #include <chrono>
 #include <cmath>
@@ -352,6 +354,214 @@ void testExifOrientationExactParityAndFastJpegDecode() {
     fs::remove(jpgPath, ec);
 }
 
+void testViewerOverlayBarLayoutAndMenuToggle() {
+    D2DContext d2d;
+    CHECK(d2d.initialize());
+
+    // 1. EditorMenuBar View dropdown includes Clean Viewer Mode (Ctrl+E) single-line with vector icon
+    EditorMenuBar bar(d2d);
+    MenuBarState ms;
+    ms.hasDocument = true;
+    ms.hasGallery = true;
+    ms.viewerMode = false;
+    ms.galleryPosition = L"255 / 1389";
+    bar.layout(1200.0f, ms);
+    const auto viewRect = bar.topMenuRect(3);
+    bool consumed = false;
+    bar.onMouseDown((viewRect.left + viewRect.right) * 0.5f, (viewRect.top + viewRect.bottom) * 0.5f, consumed);
+    CHECK(consumed && bar.isDropdownOpen() && bar.openMenuIndex() == 3);
+    CHECK(bar.hasDropdownAction(MenuActionKind::ToggleViewerMode));
+    CHECK(bar.allOpenMenuItemsFitSingleLine());
+    CHECK(bar.allOpenMenuItemsHaveIcons());
+
+    // 2. ViewerOverlayBar without gallery hides Prev/Next but keeps Zoom, Rotate, Copy, Print, Info, Fullscreen, Edit
+    ViewerOverlayBar vbar(d2d);
+    ViewerBarState vs;
+    vs.hasDocument = true;
+    vs.hasGallery = false;
+    vs.isMultiFrame = false;
+    vs.zoom = 1.0f;
+    const D2D1_RECT_F vp = D2D1::RectF(0.0f, 0.0f, 1280.0f, 760.0f);
+    vbar.layout(vp, vs);
+    CHECK(!vbar.hasAction(ViewerBarActionKind::PrevImage));
+    CHECK(!vbar.hasAction(ViewerBarActionKind::NextImage));
+    CHECK(vbar.hasAction(ViewerBarActionKind::ZoomOut));
+    CHECK(vbar.hasAction(ViewerBarActionKind::Zoom100));
+    CHECK(vbar.hasAction(ViewerBarActionKind::ZoomIn));
+    CHECK(vbar.hasAction(ViewerBarActionKind::ZoomFit));
+    CHECK(vbar.hasAction(ViewerBarActionKind::RotateCW));
+    CHECK(vbar.hasAction(ViewerBarActionKind::CopyImage));
+    CHECK(vbar.hasAction(ViewerBarActionKind::PrintImage));
+    CHECK(vbar.hasAction(ViewerBarActionKind::ImageInfo));
+    CHECK(vbar.hasAction(ViewerBarActionKind::ToggleFullscreen));
+    CHECK(vbar.hasAction(ViewerBarActionKind::EnterEditMode));
+
+    const auto editRc = vbar.rectForAction(ViewerBarActionKind::EnterEditMode);
+    const auto editAct = vbar.onMouseDown((editRc.left + editRc.right) * 0.5f, (editRc.top + editRc.bottom) * 0.5f);
+    CHECK(editAct.has_value() && *editAct == ViewerBarActionKind::EnterEditMode);
+    CHECK(!vbar.onMouseDown(400.0f, 200.0f).has_value()); // Open canvas area passes through for panning
+
+    // 3. With folder gallery active: edge chevrons + Prev/Next controls work and render in both Dark & Light themes
+    vs.hasGallery = true;
+    vs.positionLabel = L"255 / 1389";
+    vbar.layout(vp, vs);
+    CHECK(vbar.hasAction(ViewerBarActionKind::PrevImage));
+    CHECK(vbar.hasAction(ViewerBarActionKind::NextImage));
+
+    const auto leftHit = vbar.onMouseDown(26.0f, 350.0f);
+    const auto rightHit = vbar.onMouseDown(1254.0f, 350.0f);
+    CHECK(leftHit.has_value() && *leftHit == ViewerBarActionKind::PrevImage);
+    CHECK(rightHit.has_value() && *rightHit == ViewerBarActionKind::NextImage);
+    CHECK(vbar.isPointOverControls(26.0f, 350.0f));
+    CHECK(!vbar.isPointOverControls(640.0f, 300.0f));
+
+    // Render bar + hover tooltip cleanly in Dark and Light themes
+    vbar.onMouseMove((editRc.left + editRc.right) * 0.5f, (editRc.top + editRc.bottom) * 0.5f);
+    ComPtr<IWICBitmap> bmp;
+    CHECK(SUCCEEDED(d2d.wicFactory()->CreateBitmap(1280, 760, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand, &bmp)));
+    ComPtr<ID2D1RenderTarget> rt;
+    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    CHECK(SUCCEEDED(d2d.d2dFactory()->CreateWicBitmapRenderTarget(bmp.Get(), props, &rt)));
+    for (ThemeMode m : {ThemeMode::Dark, ThemeMode::Light}) {
+        EditorPalette::setActiveThemeMode(m);
+        rt->BeginDraw();
+        rt->Clear(EditorPalette::current().windowBg);
+        vbar.render(rt.Get(), vs);
+        vbar.renderTooltip(rt.Get(), 1280.0f);
+        CHECK(SUCCEEDED(rt->EndDraw()));
+    }
+    EditorPalette::setActiveThemeMode(ThemeMode::System);
+}
+
+void testCleanViewerModeKeyboardRouting() {
+    D2DContext d2d;
+    CHECK(d2d.initialize());
+
+    struct MockHost final : IEditorCommandHost {
+        explicit MockHost(D2DContext& ctx) : film(ctx) {}
+        CaptureDocument doc;
+        CanvasToolController toolsCtrl;
+        FilmstripBar film;
+        std::wstring backedPath;
+        uint64_t saveSig = 0;
+        bool viewer = true;
+        bool fullscreen = false;
+        bool gallery = true;
+        bool hidden = false;
+        int lastGalleryDelta = 0;
+        int galleryNavCount = 0;
+        int fitCount = 0;
+        int zoom100Count = 0;
+        float lastZoomFactor = 1.0f;
+
+        HWND editorHwnd() const noexcept override { return nullptr; }
+        CaptureDocument& document() noexcept override { return doc; }
+        CanvasToolController& tools() noexcept override { return toolsCtrl; }
+        FilmstripBar& filmstrip() noexcept override { return film; }
+        std::wstring& backedFilePath() noexcept override { return backedPath; }
+        uint64_t& lastManualSaveSignature() noexcept override { return saveSig; }
+        bool toggleRecentsPanel() override { return false; }
+        bool toggleLayersPanel() override { return false; }
+        void openSettingsDialog() override {}
+        void requestNewCapture() override {}
+        void requestCheckUpdates() override {}
+        void requestOpenDocumentPath(const std::wstring&) override {}
+        void loadPastedDocument(CaptureDocument) override {}
+        void hideEditorWindow() override { hidden = true; }
+        bool isViewerMode() const noexcept override { return viewer; }
+        void setViewerMode(bool enable) override { viewer = enable; }
+        void toggleViewerMode() override { viewer = !viewer; }
+        void toggleFullscreen() override { fullscreen = !fullscreen; }
+        bool isFullscreen() const noexcept override { return fullscreen; }
+        bool hasFolderGallery() const noexcept override { return gallery; }
+        void navigateGallery(int delta) override { lastGalleryDelta = delta; ++galleryNavCount; }
+        std::wstring appVersionString() const override { return L"2.2.0"; }
+        void applyToolOutcome(const ToolEventOutcome&) override {}
+        void invalidateCanvasCache() override {}
+        void clearOnionSkinCache() override {}
+        void refreshWindowTitle() override {}
+        void triggerRepaint() override {}
+        void showStatusToast(const std::wstring&) override {}
+        void flashBrushSizeHud() override {}
+        void zoomStepCentered(float factor) override { lastZoomFactor = factor; }
+        void resetZoom100() override { ++zoom100Count; }
+        void fitCanvasToWindow() override { ++fitCount; }
+        void togglePixelGrid() override {}
+        void toggleOnionSkin() override {}
+        void togglePlayback() override {}
+        void syncPlaybackTimer() override {}
+        void setSpacePanHeld(bool) override {}
+        bool tryUndoDocumentSwap() override { return false; }
+        bool tryRedoDocumentSwap() override { return false; }
+        bool tryResumePausedReview() override { return false; }
+        void startFreeTransform(bool) override {}
+        void handleFreeTransformToolbarAction(ToolbarActionKind) override {}
+        bool commitActiveFreeTransformIfNeeded() override { return false; }
+        bool cancelActiveFreeTransform() override { return false; }
+        bool isFreeTransformActive() const noexcept override { return false; }
+    };
+
+    MockHost host(d2d);
+    FrameBuffer fb;
+    fb.allocate(100, 80);
+    fb.clear(20, 40, 60, 255);
+    host.doc.loadFrames({fb}, 30);
+    host.doc.mutableMetadata().isExternalViewerFile = true;
+
+    EditorCommandController ctrl(d2d);
+
+    // 1. In Clean Viewer Mode, drawing tool keys are suppressed
+    const ToolKind initialTool = host.toolsCtrl.activeTool();
+    for (WPARAM k : {WPARAM('V'), WPARAM('A'), WPARAM('P'), WPARAM('R'), WPARAM('X'), WPARAM('C'), WPARAM('S')}) {
+        ctrl.handleKeyDown(host, k, false, false, false);
+        CHECK(host.toolsCtrl.activeTool() == initialTool);
+    }
+
+    // 2. Photo browsing shortcuts (Right/Left/PageDown/PageUp/Space/Backspace/Home/End)
+    ctrl.handleKeyDown(host, VK_RIGHT, false, false, false);
+    CHECK(host.lastGalleryDelta == 1 && host.galleryNavCount == 1);
+    ctrl.handleKeyDown(host, VK_LEFT, false, false, false);
+    CHECK(host.lastGalleryDelta == -1 && host.galleryNavCount == 2);
+    ctrl.handleKeyDown(host, VK_NEXT, false, false, false);
+    CHECK(host.lastGalleryDelta == 1 && host.galleryNavCount == 3);
+    ctrl.handleKeyDown(host, VK_PRIOR, false, false, false);
+    CHECK(host.lastGalleryDelta == -1 && host.galleryNavCount == 4);
+    ctrl.handleKeyDown(host, VK_SPACE, false, false, false);
+    CHECK(host.lastGalleryDelta == 1 && host.galleryNavCount == 5);
+    ctrl.handleKeyDown(host, VK_BACK, false, false, false);
+    CHECK(host.lastGalleryDelta == -1 && host.galleryNavCount == 6);
+    ctrl.handleKeyDown(host, VK_HOME, false, false, false);
+    CHECK(host.lastGalleryDelta == -2 && host.galleryNavCount == 7);
+    ctrl.handleKeyDown(host, VK_END, false, false, false);
+    CHECK(host.lastGalleryDelta == 2 && host.galleryNavCount == 8);
+
+    // 3. Zoom & Fullscreen & Esc in Viewer Mode
+    ctrl.handleKeyDown(host, '0', false, false, false);
+    CHECK(host.fitCount == 1);
+    ctrl.handleKeyDown(host, '1', false, false, false);
+    CHECK(host.zoom100Count == 1);
+    ctrl.handleKeyDown(host, VK_OEM_PLUS, false, false, false);
+    CHECK(host.lastZoomFactor > 1.0f);
+    ctrl.handleKeyDown(host, VK_F11, false, false, false);
+    CHECK(host.fullscreen);
+    ctrl.handleKeyDown(host, VK_ESCAPE, false, false, false);
+    CHECK(!host.fullscreen && !host.hidden);
+
+    // 4. Press 'E' -> switches ON Edit Mode; now 'P' selects Pen tool; Ctrl+E returns to Viewer Mode
+    ctrl.handleKeyDown(host, 'E', false, false, false);
+    CHECK(!host.viewer);
+    ctrl.handleKeyDown(host, 'P', false, false, false);
+    CHECK(host.toolsCtrl.activeTool() == ToolKind::Pen);
+    ctrl.handleKeyDown(host, 'E', true, false, false);
+    CHECK(host.viewer);
+
+    // 5. Esc closes Viewer window when not fullscreen
+    ctrl.handleKeyDown(host, VK_ESCAPE, false, false, false);
+    CHECK(host.hidden);
+}
+
 struct Registrar {
     Registrar() {
         fastsnip_test::registerTest("ImageFileLoader EXIF orientation & animated GIF round-trip", testExifMappingAndAnimatedGifRoundTrip);
@@ -359,6 +569,8 @@ struct Registrar {
         fastsnip_test::registerTest("FolderGalleryService natural sort & bounded prefetch", testFolderGalleryNaturalSortAndPrefetch);
         fastsnip_test::registerTest("PrintService fit layout & EditorFeatureDialogs formatters", testPrintFitPlacementAndFeatureDialogsHelpers);
         fastsnip_test::registerTest("EditorMenuBar, CloneStamp toolbar & ImageViewerRegistry", testMenuBarCloneToolbarAndViewerRegistry);
+        fastsnip_test::registerTest("ViewerOverlayBar layout, hit-testing, Light/Dark render & View menu toggle", testViewerOverlayBarLayoutAndMenuToggle);
+        fastsnip_test::registerTest("Clean Photo Viewer Mode keyboard routing & on-demand Edit toggle", testCleanViewerModeKeyboardRouting);
     }
 } gReg;
 

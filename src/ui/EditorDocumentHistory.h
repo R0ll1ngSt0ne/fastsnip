@@ -33,6 +33,7 @@ struct EditorDocumentSnapshot {
     uint64_t initialRevisionSig = 0;
     uint64_t lastManualSaveSig = 0;
     bool showRecentsPanel = true;
+    bool viewerMode = false;
     std::optional<ReviewSessionSnapshot> review;
 
     bool hasReview() const noexcept { return review.has_value(); }

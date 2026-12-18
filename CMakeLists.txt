@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(FASTSNIP_VERSION "2.1.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
+set(FASTSNIP_VERSION "2.2.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
 project(FastSnip VERSION ${FASTSNIP_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -105,6 +105,7 @@ add_executable(FastSnip WIN32
     src/ui/ReviewOverlayController.cpp
     src/ui/EditorMenuBar.cpp
     src/ui/EditorToolbar.cpp
+    src/ui/ViewerOverlayBar.cpp
     src/ui/ToolbarContextMenu.cpp
     src/ui/FilmstripBar.cpp
     src/ui/RecentCapturesPanel.cpp
@@ -174,10 +175,12 @@ add_executable(fastsnip_tests
     src/ui/ScaleSliderControl.cpp
     src/ui/EditorFeatureDialogs.cpp
     src/ui/EditorChromeRenderer.cpp
+    src/ui/EditorCommandController.cpp
     src/ui/EditorDocumentHistory.cpp
     src/ui/EditorViewport.cpp
     src/ui/EditorMenuBar.cpp
     src/ui/EditorToolbar.cpp
+    src/ui/ViewerOverlayBar.cpp
     src/ui/ToolbarContextMenu.cpp
     src/ui/RecentCapturesPanel.cpp
     src/ui/LayersPanel.cpp

@@ -10,6 +10,7 @@
 #include "ui/EditorTheme.h"
 #include "ui/pdf/PdfNavigationSidebar.h"
 #include "ui/pdf/PdfReaderChrome.h"
+#include "ui/pdf/PdfSearchBar.h"
 
 #include <cmath>
 #include <filesystem>
@@ -168,11 +169,44 @@ void testPdfChromeAndThemeRenderInLightAndDark() {
     CHECK(chrome.hasAction(PdfChromeActionKind::ToggleFullscreen));
     CHECK(chrome.hasAction(PdfChromeActionKind::GoToPage));
 
-    // Render top bar in both Light and Dark themes onto WIC offscreen bitmap
+    // Render top bar in both Light and Dark themes onto WIC offscreen bitmap and verify
+    // active toggle buttons (ToggleSidebar & FitWidth) render crisp high-contrast white foregrounds.
     state.isFullscreen = false;
+    state.sidebarOpen = true;
+    state.zoomMode = PdfZoomMode::FitWidth;
     chrome.layout(1200.0f, 800.0f, state);
+    const D2D1_RECT_F activeSidebarRc = chrome.rectForAction(PdfChromeActionKind::ToggleSidebar);
+    const D2D1_RECT_F activeFitWidthRc = chrome.rectForAction(PdfChromeActionKind::FitWidth);
+
+    auto countBrightPixels = [](IWICBitmap* bmp, D2D1_RECT_F rc) -> int {
+        const int x0 = std::max(0, static_cast<int>(std::floor(rc.left)) + 2);
+        const int y0 = std::max(0, static_cast<int>(std::floor(rc.top)) + 2);
+        const int x1 = std::max(x0 + 1, static_cast<int>(std::ceil(rc.right)) - 2);
+        const int y1 = std::max(y0 + 1, static_cast<int>(std::ceil(rc.bottom)) - 2);
+        WICRect wr{x0, y0, x1 - x0, y1 - y0};
+        ComPtr<IWICBitmapLock> lock;
+        CHECK(SUCCEEDED(bmp->Lock(&wr, WICBitmapLockRead, &lock)));
+        UINT stride = 0, sz = 0;
+        BYTE* data = nullptr;
+        CHECK(SUCCEEDED(lock->GetStride(&stride)));
+        CHECK(SUCCEEDED(lock->GetDataPointer(&sz, &data)));
+        int bright = 0;
+        for (int y = 0; y < wr.Height; ++y) {
+            const BYTE* row = data + static_cast<size_t>(y) * stride;
+            for (int x = 0; x < wr.Width; ++x) {
+                const int b = row[x * 4 + 0];
+                const int g = row[x * 4 + 1];
+                const int r = row[x * 4 + 2];
+                if (r > 200 && g > 200 && b > 200) ++bright;
+            }
+        }
+        return bright;
+    };
+
     for (ThemeMode mode : {ThemeMode::Light, ThemeMode::Dark}) {
         EditorPalette::setActiveThemeMode(mode);
+        CHECK(EditorPalette::contrastRatio(EditorPalette::current().textOnAccent, EditorPalette::current().btnActive) >= 4.5f);
+
         ComPtr<IWICBitmap> wicBmp;
         CHECK(SUCCEEDED(d2d.wicFactory()->CreateBitmap(1200, 64, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand, &wicBmp)));
         ComPtr<ID2D1RenderTarget> rt;
@@ -183,8 +217,46 @@ void testPdfChromeAndThemeRenderInLightAndDark() {
         rt->Clear(EditorPalette::current().windowBg);
         chrome.render(rt.Get(), 1200.0f, 800.0f, state);
         CHECK(SUCCEEDED(rt->EndDraw()));
+
+        // Regression guard: active toggle icons MUST draw bright white strokes over pal.btnActive (not blue-on-blue!).
+        CHECK(countBrightPixels(wicBmp.Get(), activeSidebarRc) >= 12);
+        CHECK(countBrightPixels(wicBmp.Get(), activeFitWidthRc) >= 12);
+
+        // Also verify PdfSearchBar active Aa / W chips draw crisp white text over pal.btnActive in both themes.
+        PdfSearchBar searchBar(d2d);
+        const D2D1_RECT_F vp = D2D1::RectF(0.0f, 0.0f, 800.0f, 100.0f);
+        searchBar.open(vp);
+        // Click MatchCase and WholeWord chips to activate both
+        const float barRight = vp.right - 16.0f;
+        const float btnMidY = vp.top + 10.0f + PdfSearchBar::kBarH * 0.5f;
+        CHECK(searchBar.onMouseDown(barRight - 6.0f - 118.0f, btnMidY));
+        CHECK(searchBar.onMouseDown(barRight - 6.0f - 92.0f, btnMidY));
+        CHECK(searchBar.matchCase() && searchBar.wholeWord());
+
+        ComPtr<IWICBitmap> sbBmp;
+        CHECK(SUCCEEDED(d2d.wicFactory()->CreateBitmap(800, 100, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand, &sbBmp)));
+        ComPtr<ID2D1RenderTarget> sbRt;
+        CHECK(SUCCEEDED(d2d.d2dFactory()->CreateWicBitmapRenderTarget(sbBmp.Get(), props, &sbRt)));
+        sbRt->BeginDraw();
+        sbRt->Clear(EditorPalette::current().windowBg);
+        searchBar.render(sbRt.Get());
+        CHECK(SUCCEEDED(sbRt->EndDraw()));
+        const D2D1_RECT_F aaRc = D2D1::RectF(barRight - 6.0f - 130.0f, vp.top + 17.0f, barRight - 6.0f - 106.0f, vp.top + 43.0f);
+        CHECK(countBrightPixels(sbBmp.Get(), aaRc) >= 8);
     }
     EditorPalette::setActiveThemeMode(ThemeMode::System);
+
+    // PDF metadata displayTitle sanitization (prevents literal "" — file.pdf in window title bar)
+    PdfMetadata meta{};
+    meta.fileName = L"Insurance contract.pdf";
+    meta.title = L"\"\"";
+    CHECK(meta.displayTitle() == L"Insurance contract.pdf");
+    meta.title = L"  ''  ";
+    CHECK(meta.displayTitle() == L"Insurance contract.pdf");
+    meta.title = L"Insurance contract";
+    CHECK(meta.displayTitle() == L"Insurance contract.pdf");
+    meta.title = L"\"Policy Overview\"";
+    CHECK(meta.displayTitle() == L"Policy Overview — Insurance contract.pdf");
 
     // Tile grid helper math
     auto tiles = PdfTileCache::computeVisibleTilesForPage(0, 1200, 1600, 0, 0, 1200, 1600, 0, false);

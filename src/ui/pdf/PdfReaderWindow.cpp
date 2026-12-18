@@ -286,7 +286,7 @@ void PdfReaderWindow::refreshWindowTitle() {
         return;
     }
     const auto& meta = doc_.metadata();
-    const std::wstring name = !meta.title.empty() ? (meta.title + L" — " + meta.fileName) : meta.fileName;
+    const std::wstring name = meta.displayTitle();
     const D2D1_RECT_F vp = viewportRect();
     const int pg = layout_.currentPageIndex(vp.bottom - vp.top) + 1;
     const std::wstring title = name + L"  [" + std::to_wstring(pg) + L"/" + std::to_wstring(doc_.pageCount()) + L"] — FastSnip";

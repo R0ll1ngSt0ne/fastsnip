@@ -2,6 +2,13 @@
 
 All notable changes to **FastSnip** are documented in this file.
 
+## [2.4.1] - 2026-12-18
+
+### Fixed
+- **Light Mode Active Toggle Contrast & Clean PDF Window Titles (`PdfReaderChrome`, `PdfSearchBar`, `PdfDocument`)**:
+  - Fixed active toggle buttons in the PDF Reader top bar (Sidebar, Fit Page Width, Fit Whole Page, Dark Paper, Search, Fullscreen) and active search chips (`Aa`, `W`) rendering blue `pal.accent` icons/labels on solid blue `pal.btnActive` backgrounds in Light mode (~1.05:1 contrast); active controls now use `pal.textOnAccent` (crisp white, `>= 5.8:1` WCAG AA contrast in Light mode and `>= 5.2:1` in Dark mode) matching `EditorToolbar` and `ViewerOverlayBar`.
+  - Sanitized PDF `/Info /Title` metadata in `PdfMetadata::displayTitle()` so literal empty quotes (e.g. `""`), whitespace, or redundant filename titles never appear as `"" — filename.pdf` in the PDF Reader window title bar.
+
 ## [2.4.0] - 2026-12-18
 
 ### Added

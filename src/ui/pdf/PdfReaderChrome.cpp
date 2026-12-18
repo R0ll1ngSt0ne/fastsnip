@@ -179,7 +179,7 @@ void PdfReaderChrome::render(ID2D1RenderTarget* rt, float windowW, float /*windo
 
     const UiPalette& pal = EditorPalette::current();
     ComPtr<ID2D1SolidColorBrush> bgBrush, pillBrush, shadowBrush, borderBrush, subtleBrush,
-        btnHoverBrush, btnActiveBrush, primaryBrush, primaryHoverBrush, textBrush, mutedBrush, onAccentBrush, accentBrush;
+        btnHoverBrush, btnActiveBrush, primaryBrush, primaryHoverBrush, textBrush, mutedBrush, onAccentBrush;
     rt->CreateSolidColorBrush(pal.barBg, &bgBrush);
     rt->CreateSolidColorBrush(pal.pillBg, &pillBrush);
     rt->CreateSolidColorBrush(pal.canvasShadow, &shadowBrush);
@@ -192,7 +192,6 @@ void PdfReaderChrome::render(ID2D1RenderTarget* rt, float windowW, float /*windo
     rt->CreateSolidColorBrush(pal.text, &textBrush);
     rt->CreateSolidColorBrush(pal.mutedText, &mutedBrush);
     rt->CreateSolidColorBrush(pal.textOnAccent, &onAccentBrush);
-    rt->CreateSolidColorBrush(pal.accent, &accentBrush);
 
     if (isFullscreenPill_) {
         D2D1_RECT_F shadowR = barRect_;
@@ -226,7 +225,6 @@ void PdfReaderChrome::render(ID2D1RenderTarget* rt, float windowW, float /*windo
             }
         } else if (it.active) {
             rt->FillRoundedRectangle(rr, btnActiveBrush.Get());
-            rt->DrawRoundedRectangle(rr, accentBrush.Get(), 1.0f);
         } else if (hovered) {
             rt->FillRoundedRectangle(rr, btnHoverBrush.Get());
         } else if (!it.icon.has_value() && !it.label.empty()) {
@@ -236,7 +234,7 @@ void PdfReaderChrome::render(ID2D1RenderTarget* rt, float windowW, float /*windo
 
         ID2D1Brush* fg = !it.enabled
                              ? mutedBrush.Get()
-                             : (it.primary ? onAccentBrush.Get() : (it.active ? accentBrush.Get() : textBrush.Get()));
+                             : ((it.primary || it.active) ? onAccentBrush.Get() : textBrush.Get());
 
         if (it.icon.has_value() && !it.label.empty()) {
             const float iconLeft = it.rect.left + 8.0f;

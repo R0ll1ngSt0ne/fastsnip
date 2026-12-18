@@ -1,4 +1,5 @@
 #include "app/ImageViewerRegistry.h"
+#include "app/ResourceIds.h"
 #include "pdf/PdfDocument.h"
 #include "pdf/PdfPageLayout.h"
 #include "pdf/PdfPrintService.h"
@@ -11,7 +12,9 @@
 #include "ui/pdf/PdfReaderChrome.h"
 
 #include <cmath>
+#include <filesystem>
 #include <functional>
+#include <shellapi.h>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -215,11 +218,73 @@ void testPdfChromeAndThemeRenderInLightAndDark() {
     (void)ImageViewerRegistry::isRegisteredAsPdfReader();
 }
 
+void testDistinctDocumentShellIconResources() {
+    CHECK(formatExeResourceIconValue(L"C:\\Apps\\FastSnip.exe", kIconIdApp) == L"\"C:\\Apps\\FastSnip.exe\",-101");
+    CHECK(formatExeResourceIconValue(L"C:\\Apps\\FastSnip.exe", kIconIdImage) == L"\"C:\\Apps\\FastSnip.exe\",-102");
+    CHECK(formatExeResourceIconValue(L"C:\\Apps\\FastSnip.exe", kIconIdPdf) == L"\"C:\\Apps\\FastSnip.exe\",-103");
+    CHECK(formatExeResourceIconValue(L"C:\\Apps\\FastSnip.exe", kIconIdFsnip) == L"\"C:\\Apps\\FastSnip.exe\",-104");
+
+    wchar_t testExeBuf[MAX_PATH] = {};
+    CHECK(GetModuleFileNameW(nullptr, testExeBuf, MAX_PATH) > 0);
+    const auto fastSnipExe = std::filesystem::path(testExeBuf).parent_path() / L"FastSnip.exe";
+    CHECK(std::filesystem::exists(fastSnipExe));
+
+    HMODULE hMod = LoadLibraryExW(fastSnipExe.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
+    CHECK(hMod != nullptr);
+
+    auto hashIconPixels = [](HICON hIcon) -> uint64_t {
+        ICONINFO ii{};
+        CHECK(GetIconInfo(hIcon, &ii) != FALSE);
+        BITMAP bm{};
+        CHECK(GetObjectW(ii.hbmColor, sizeof(bm), &bm) > 0);
+        BITMAPINFO bi{};
+        bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bi.bmiHeader.biWidth = bm.bmWidth;
+        bi.bmiHeader.biHeight = -bm.bmHeight;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB;
+        std::vector<uint8_t> px(static_cast<size_t>(bm.bmWidth) * static_cast<size_t>(bm.bmHeight) * 4u, 0);
+        HDC dc = GetDC(nullptr);
+        CHECK(GetDIBits(dc, ii.hbmColor, 0, static_cast<UINT>(bm.bmHeight), px.data(), &bi, DIB_RGB_COLORS) > 0);
+        ReleaseDC(nullptr, dc);
+        DeleteObject(ii.hbmColor);
+        DeleteObject(ii.hbmMask);
+        uint64_t h = 14695981039346656037ull;
+        for (uint8_t b : px) {
+            h ^= b;
+            h *= 1099511628211ull;
+        }
+        return h;
+    };
+
+    std::vector<uint64_t> hashes;
+    for (int id : {kIconIdApp, kIconIdImage, kIconIdPdf, kIconIdFsnip}) {
+        CHECK(FindResourceW(hMod, MAKEINTRESOURCEW(id), RT_GROUP_ICON) != nullptr);
+        HICON hLarge = nullptr;
+        HICON hSmall = nullptr;
+        const UINT extracted = ExtractIconExW(fastSnipExe.c_str(), -id, &hLarge, &hSmall, 1);
+        CHECK(extracted >= 1u && hLarge != nullptr && hSmall != nullptr);
+        hashes.push_back(hashIconPixels(hLarge));
+        DestroyIcon(hLarge);
+        DestroyIcon(hSmall);
+    }
+    FreeLibrary(hMod);
+
+    // Confirm every document type renders a genuinely distinct icon.
+    for (size_t i = 0; i < hashes.size(); ++i) {
+        for (size_t j = i + 1; j < hashes.size(); ++j) {
+            CHECK(hashes[i] != hashes[j]);
+        }
+    }
+}
+
 struct RegisterPdfLayoutTests {
     RegisterPdfLayoutTests() {
         fastsnip_test::registerTest("PdfPageLayout modes, zoom anchor, rotation, and O(log N) culling", testPdfPageLayoutModesZoomAndCulling);
         fastsnip_test::registerTest("PdfPrintService page ranges and PdfTextSelection normalization", testPdfPrintRangeParserAndSelectionRanges);
         fastsnip_test::registerTest("PdfReaderChrome layout, hit-testing, and Light/Dark rendering", testPdfChromeAndThemeRenderInLightAndDark);
+        fastsnip_test::registerTest("Distinct per-document Windows shell icon resources (-101..-104)", testDistinctDocumentShellIconResources);
     }
 } g_regPdfLayout;
 

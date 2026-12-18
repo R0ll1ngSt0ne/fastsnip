@@ -83,7 +83,7 @@ Root: HKCU; Subkey: "Software\Classes\.fsnip"; ValueType: string; ValueName: "Pe
 Root: HKCU; Subkey: "Software\Classes\.fsnip"; ValueType: string; ValueName: "Content Type"; ValueData: "image/x-fastsnip"; Flags: uninsdeletevalue; Tasks: associate
 Root: HKCU; Subkey: "Software\Classes\.fsnip\ShellEx\{#ThumbShellExKey}"; ValueType: string; ValueName: ""; ValueData: "{#ThumbClsid}"; Flags: uninsdeletekey; Tasks: associate
 Root: HKCU; Subkey: "Software\Classes\FastSnip.Document"; ValueType: string; ValueName: ""; ValueData: "FastSnip Layered Capture"; Flags: uninsdeletekey; Tasks: associate
-Root: HKCU; Subkey: "Software\Classes\FastSnip.Document\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",0"; Flags: uninsdeletekey; Tasks: associate
+Root: HKCU; Subkey: "Software\Classes\FastSnip.Document\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",-104"; Flags: uninsdeletekey; Tasks: associate
 Root: HKCU; Subkey: "Software\Classes\FastSnip.Document\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Flags: uninsdeletekey; Tasks: associate
 Root: HKCU; Subkey: "Software\Classes\FastSnip.Document\ShellEx\{#ThumbShellExKey}"; ValueType: string; ValueName: ""; ValueData: "{#ThumbClsid}"; Flags: uninsdeletekey; Tasks: associate
 Root: HKCU; Subkey: "Software\Classes\CLSID\{#ThumbClsid}"; ValueType: string; ValueName: ""; ValueData: "FastSnip Thumbnail Provider"; Flags: uninsdeletekey; Tasks: associate
@@ -93,11 +93,11 @@ Root: HKCU; Subkey: "Software\Classes\CLSID\{#ThumbClsid}\InprocServer32"; Value
 
 ; Per-user Windows Image Viewer capabilities & Open With registration (HKCU, zero admin required)
 Root: HKCU; Subkey: "Software\Classes\FastSnip.Image"; ValueType: string; ValueName: ""; ValueData: "FastSnip Image"; Flags: uninsdeletekey; Tasks: viewer
-Root: HKCU; Subkey: "Software\Classes\FastSnip.Image\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",0"; Flags: uninsdeletekey; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\FastSnip.Image\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",-102"; Flags: uninsdeletekey; Tasks: viewer
 Root: HKCU; Subkey: "Software\Classes\FastSnip.Image\shell\open"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "FastSnip"; Flags: uninsdeletevalue; Tasks: viewer
 Root: HKCU; Subkey: "Software\Classes\FastSnip.Image\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Flags: uninsdeletekey; Tasks: viewer
 Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "FastSnip"; Flags: uninsdeletekey; Tasks: viewer
-Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",0"; Flags: uninsdeletekey; Tasks: viewer
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",-101"; Flags: uninsdeletekey; Tasks: viewer
 Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Flags: uninsdeletekey; Tasks: viewer
 Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".png"; ValueData: ""; Flags: uninsdeletevalue; Tasks: viewer
 Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".jpg"; ValueData: ""; Flags: uninsdeletevalue; Tasks: viewer
@@ -127,12 +127,12 @@ Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueN
 
 ; Per-user Windows PDF Reader capabilities & Open With registration (HKCU, zero admin required)
 Root: HKCU; Subkey: "Software\Classes\FastSnip.Pdf"; ValueType: string; ValueName: ""; ValueData: "FastSnip PDF Document"; Flags: uninsdeletekey; Tasks: pdfreader
-Root: HKCU; Subkey: "Software\Classes\FastSnip.Pdf\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",0"; Flags: uninsdeletekey; Tasks: pdfreader
+Root: HKCU; Subkey: "Software\Classes\FastSnip.Pdf\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",-103"; Flags: uninsdeletekey; Tasks: pdfreader
 Root: HKCU; Subkey: "Software\Classes\FastSnip.Pdf\shell"; ValueType: string; ValueName: ""; ValueData: "open"; Flags: uninsdeletevalue; Tasks: pdfreader
 Root: HKCU; Subkey: "Software\Classes\FastSnip.Pdf\shell\open"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "FastSnip"; Flags: uninsdeletevalue; Tasks: pdfreader
 Root: HKCU; Subkey: "Software\Classes\FastSnip.Pdf\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Flags: uninsdeletekey; Tasks: pdfreader
 Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "FastSnip"; Flags: uninsdeletevalue; Tasks: pdfreader
-Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",0"; Flags: uninsdeletevalue; Tasks: pdfreader
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",-101"; Flags: uninsdeletevalue; Tasks: pdfreader
 Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\shell"; ValueType: string; ValueName: ""; ValueData: "open"; Flags: uninsdeletevalue; Tasks: pdfreader
 Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Flags: uninsdeletevalue; Tasks: pdfreader
 Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".pdf"; ValueData: ""; Flags: uninsdeletevalue; Tasks: pdfreader

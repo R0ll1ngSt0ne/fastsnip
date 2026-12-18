@@ -1,4 +1,5 @@
 #include "app/ImageViewerRegistry.h"
+#include "app/ResourceIds.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -62,11 +63,12 @@ bool ImageViewerRegistry::setRegisteredAsImageViewer(bool enable) {
         GetModuleFileNameW(nullptr, exePath, MAX_PATH);
         const std::wstring exeStr(exePath);
         const std::wstring openCmd = L"\"" + exeStr + L"\" \"%1\"";
-        const std::wstring iconVal = L"\"" + exeStr + L"\",0";
+        const std::wstring appIconVal = formatExeResourceIconValue(exeStr, kIconIdApp);
+        const std::wstring imageIconVal = formatExeResourceIconValue(exeStr, kIconIdImage);
 
-        // 1. Register FastSnip.Image ProgID for standard image formats (explicit default 'open' verb!)
+        // 1. Register FastSnip.Image ProgID for standard image formats (explicit default 'open' verb + distinct Image icon!)
         ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Image", nullptr, L"FastSnip Image");
-        ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Image\\DefaultIcon", nullptr, iconVal);
+        ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Image\\DefaultIcon", nullptr, imageIconVal);
         ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Image\\shell", nullptr, L"open");
         ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Image\\shell\\open", nullptr, L"Open with FastSnip");
         ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Image\\shell\\open", L"FriendlyAppName", L"FastSnip");
@@ -74,7 +76,7 @@ bool ImageViewerRegistry::setRegisteredAsImageViewer(bool enable) {
 
         // 2. Register Applications\FastSnip.exe so Explorer "Open with" lists FastSnip immediately
         ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe", L"FriendlyAppName", L"FastSnip");
-        ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe\\DefaultIcon", nullptr, iconVal);
+        ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe\\DefaultIcon", nullptr, appIconVal);
         ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe\\shell", nullptr, L"open");
         ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe\\shell\\open\\command", nullptr, openCmd);
 
@@ -141,17 +143,18 @@ bool ImageViewerRegistry::setRegisteredAsPdfReader(bool enable) {
         GetModuleFileNameW(nullptr, exePath, MAX_PATH);
         const std::wstring exeStr(exePath);
         const std::wstring openCmd = L"\"" + exeStr + L"\" \"%1\"";
-        const std::wstring iconVal = L"\"" + exeStr + L"\",0";
+        const std::wstring appIconVal = formatExeResourceIconValue(exeStr, kIconIdApp);
+        const std::wstring pdfIconVal = formatExeResourceIconValue(exeStr, kIconIdPdf);
 
         ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Pdf", nullptr, L"FastSnip PDF Document");
-        ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Pdf\\DefaultIcon", nullptr, iconVal);
+        ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Pdf\\DefaultIcon", nullptr, pdfIconVal);
         ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Pdf\\shell", nullptr, L"open");
         ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Pdf\\shell\\open", nullptr, L"Open with FastSnip");
         ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Pdf\\shell\\open", L"FriendlyAppName", L"FastSnip");
         ok = ok && writeHkcuSz(L"Software\\Classes\\FastSnip.Pdf\\shell\\open\\command", nullptr, openCmd);
 
         ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe", L"FriendlyAppName", L"FastSnip");
-        ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe\\DefaultIcon", nullptr, iconVal);
+        ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe\\DefaultIcon", nullptr, appIconVal);
         ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe\\shell", nullptr, L"open");
         ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe\\shell\\open\\command", nullptr, openCmd);
         ok = ok && writeHkcuSz(L"Software\\Classes\\Applications\\FastSnip.exe\\SupportedTypes", L".pdf", L"");
@@ -198,26 +201,44 @@ bool ImageViewerRegistry::setRegisteredAsPdfReader(bool enable) {
 }
 
 void ImageViewerRegistry::ensureShellVerbSynced() {
-    auto needsVerbSync = [](const wchar_t* keyPath) {
+    auto readDefaultValue = [](const wchar_t* keyPath, std::wstring& out) -> bool {
         HKEY hKey = nullptr;
-        bool missing = true;
-        if (RegOpenKeyExW(HKEY_CURRENT_USER, keyPath, 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
-            wchar_t val[64] = {};
-            DWORD sz = sizeof(val);
-            DWORD type = 0;
-            if (RegQueryValueExW(hKey, nullptr, nullptr, &type, reinterpret_cast<BYTE*>(val), &sz) == ERROR_SUCCESS &&
-                type == REG_SZ && _wcsicmp(val, L"open") == 0) {
-                missing = false;
-            }
-            RegCloseKey(hKey);
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, keyPath, 0, KEY_READ, &hKey) != ERROR_SUCCESS) {
+            return false;
         }
-        return missing;
+        wchar_t val[512] = {};
+        DWORD sz = sizeof(val);
+        DWORD type = 0;
+        const LONG rc = RegQueryValueExW(hKey, nullptr, nullptr, &type, reinterpret_cast<BYTE*>(val), &sz);
+        RegCloseKey(hKey);
+        if (rc != ERROR_SUCCESS || type != REG_SZ) return false;
+        out = val;
+        return true;
     };
 
-    if (isRegisteredAsImageViewer() && needsVerbSync(L"Software\\Classes\\FastSnip.Image\\shell")) {
+    wchar_t exePath[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    const std::wstring exeStr(exePath);
+
+    auto needsSync = [&](const wchar_t* progId, int expectedIconId) -> bool {
+        std::wstring verb;
+        const std::wstring shellKey = std::wstring(L"Software\\Classes\\") + progId + L"\\shell";
+        if (!readDefaultValue(shellKey.c_str(), verb) || _wcsicmp(verb.c_str(), L"open") != 0) {
+            return true;
+        }
+        std::wstring curIcon;
+        const std::wstring iconKey = std::wstring(L"Software\\Classes\\") + progId + L"\\DefaultIcon";
+        const std::wstring expectedIcon = formatExeResourceIconValue(exeStr, expectedIconId);
+        if (!readDefaultValue(iconKey.c_str(), curIcon) || _wcsicmp(curIcon.c_str(), expectedIcon.c_str()) != 0) {
+            return true;
+        }
+        return false;
+    };
+
+    if (isRegisteredAsImageViewer() && needsSync(kProgIdImage, kIconIdImage)) {
         setRegisteredAsImageViewer(true);
     }
-    if (isRegisteredAsPdfReader() && needsVerbSync(L"Software\\Classes\\FastSnip.Pdf\\shell")) {
+    if (isRegisteredAsPdfReader() && needsSync(kProgIdPdf, kIconIdPdf)) {
         setRegisteredAsPdfReader(true);
     }
 }

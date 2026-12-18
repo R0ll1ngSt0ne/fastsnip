@@ -1,5 +1,6 @@
 #include "app/AppConfig.h"
 #include "app/ElevationService.h"
+#include "app/ResourceIds.h"
 #include "shellext/FsnipShellExtGuids.h"
 
 #include <algorithm>
@@ -331,7 +332,7 @@ bool AppConfig::setFsnipAssociated(bool enable) {
         ok = ok && writeRegStr(L"Software\\Classes\\.fsnip", L"PerceivedType", L"image");
         ok = ok && writeRegStr(L"Software\\Classes\\.fsnip", L"Content Type", L"image/x-fastsnip");
         ok = ok && writeRegStr(L"Software\\Classes\\FastSnip.Document", nullptr, L"FastSnip Layered Capture");
-        ok = ok && writeRegStr(L"Software\\Classes\\FastSnip.Document\\DefaultIcon", nullptr, L"\"" + exeStr + L"\",0");
+        ok = ok && writeRegStr(L"Software\\Classes\\FastSnip.Document\\DefaultIcon", nullptr, formatExeResourceIconValue(exeStr, kIconIdFsnip));
         ok = ok && writeRegStr(L"Software\\Classes\\FastSnip.Document\\shell", nullptr, L"open");
         ok = ok && writeRegStr(L"Software\\Classes\\FastSnip.Document\\shell\\open\\command", nullptr, L"\"" + exeStr + L"\" \"%1\"");
 
@@ -371,11 +372,14 @@ void AppConfig::ensureFsnipShellRegistrationSynced(const std::wstring& appVersio
     const std::filesystem::path dllPath = std::filesystem::path(exePath).parent_path() / kShellExtDllName;
     if (!std::filesystem::exists(dllPath, ec)) return;
 
-    std::wstring perceived, curDll;
+    std::wstring perceived, curDll, curIcon;
     DWORD disableIso = 0;
+    const std::wstring expectedIcon = formatExeResourceIconValue(exePath, kIconIdFsnip);
     const bool regMatches =
         readHkcuString(L"Software\\Classes\\.fsnip", L"PerceivedType", perceived) &&
         perceived == L"image" &&
+        readHkcuString(L"Software\\Classes\\FastSnip.Document\\DefaultIcon", nullptr, curIcon) &&
+        _wcsicmp(curIcon.c_str(), expectedIcon.c_str()) == 0 &&
         readHkcuDword(clsidKey, L"DisableProcessIsolation", disableIso) &&
         disableIso == 1u &&
         readHkcuString(inprocKey, nullptr, curDll) &&

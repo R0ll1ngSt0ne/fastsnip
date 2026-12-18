@@ -38,8 +38,9 @@ std::optional<std::wstring> EditorDialogs::pickOpenDocumentPath(HWND owner) {
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = owner;
     ofn.lpstrFilter =
-        L"All Supported Images & .fsnip (*.png;*.jpg;*.webp;*.gif;*.bmp;*.tif;*.ico;*.fsnip)\0"
-        L"*.fsnip;*.png;*.jpg;*.jpeg;*.jfif;*.bmp;*.gif;*.webp;*.tif;*.tiff;*.ico;*.avif;*.heic\0"
+        L"All Supported Files (Images, .fsnip, PDF)\0"
+        L"*.fsnip;*.pdf;*.png;*.jpg;*.jpeg;*.jfif;*.bmp;*.gif;*.webp;*.tif;*.tiff;*.ico;*.avif;*.heic\0"
+        L"PDF Documents (*.pdf)\0*.pdf\0"
         L"FastSnip Layered Project (*.fsnip)\0*.fsnip\0"
         L"All Files (*.*)\0*.*\0";
     ofn.lpstrFile = fileBuf;

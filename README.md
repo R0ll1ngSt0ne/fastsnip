@@ -5,7 +5,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-blue)](https://github.com/R0ll1ngSt0ne/fastsnip/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**Ultra-low-latency native C++20 / Direct2D / DXGI screen capture tool, default Windows image viewer, and non-destructive layered annotation editor.**
+**Ultra-low-latency native C++20 / Direct2D / DXGI screen capture tool, native PDF reader, default Windows image viewer, and non-destructive layered annotation editor.**
 
 Built to replace Windows Snipping Tool when debugging games (Godot, Vulkan, D3D12) and fast-moving UIs. FastSnip stays quietly resident in the system tray (~10 MB idle RAM, 0% CPU) with pre-warmed Direct2D windows and capture buffers so pressing **`PrintScreen`** freezes your entire multi-monitor desktop in milliseconds — with **zero VC++ redistributable dependencies**.
 
@@ -32,6 +32,10 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
   - **`Shift + PrintScreen`** records a rapid burst via hardware **DXGI Desktop Duplication** (`10 / 15 / 30 / 60 FPS`) with a capture-excluded HUD (`WDA_EXCLUDEFROMCAPTURE` — invisible in screenshots).
   - **`Ctrl + PrintScreen`** snaps manual step-by-step keyframes until you press `Enter`.
   - Opens right into **`Start+End` Merge** (50/50 first+last composite with Cyan Start / Amber End motion outlines) or 1-click **`Alternate`** (Start ↔ End blink every 450 ms) *inside the region selector*, plus **`Single`** scrubbing (`Mouse Wheel` / `←` `→`) and live `Space` playback — then draw one rectangle to **crop all frames identically** and open every frame in the Editor.
+- **Ultra-Fast Native PDF Reader (Delay-Loaded PDFium, Zero Idle Overhead)**:
+  - Open any `.pdf` instantaneously from Windows Explorer, drag-and-drop, `Ctrl+O`, or the tray menu (`Open PDF Reader…`) using demand-paged memory-mapped I/O and two-tier progressive tiled Direct2D rendering (`512×512` physical-pixel sharp tiles + instant page previews + background prefetch).
+  - Full reader ergonomics in **Light / Dark / System** themes: **Continuous Scroll**, **Single Page**, and **Two-Page Spread** modes; cursor-anchored **`Ctrl+Wheel`** zoom (`25%–800%`), **Fit Width (`Ctrl+0`)**, **Fit Page (`Ctrl+2`)**, **Rotate (`Ctrl+R`)**, **Dark Reading Paper (`Ctrl+I`)**, **`F11` Fullscreen**, **Thumbnails & Bookmarks Sidebar (`Ctrl+B`)**, drag/double/triple-click **Text Selection & Copy (`Ctrl+C`)**, non-blocking **`Ctrl+F`** search with Case/Whole-Word toggles, clickable internal & web links with **`Alt+←`/`Alt+→`** history, encrypted PDF password prompts, **Multi-Page Vector Print Preview (`Ctrl+P`)** with custom page ranges, 1-click **`Markup (E)`** handoff into FastSnip's layered Editor, and optional per-user Windows `.pdf` Default Apps registration in **Settings → General**.
+  - `pdfium.dll` (Apache-2.0, zero VC++ redist dependencies) is loaded strictly on demand via `LoadLibraryW` only when a PDF is opened — keeping idle tray memory (~10 MB) and `PrintScreen` latency untouched.
 - **Default Windows Image Viewer, Clean Photo Viewer Mode & Instant Folder Gallery**:
   - Register FastSnip per-user (zero admin required) under **Settings → General → Set as Default Image Viewer…** (or during install) for `.png`, `.jpg`, `.jpeg`, `.bmp`, `.gif`, `.webp`, `.tif`, `.tiff`, `.ico`, and `.fsnip`.
   - Opening any external image file launches directly into distraction-free **Clean Photo Viewer Mode** (hiding the menu bar, editing toolbars, sidebars, and status bar in favor of a sleek floating bottom pill + edge chevrons, direct drag-to-pan, double-click `100%` ↔ `Fit`, and **`←` / `→` / `PageUp` / `PageDown` / `Space` / `Backspace` / `Home` / `End`** folder flipping) with instant 1-click / **`E`** / **`Ctrl+E`** toggle into full **Edit Mode** on demand.

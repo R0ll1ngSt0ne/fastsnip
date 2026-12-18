@@ -15,6 +15,7 @@
 #include "ui/EditorWindow.h"
 #include "ui/OverlayWindow.h"
 #include "ui/SettingsWindow.h"
+#include "ui/pdf/PdfReaderWindow.h"
 
 #include <mutex>
 #include <string>
@@ -69,6 +70,8 @@ private:
     void onHotkey(HotkeyAction action);
     void onTrayCommand(UINT cmd);
     void openSettingsWindow(SettingsCategory cat = SettingsCategory::GeneralCapture);
+    void syncSettingsWindow(const std::wstring& statusBanner = L"");
+    void openPdfPromptOrFocus();
     void handleRunElevatedToggle(bool enable);
     void applyThemeGlobally();
     void openAutoSaveFolder();
@@ -105,6 +108,7 @@ private:
     BurstHudWindow burstHud_;
     OverlayWindow overlay_;
     EditorWindow editor_;
+    PdfReaderWindow pdfReader_;
     SettingsWindow settingsWin_;
     Exporter exporter_;
     ReviewBridge reviewBridge_;

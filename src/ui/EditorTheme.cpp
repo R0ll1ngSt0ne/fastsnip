@@ -891,6 +891,101 @@ void drawVectorIcon(
             rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy + s * 0.26f), s * 0.10f, s * 0.10f), brush);
             break;
         }
+        case IconId::Sidebar: {
+            rt->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(cx - s * 0.64f, cy - s * 0.52f, cx + s * 0.64f, cy + s * 0.52f), 2.0f, 2.0f),
+                brush, stroke);
+            rt->DrawLine(
+                D2D1::Point2F(cx - s * 0.20f, cy - s * 0.52f),
+                D2D1::Point2F(cx - s * 0.20f, cy + s * 0.52f),
+                brush, stroke);
+            break;
+        }
+        case IconId::Search: {
+            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx - s * 0.14f, cy - s * 0.14f), s * 0.44f, s * 0.44f), brush, stroke);
+            rt->DrawLine(D2D1::Point2F(cx + s * 0.18f, cy + s * 0.18f), D2D1::Point2F(cx + s * 0.60f, cy + s * 0.60f), brush, stroke + 0.35f);
+            break;
+        }
+        case IconId::Bookmark: {
+            const D2D1_POINT_2F ribbon[] = {
+                {cx - s * 0.42f, cy - s * 0.60f},
+                {cx + s * 0.42f, cy - s * 0.60f},
+                {cx + s * 0.42f, cy + s * 0.60f},
+                {cx, cy + s * 0.26f},
+                {cx - s * 0.42f, cy + s * 0.60f},
+            };
+            drawPath(ribbon, 5, true, false);
+            break;
+        }
+        case IconId::SinglePage: {
+            rt->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(cx - s * 0.46f, cy - s * 0.60f, cx + s * 0.46f, cy + s * 0.60f), 1.8f, 1.8f),
+                brush, stroke);
+            rt->DrawLine(D2D1::Point2F(cx - s * 0.24f, cy - s * 0.22f), D2D1::Point2F(cx + s * 0.24f, cy - s * 0.22f), brush, 1.2f);
+            rt->DrawLine(D2D1::Point2F(cx - s * 0.24f, cy + s * 0.04f), D2D1::Point2F(cx + s * 0.24f, cy + s * 0.04f), brush, 1.2f);
+            rt->DrawLine(D2D1::Point2F(cx - s * 0.24f, cy + s * 0.30f), D2D1::Point2F(cx + s * 0.12f, cy + s * 0.30f), brush, 1.2f);
+            break;
+        }
+        case IconId::ContinuousScroll: {
+            rt->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(cx - s * 0.46f, cy - s * 0.66f, cx + s * 0.46f, cy - s * 0.06f), 1.5f, 1.5f),
+                brush, stroke);
+            rt->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(cx - s * 0.46f, cy + s * 0.08f, cx + s * 0.46f, cy + s * 0.66f), 1.5f, 1.5f),
+                brush, stroke);
+            break;
+        }
+        case IconId::TwoPageSpread: {
+            rt->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(cx - s * 0.66f, cy - s * 0.50f, cx - s * 0.04f, cy + s * 0.50f), 1.5f, 1.5f),
+                brush, stroke);
+            rt->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(cx + s * 0.04f, cy - s * 0.50f, cx + s * 0.66f, cy + s * 0.50f), 1.5f, 1.5f),
+                brush, stroke);
+            break;
+        }
+        case IconId::FitWidth: {
+            rt->DrawLine(D2D1::Point2F(cx - s * 0.62f, cy - s * 0.48f), D2D1::Point2F(cx - s * 0.62f, cy + s * 0.48f), brush, stroke);
+            rt->DrawLine(D2D1::Point2F(cx + s * 0.62f, cy - s * 0.48f), D2D1::Point2F(cx + s * 0.62f, cy + s * 0.48f), brush, stroke);
+            rt->DrawLine(D2D1::Point2F(cx - s * 0.38f, cy), D2D1::Point2F(cx + s * 0.38f, cy), brush, stroke);
+            const D2D1_POINT_2F lTip[] = {{cx - s * 0.22f, cy - s * 0.22f}, {cx - s * 0.42f, cy}, {cx - s * 0.22f, cy + s * 0.22f}};
+            const D2D1_POINT_2F rTip[] = {{cx + s * 0.22f, cy - s * 0.22f}, {cx + s * 0.42f, cy}, {cx + s * 0.22f, cy + s * 0.22f}};
+            drawPath(lTip, 3, false, false);
+            drawPath(rTip, 3, false, false);
+            break;
+        }
+        case IconId::Moon: {
+            const D2D1_POINT_2F crescent[] = {
+                {cx + s * 0.14f, cy - s * 0.56f},
+                {cx - s * 0.36f, cy - s * 0.36f},
+                {cx - s * 0.52f, cy + s * 0.08f},
+                {cx - s * 0.24f, cy + s * 0.52f},
+                {cx + s * 0.30f, cy + s * 0.54f},
+                {cx + s * 0.56f, cy + s * 0.24f},
+                {cx + s * 0.18f, cy + s * 0.24f},
+                {cx - s * 0.06f, cy - s * 0.02f},
+                {cx - s * 0.02f, cy - s * 0.36f},
+            };
+            drawPath(crescent, 9, true, false);
+            break;
+        }
+        case IconId::PdfDoc: {
+            const D2D1_POINT_2F sheet[] = {
+                {cx - s * 0.48f, cy - s * 0.62f},
+                {cx + s * 0.16f, cy - s * 0.62f},
+                {cx + s * 0.48f, cy - s * 0.30f},
+                {cx + s * 0.48f, cy + s * 0.62f},
+                {cx - s * 0.48f, cy + s * 0.62f},
+            };
+            drawPath(sheet, 5, true, false);
+            const D2D1_POINT_2F fold[] = {
+                {cx + s * 0.16f, cy - s * 0.62f},
+                {cx + s * 0.16f, cy - s * 0.30f},
+                {cx + s * 0.48f, cy - s * 0.30f},
+            };
+            drawPath(fold, 3, false, false);
+            break;
+        }
     }
 }
 

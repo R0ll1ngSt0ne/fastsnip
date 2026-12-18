@@ -39,7 +39,8 @@ public:
         const std::wstring& availableUpdateVersion,
         SettingsCategory initialCategory = SettingsCategory::GeneralCapture,
         bool isElevated = false,
-        bool viewerRegistered = false);
+        bool viewerRegistered = false,
+        bool pdfReaderRegistered = false);
 
     void syncState(
         const AppConfig& config,
@@ -48,7 +49,8 @@ public:
         const std::wstring& availableUpdateVersion,
         const std::wstring& statusBanner = L"",
         bool isElevated = false,
-        bool viewerRegistered = false);
+        bool viewerRegistered = false,
+        bool pdfReaderRegistered = false);
 
     void refreshFolderStats();
     void applyTheme();
@@ -114,6 +116,7 @@ private:
     bool autoStartEnabled_ = false;
     bool fsnipAssociated_ = false;
     bool viewerRegistered_ = false;
+    bool pdfReaderRegistered_ = false;
     bool isElevated_ = false;
     std::wstring appVersion_ = L"1.3.2";
     std::wstring availableUpdateVersion_;

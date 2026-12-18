@@ -16,6 +16,8 @@
 #define AppURL "https://github.com/R0ll1ngSt0ne/fastsnip"
 #define AppExeName "FastSnip.exe"
 #define AppShellExtDll "FastSnipShellExt.dll"
+#define AppPdfiumDll "pdfium.dll"
+#define AppPdfiumLicense "PDFIUM_LICENSE.txt"
 #define ThumbClsid "{{7A4E9C21-3B8D-4F62-9E15-2C8A6D4F1B30}"
 #define ThumbShellExKey "{{e357fccd-a995-4576-b01f-234630154e96}"
 
@@ -56,11 +58,14 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "autostart"; Description: "Start {#AppName} automatically with Windows (recommended)"; GroupDescription: "Startup options:"
 Name: "associate"; Description: "Associate .fsnip layered capture files with {#AppName} (current user, no admin required)"; GroupDescription: "File associations:"
 Name: "viewer"; Description: "Register {#AppName} as a Windows Image Viewer (PNG, JPG, GIF, WebP, BMP, TIFF, ICO)"; GroupDescription: "File associations:"
+Name: "pdfreader"; Description: "Register {#AppName} as a Windows PDF Reader (.pdf)"; GroupDescription: "File associations:"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
 Source: "{#BuildDir}\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\{#AppShellExtDll}"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete
+Source: "{#BuildDir}\{#AppPdfiumDll}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BuildDir}\{#AppPdfiumLicense}"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -119,6 +124,23 @@ Root: HKCU; Subkey: "Software\FastSnip\Capabilities\FileAssociations"; ValueType
 Root: HKCU; Subkey: "Software\FastSnip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ico"; ValueData: "FastSnip.Image"; Flags: uninsdeletevalue; Tasks: viewer
 Root: HKCU; Subkey: "Software\FastSnip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".fsnip"; ValueData: "FastSnip.Document"; Flags: uninsdeletevalue; Tasks: viewer
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "FastSnip"; ValueData: "Software\FastSnip\Capabilities"; Flags: uninsdeletevalue; Tasks: viewer
+
+; Per-user Windows PDF Reader capabilities & Open With registration (HKCU, zero admin required)
+Root: HKCU; Subkey: "Software\Classes\FastSnip.Pdf"; ValueType: string; ValueName: ""; ValueData: "FastSnip PDF Document"; Flags: uninsdeletekey; Tasks: pdfreader
+Root: HKCU; Subkey: "Software\Classes\FastSnip.Pdf\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",0"; Flags: uninsdeletekey; Tasks: pdfreader
+Root: HKCU; Subkey: "Software\Classes\FastSnip.Pdf\shell"; ValueType: string; ValueName: ""; ValueData: "open"; Flags: uninsdeletevalue; Tasks: pdfreader
+Root: HKCU; Subkey: "Software\Classes\FastSnip.Pdf\shell\open"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "FastSnip"; Flags: uninsdeletevalue; Tasks: pdfreader
+Root: HKCU; Subkey: "Software\Classes\FastSnip.Pdf\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Flags: uninsdeletekey; Tasks: pdfreader
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "FastSnip"; Flags: uninsdeletevalue; Tasks: pdfreader
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",0"; Flags: uninsdeletevalue; Tasks: pdfreader
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\shell"; ValueType: string; ValueName: ""; ValueData: "open"; Flags: uninsdeletevalue; Tasks: pdfreader
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Flags: uninsdeletevalue; Tasks: pdfreader
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".pdf"; ValueData: ""; Flags: uninsdeletevalue; Tasks: pdfreader
+Root: HKCU; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "FastSnip.Pdf"; ValueData: ""; Flags: uninsdeletevalue; Tasks: pdfreader
+Root: HKCU; Subkey: "Software\FastSnip\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "FastSnip"; Flags: uninsdeletevalue; Tasks: pdfreader
+Root: HKCU; Subkey: "Software\FastSnip\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Ultra-fast native Windows PDF reader, image viewer, screen capture tool, and layered annotation editor"; Flags: uninsdeletevalue; Tasks: pdfreader
+Root: HKCU; Subkey: "Software\FastSnip\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "FastSnip.Pdf"; Flags: uninsdeletevalue; Tasks: pdfreader
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "FastSnip"; ValueData: "Software\FastSnip\Capabilities"; Flags: uninsdeletevalue; Tasks: pdfreader
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "Launch {#AppName} in system tray now"; Flags: nowait postinstall skipifsilent

@@ -26,6 +26,7 @@ struct SettingsCallbacks {
     std::function<void(bool)> onRunElevatedToggled;
     std::function<void(bool)> onFileAssocToggled;
     std::function<void(bool)> onViewerRegistryToggled;
+    std::function<void(bool)> onPdfReaderRegistryToggled;
     std::function<void()> onOpenDefaultAppsSettings;
     std::function<void()> onRunCleanupNow;
     std::function<void()> onCheckUpdatesNow;
@@ -41,6 +42,7 @@ struct SettingsPageContext {
     bool* autoStartEnabled = nullptr;
     bool* fsnipAssociated = nullptr;
     bool* viewerRegistered = nullptr;
+    bool* pdfReaderRegistered = nullptr;
     bool isElevated = false;
     const std::wstring* appVersion = nullptr;
     const std::wstring* availableUpdateVersion = nullptr;

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(FASTSNIP_VERSION "2.2.1" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
+set(FASTSNIP_VERSION "2.3.0" CACHE STRING "FastSnip semantic version (MAJOR.MINOR.PATCH)")
 project(FastSnip VERSION ${FASTSNIP_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -20,6 +20,8 @@ if(MSVC)
         _CRT_SECURE_NO_WARNINGS
     )
 endif()
+
+include(cmake/FetchPdfium.cmake)
 
 # Core pure model library (UI-free, unit-testable)
 add_library(fastsnip_core STATIC
@@ -69,6 +71,21 @@ target_link_libraries(fastsnip_engine PUBLIC
     winspool
 )
 
+# Delay-loaded PDF reader/rendering engine library (loads pdfium.dll on-demand via LoadLibraryW; testable headless)
+add_library(fastsnip_pdf STATIC
+    src/pdf/PdfiumLibrary.cpp
+    src/pdf/PdfDocument.cpp
+    src/pdf/PdfPageLayout.cpp
+    src/pdf/PdfTextSelection.cpp
+    src/pdf/PdfTileCache.cpp
+    src/pdf/PdfPrintService.cpp
+)
+target_include_directories(fastsnip_pdf PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(fastsnip_pdf PUBLIC
+    fastsnip_engine
+    pdfium_headers
+)
+
 # Configure Windows version info & application icon resource
 set(FASTSNIP_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/fastsnip.ico")
 configure_file(
@@ -116,13 +133,20 @@ add_executable(FastSnip WIN32
     src/ui/SettingsPageRenderer.cpp
     src/ui/SettingsWindow.cpp
     src/ui/EditorWindow.cpp
+    src/ui/pdf/PdfCanvasRenderer.cpp
+    src/ui/pdf/PdfNavigationSidebar.cpp
+    src/ui/pdf/PdfSearchBar.cpp
+    src/ui/pdf/PdfReaderChrome.cpp
+    src/ui/pdf/PdfDialogs.cpp
+    src/ui/pdf/PdfPrintPreviewDialog.cpp
+    src/ui/pdf/PdfReaderWindow.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/FastSnip.rc
     src/FastSnip.manifest
 )
 target_include_directories(FastSnip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(FastSnip PRIVATE FASTSNIP_VERSION_W=L"${PROJECT_VERSION}")
 target_link_libraries(FastSnip PRIVATE
-    fastsnip_engine
+    fastsnip_pdf
     dwmapi
     shell32
     comdlg32
@@ -133,6 +157,7 @@ target_link_libraries(FastSnip PRIVATE
     winmm
     winhttp
 )
+add_dependencies(FastSnip fastsnip_stage_pdfium)
 
 # Enable Per-Monitor DPI Awareness V2 via embedded manifest
 if(MSVC)
@@ -197,6 +222,10 @@ add_executable(fastsnip_tests
     src/ui/TransformOverlayRenderer.cpp
     src/ui/FilmstripBar.cpp
     src/ui/ReviewOverlayController.cpp
+    src/ui/pdf/PdfCanvasRenderer.cpp
+    src/ui/pdf/PdfNavigationSidebar.cpp
+    src/ui/pdf/PdfSearchBar.cpp
+    src/ui/pdf/PdfReaderChrome.cpp
     tests/test_main.cpp
     tests/test_geometry_and_tear.cpp
     tests/test_document_and_undo.cpp
@@ -221,7 +250,9 @@ add_executable(fastsnip_tests
     tests/test_viewer_gallery_and_menu.cpp
     tests/test_free_transform_and_toolbar_config.cpp
     tests/test_annotation_transform_and_layers.cpp
+    tests/test_pdf_layout_and_print.cpp
+    tests/test_pdf_document_and_cache.cpp
 )
-target_link_libraries(fastsnip_tests PRIVATE fastsnip_engine dwmapi shell32 comdlg32 comctl32 advapi32 shlwapi uxtheme)
-add_dependencies(fastsnip_tests FastSnipShellExt)
+target_link_libraries(fastsnip_tests PRIVATE fastsnip_pdf dwmapi shell32 comdlg32 comctl32 advapi32 shlwapi uxtheme)
+add_dependencies(fastsnip_tests FastSnipShellExt fastsnip_stage_pdfium)
 add_test(NAME FastSnipUnitTests COMMAND fastsnip_tests)

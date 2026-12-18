@@ -11,12 +11,17 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $buildPath = (Resolve-Path $BuildDir).Path
 $exePath = Join-Path $buildPath "FastSnip.exe"
 $shellExtPath = Join-Path $buildPath "FastSnipShellExt.dll"
+$pdfiumDllPath = Join-Path $buildPath "pdfium.dll"
+$pdfiumLicensePath = Join-Path $buildPath "PDFIUM_LICENSE.txt"
 
 if (-not (Test-Path $exePath)) {
     throw "FastSnip.exe not found at $exePath. Build Release first."
 }
 if (-not (Test-Path $shellExtPath)) {
     throw "FastSnipShellExt.dll not found at $shellExtPath. Build Release first."
+}
+if (-not (Test-Path $pdfiumDllPath)) {
+    throw "pdfium.dll not found at $pdfiumDllPath. Build Release first."
 }
 
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
@@ -29,6 +34,10 @@ New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
 Copy-Item $exePath -Destination $stageDir
 Copy-Item $shellExtPath -Destination $stageDir
+Copy-Item $pdfiumDllPath -Destination $stageDir
+if (Test-Path $pdfiumLicensePath) {
+    Copy-Item $pdfiumLicensePath -Destination $stageDir
+}
 Copy-Item (Join-Path $repoRoot "README.md") -Destination $stageDir
 Copy-Item (Join-Path $repoRoot "LICENSE") -Destination $stageDir
 
